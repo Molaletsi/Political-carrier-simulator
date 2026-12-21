@@ -1,0 +1,436 @@
+import React from 'react';
+import {
+  finalizeGeneralElectionTally,
+  formatMoney,
+  getPartyColorHex,
+  getPartyShort,
+  resolvePoliticalScandal,
+  resolveProtestCrisis,
+  stepRevealElectionTally,
+} from '../game/engine';
+import type { GameState, PartyId } from '../types/game';
+import {
+  AlertTriangle,
+  Crown,
+  Megaphone,
+  Newspaper,
+  ShieldAlert,
+  Users,
+  Vote,
+} from 'lucide-react';
+
+interface CrisisAndElectionModalsProps {
+  state: GameState;
+  onUpdateState: (next: GameState) => void;
+}
+
+export const CrisisAndElectionModals: React.FC<CrisisAndElectionModalsProps> = ({
+  state,
+  onUpdateState,
+}) => {
+  const modal = state.activeModal;
+
+  if (modal.type === 'general_election_tally') {
+    const { tally } = modal;
+    const revealedDistricts = tally.districtResults.slice(
+      0,
+      tally.revealedDistrictCount
+    );
+    const runningTotals: Record<PartyId, number> = {
+      BDP: 0,
+      BNF: 0,
+      BCP: 0,
+      AP: 0,
+      IND: 0,
+      CUSTOM: 0,
+    };
+    revealedDistricts.forEach((d) => {
+      (Object.entries(d.partySplit) as [PartyId, number][]).forEach(([pid, count]) => {
+        runningTotals[pid] = (runningTotals[pid] ?? 0) + (count ?? 0);
+      });
+    });
+
+    if (tally.finalized) {
+      (Object.entries(tally.speciallyElectedSplit) as [PartyId, number][]).forEach(
+        ([pid, count]) => {
+          runningTotals[pid] = (runningTotals[pid] ?? 0) + (count ?? 0);
+        }
+      );
+    }
+
+    const displayTotals = tally.finalized ? tally.finalSeats : runningTotals;
+    const displaySum = (Object.values(displayTotals) as number[]).reduce(
+      (a, b) => a + b,
+      0
+    );
+
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="National General Election Night Tally"
+        className="absolute inset-0 z-50 flex items-center justify-center bg-[#1E293B]/75 p-4 backdrop-blur-xs"
+      >
+        <div className="w-full max-w-sm rounded-2xl border-2 border-[#EAB308] bg-[#FAFAF9] p-4 text-[#1E293B] shadow-2xl space-y-3 max-h-[90dvh] overflow-y-auto thin-scroll">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <span className="text-[10px] font-extrabold tracking-widest text-[#15803D] uppercase">
+                {tally.year} National Assembly Election (8-Yr Cycle)
+              </span>
+              <h2 className="font-display text-lg font-bold text-[#1E293B]">
+                Live Election Night Tally
+              </h2>
+            </div>
+            <Vote className="h-5 w-5 text-[#15803D] shrink-0" />
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-2.5 space-y-2">
+            <div className="flex items-center justify-between text-[10px] font-bold text-slate-600">
+              <span>
+                {tally.finalized
+                  ? `${tally.totalSeats}/${tally.totalSeats} Declared (61 + 6 Spec. Elected)`
+                  : `Counted ${displaySum}/${tally.electedTotal} Elected Seats`}
+              </span>
+              <span className="text-[#15803D]">Majority: {tally.majorityThreshold}</span>
+            </div>
+
+            <div className="flex h-3.5 w-full overflow-hidden rounded-full border border-slate-200 bg-slate-100">
+              {(['BDP', 'BNF', 'BCP', 'AP', 'IND', 'CUSTOM'] as PartyId[]).map((pid) => {
+                const s = displayTotals[pid] ?? 0;
+                if (s <= 0) return null;
+                return (
+                  <div
+                    key={pid}
+                    style={{
+                      width: `${(s / tally.totalSeats) * 100}%`,
+                      backgroundColor: getPartyColorHex(pid, state.customParty),
+                    }}
+                    title={`${getPartyShort(pid, state.customParty)}: ${s}`}
+                  />
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap gap-x-2.5 gap-y-1 text-[10px] font-extrabold tabular-nums">
+              {(['BDP', 'BNF', 'BCP', 'AP', 'IND', 'CUSTOM'] as PartyId[]).map((pid) => {
+                const s = displayTotals[pid] ?? 0;
+                if (s <= 0 && !tally.finalized) return null;
+                if (s <= 0 && pid === 'CUSTOM' && !state.customParty) return null;
+                return (
+                  <span key={pid} className="inline-flex items-center gap-1">
+                    <span
+                      className="h-2 w-2 rounded-full"
+                      style={{ backgroundColor: getPartyColorHex(pid, state.customParty) }}
+                    />
+                    {getPartyShort(pid, state.customParty)}: {s}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-1.5 max-h-44 overflow-y-auto thin-scroll pr-0.5">
+            {revealedDistricts.map((d) => (
+              <div
+                key={d.districtId}
+                className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[10.5px]"
+              >
+                <div className="min-w-0">
+                  <div className="font-extrabold text-[#1E293B] truncate">
+                    {d.districtName} ({d.seats} seats)
+                  </div>
+                  <div className="text-[9.5px] text-slate-500">
+                    {(Object.entries(d.partySplit) as [PartyId, number][])
+                      .map(([p, c]) => `${getPartyShort(p, state.customParty)} ${c}`)
+                      .join(' · ')}
+                  </div>
+                </div>
+                <span
+                  className="shrink-0 rounded px-1.5 py-0.5 text-[9.5px] font-extrabold text-white"
+                  style={{ backgroundColor: getPartyColorHex(d.winnerPartyId, state.customParty) }}
+                >
+                  {getPartyShort(d.winnerPartyId, state.customParty)} Won
+                </span>
+              </div>
+            ))}
+          </div>
+
+          {tally.finalized ? (
+            <div className="space-y-2.5">
+              <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-2.5 text-[11px] space-y-1">
+                <div className="font-extrabold text-[#15803D] flex items-center gap-1.5">
+                  <Crown className="h-3.5 w-3.5" />
+                  <span>
+                    Ruling Party: {getPartyShort(tally.rulingPartyId, state.customParty)} (
+                    {tally.finalSeats[tally.rulingPartyId]}/{tally.totalSeats})
+                  </span>
+                </div>
+                <div className="text-slate-700">
+                  President: <strong>{tally.presidentName}</strong>
+                </div>
+                <div className="text-slate-700">
+                  Official Opposition:{' '}
+                  <strong>
+                    {getPartyShort(tally.officialOppositionPartyId, state.customParty)} (
+                    {tally.finalSeats[tally.officialOppositionPartyId]})
+                  </strong>{' '}
+                  · Leader: <strong>{tally.leaderOfOppositionName}</strong>
+                </div>
+                <div className="text-[10px] text-slate-600 pt-0.5">
+                  Specially Elected MPs (6):{' '}
+                  {(Object.entries(tally.speciallyElectedSplit) as [PartyId, number][])
+                    .map(([p, c]) => `${getPartyShort(p, state.customParty)} +${c}`)
+                    .join(' · ')}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateState(finalizeGeneralElectionTally(state, tally))
+                }
+                className="btn-civic w-full rounded-xl border border-[#1E293B] bg-[#FACC15] py-2.5 text-xs font-extrabold text-[#1E293B] hover:brightness-105 min-h-[44px]"
+              >
+                Confirm National Election Results
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateState({
+                    ...state,
+                    activeModal: {
+                      type: 'general_election_tally',
+                      tally: stepRevealElectionTally(tally, false),
+                    },
+                  })
+                }
+                className="btn-civic rounded-xl border border-[#15803D] bg-emerald-50 py-2.5 text-xs font-extrabold text-[#15803D] hover:bg-emerald-100 min-h-[44px]"
+              >
+                Next District ({tally.revealedDistrictCount}/{tally.districtResults.length})
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateState({
+                    ...state,
+                    activeModal: {
+                      type: 'general_election_tally',
+                      tally: stepRevealElectionTally(tally, true),
+                    },
+                  })
+                }
+                className="btn-civic rounded-xl border border-[#1E293B] bg-[#FACC15] py-2.5 text-xs font-extrabold text-[#1E293B] hover:brightness-105 min-h-[44px]"
+              >
+                Reveal Full Verdict
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (modal.type === 'protest_crisis') {
+    const { crisis } = modal;
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Street Protest Crisis"
+        className="absolute inset-0 z-50 flex items-center justify-center bg-[#1E293B]/75 p-4 backdrop-blur-xs"
+      >
+        <div className="w-full max-w-sm rounded-2xl border-2 border-rose-500 bg-[#FAFAF9] p-4 text-[#1E293B] shadow-2xl space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <span className="text-[10px] font-extrabold tracking-widest text-rose-700 uppercase">
+                Public Order &amp; Crowd Control
+              </span>
+              <h2 className="font-display text-lg font-bold text-[#1E293B]">
+                {crisis.title}
+              </h2>
+            </div>
+            <Megaphone className="h-5 w-5 text-rose-600 shrink-0" />
+          </div>
+
+          <div className="rounded-xl border border-rose-200 bg-rose-50/75 p-2.5 text-xs space-y-1">
+            <div className="font-bold text-rose-900">
+              {crisis.location} · Intensity {crisis.intensity}%
+            </div>
+            <p className="text-slate-700 leading-relaxed">{crisis.reason}</p>
+            <div className="text-[10.5px] font-bold text-[#92400E]">
+              Demands: {crisis.demands}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateState(resolveProtestCrisis(state, crisis, 'dialogue'))
+              }
+              className="btn-civic w-full rounded-xl border border-[#15803D] bg-emerald-50 p-2.5 text-left hover:bg-emerald-100 min-h-[46px]"
+            >
+              <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#15803D]">
+                <Users className="h-3.5 w-3.5" />
+                <span>Negotiate Dialogue &amp; Concessions (-$90M Treasury)</span>
+              </div>
+              <div className="text-[10.5px] text-slate-600">
+                +6% Approval · +7% Opp Trust · Peaceful settlement
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateState(resolveProtestCrisis(state, crisis, 'riot_police'))
+              }
+              className="btn-civic w-full rounded-xl border border-amber-400 bg-amber-50 p-2.5 text-left hover:bg-amber-100 min-h-[46px]"
+            >
+              <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#92400E]">
+                <ShieldAlert className="h-3.5 w-3.5" />
+                <span>Deploy Riot Police &amp; Tear Gas</span>
+              </div>
+              <div className="text-[10.5px] text-slate-600">
+                No Treasury cost · -7% to -12% Approval · Human rights backlash risk
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateState(resolveProtestCrisis(state, crisis, 'curfew'))
+              }
+              className="btn-civic w-full rounded-xl border border-rose-400 bg-rose-50 p-2.5 text-left hover:bg-rose-100 min-h-[46px]"
+            >
+              <div className="flex items-center gap-1.5 text-xs font-extrabold text-rose-700">
+                <AlertTriangle className="h-3.5 w-3.5" />
+                <span>Declare Curfew &amp; State of Emergency</span>
+              </div>
+              <div className="text-[10.5px] text-rose-700">
+                -14% Approval · -18% Opp Trust · High Sanctions &amp; GDP risk
+              </div>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (modal.type === 'political_scandal') {
+    const { scandal } = modal;
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Breaking Political Scandal"
+        className="absolute inset-0 z-50 flex items-center justify-center bg-[#1E293B]/75 p-4 backdrop-blur-xs"
+      >
+        <div className="w-full max-w-sm rounded-2xl border-2 border-rose-500 bg-[#FAFAF9] p-4 text-[#1E293B] shadow-2xl space-y-3 max-h-[88dvh] overflow-y-auto thin-scroll">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <span className="text-[10px] font-extrabold tracking-widest text-rose-700 uppercase">
+                Breaking Press Expose · {scandal.outlet}
+              </span>
+              <h2 className="font-display text-lg font-bold text-[#1E293B]">
+                {scandal.title}
+              </h2>
+            </div>
+            <Newspaper className="h-5 w-5 text-rose-600 shrink-0" />
+          </div>
+
+          <div className="rounded-xl border border-amber-300 bg-amber-50/75 p-2.5 space-y-1">
+            <div className="text-xs font-extrabold text-[#1E293B]">
+              &ldquo;{scandal.headline}&rdquo;
+            </div>
+            <p className="text-[11px] leading-relaxed text-slate-700">
+              {scandal.detail}
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateState(resolvePoliticalScandal(state, scandal, 'apologize'))
+              }
+              className="btn-civic w-full rounded-xl border border-[#15803D] bg-emerald-50 p-2.5 text-left hover:bg-emerald-100"
+            >
+              <div className="text-xs font-extrabold text-[#15803D]">
+                Apologize Publicly &amp; Own Up
+              </div>
+              <div className="text-[10px] text-slate-600">
+                -5% Approval · +3% Integrity · Disarms prolonged press fallout
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateState(resolvePoliticalScandal(state, scandal, 'deny_blame'))
+              }
+              className="btn-civic w-full rounded-xl border border-slate-200 bg-white p-2.5 text-left hover:border-amber-400"
+            >
+              <div className="text-xs font-extrabold text-[#1E293B]">
+                Deny &amp; Blame Opposition Smear
+              </div>
+              <div className="text-[10px] text-slate-600">
+                48% chance story dies (-4% Appr) · 52% receipts drop (-13% Appr)
+              </div>
+            </button>
+
+            <button
+              type="button"
+              disabled={state.bankBalance < scandal.bribeEditorCost}
+              onClick={() =>
+                onUpdateState(resolvePoliticalScandal(state, scandal, 'bribe_editor'))
+              }
+              className="btn-civic w-full rounded-xl border border-amber-300 bg-amber-50 p-2.5 text-left hover:bg-amber-100 disabled:opacity-45"
+            >
+              <div className="text-xs font-extrabold text-[#92400E]">
+                Bribe Editor to Kill Print ({formatMoney(scandal.bribeEditorCost)})
+              </div>
+              <div className="text-[10px] text-slate-600">
+                75% buried cleanly (+8 Heat) · 25% editor leaks envelope (+1 Indictment!)
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateState(resolvePoliticalScandal(state, scandal, 'fire_scapegoat'))
+              }
+              className="btn-civic w-full rounded-xl border border-rose-200 bg-rose-50/70 p-2.5 text-left hover:bg-rose-100"
+            >
+              <div className="text-xs font-extrabold text-rose-700">
+                Fire Junior Aide as Scapegoat
+              </div>
+              <div className="text-[10px] text-slate-600">
+                -6% Approval · -7% Party Backing · Protects seat but insiders grumble
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateState(resolvePoliticalScandal(state, scandal, 'sue_defamation'))
+              }
+              className="btn-civic w-full rounded-xl border border-blue-200 bg-blue-50/70 p-2.5 text-left hover:bg-blue-100"
+            >
+              <div className="text-xs font-extrabold text-[#2563EB]">
+                Sue Outlet for Defamation (P10,000 Legal Fee)
+              </div>
+              <div className="text-[10px] text-slate-600">
+                Win = Front-page retraction (+4% Appr) · Lose = Court humiliation (-10%)
+              </div>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return null;
+};

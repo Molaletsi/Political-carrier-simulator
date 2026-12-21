@@ -1,0 +1,964 @@
+import React, { useState } from 'react';
+import {
+  MANIFESTO_PROMISES,
+  PARTY_ASSET_CATALOG,
+  PARTY_REQUEST_CATALOG,
+} from '../game/constants';
+import {
+  PARTY_ROLE_DUTIES,
+  PARTY_ROLE_REQUIREMENTS,
+  applyForPartyMembership,
+  appointNpcToPartyRole,
+  buyPartyAssetFromTreasury,
+  canEditPartyManifesto,
+  canPlayerControlPartyTreasury,
+  decideMemberTreasuryRequest,
+  donatePartyPropertyAsset,
+  evaluatePartyMembershipChance,
+  formatMoney,
+  fundDistrictFromPartyTreasury,
+  getPartyRallyCapacity,
+  getPartyRallyDiscount,
+  getPartyShort,
+  isPartyMember,
+  isPlayerLeaderOfOpposition,
+  isPlayerPartyTreasurer,
+  launchPartyRolePrimary,
+  performPartyRoleDuty,
+  requestFromPartyTreasury,
+  requestPartyPropertyAsset,
+  setPartyManifesto,
+  skimPartyTreasury,
+  switchParty,
+} from '../game/engine';
+import type {
+  GameState,
+  ManifestoPromiseId,
+  PartyAssetKind,
+  PartyId,
+  PartyStructureRoleId,
+} from '../types/game';
+import {
+  AlertTriangle,
+  ArrowLeftRight,
+  Building2,
+  Car,
+  CheckCircle2,
+  Coins,
+  Crown,
+  Gift,
+  HandCoins,
+  Lock,
+  ScrollText,
+  Users,
+} from 'lucide-react';
+import { PartyEmblemIcon } from './GameArtwork';
+
+interface PartyHQPanelProps {
+  state: GameState;
+  onUpdateState: (next: GameState) => void;
+}
+
+export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
+  state,
+  onUpdateState,
+}) => {
+  const [reqNotice, setReqNotice] = useState<string | null>(null);
+  const [propNotice, setPropNotice] = useState<string | null>(null);
+  const [membershipNotice, setMembershipNotice] = useState<string | null>(null);
+  const [roleNotice, setRoleNotice] = useState<{
+    role: PartyStructureRoleId;
+    title: string;
+    ok: boolean;
+    text: string;
+  } | null>(null);
+  const [roleAlertOpen, setRoleAlertOpen] = useState(false);
+  const [dutyNotice, setDutyNotice] = useState<string | null>(null);
+  const [applyTarget, setApplyTarget] = useState<PartyId>(
+    state.playerPartyId === 'IND' ? 'BDP' : state.playerPartyId
+  );
+  const [selectedRoleForSwap, setSelectedRoleForSwap] =
+    useState<PartyStructureRoleId | null>(null);
+  const [pendingFloorCross, setPendingFloorCross] = useState<PartyId | null>(null);
+
+  const pShort = getPartyShort(state.playerPartyId, state.customParty);
+  const assets = state.partyAssets[state.playerPartyId];
+  const structure = state.partyStructures[state.playerPartyId] ?? [];
+  const rallyCap = getPartyRallyCapacity(assets);
+  const discount = getPartyRallyDiscount(assets);
+  const canSetManifesto = canEditPartyManifesto(state);
+  const isTreasurer = isPlayerPartyTreasurer(state);
+  const controlsTreasury = canPlayerControlPartyTreasury(state);
+  const ap = state.actionPoints;
+  const locked = state.inPrisonYears > 0;
+  const isInd = state.playerPartyId === 'IND';
+  const registeredMember = isPartyMember(state, state.playerPartyId);
+
+  const pendingRequests = state.treasuryRequests.filter(
+    (r) => r.status === 'pending'
+  );
+  const swapCandidates = state.personnel
+    .filter((p) => p.alive && !p.retired)
+    .slice(0, 6);
+
+  const togglePromise = (pid: ManifestoPromiseId) => {
+    if (!canSetManifesto) return;
+    const current = assets.manifestoPromises;
+    const next = current.includes(pid)
+      ? current.filter((x) => x !== pid)
+      : current.length < 3
+      ? [...current, pid]
+      : [...current.slice(1), pid];
+    onUpdateState(setPartyManifesto(state, next));
+  };
+
+  const getOwnedCount = (kind: PartyAssetKind): number => {
+    if (kind === 'sedan') return assets.sedans;
+    if (kind === 'bakkie') return assets.bakkies;
+    if (kind === 'sound_truck') return assets.soundTrucks;
+    if (kind === 'bus') return assets.buses;
+    if (kind === 'regional_office') return assets.regionalOffices;
+    if (kind === 'rally_ground') return assets.rallyGrounds;
+    return 0;
+  };
+
+  // MEMBERSHIP APPLICATION GATE (Must be registered member to enter Party HQ)
+  if (!isInd && !registeredMember) {
+    const evalRes = evaluatePartyMembershipChance(state, applyTarget);
+    const cooldownUntil = state.membershipCooldownUntilYear?.[applyTarget] ?? 0;
+    const onCooldown = state.year < cooldownUntil;
+    const alreadyMemberOfTarget = isPartyMember(state, applyTarget);
+
+    return (
+      <div className="space-y-3">
+        <section className="rounded-2xl border-2 border-[#EAB308] bg-white p-4 shadow-sm space-y-3">
+          <div className="flex items-center gap-2">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border-2 border-[#1E293B] bg-[#FACC15] text-[#1E293B]">
+              <Lock className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="text-[10px] font-extrabold uppercase tracking-wider text-[#92400E]">
+                Party HQ Locked — Membership Required
+              </div>
+              <h2 className="text-sm font-extrabold text-[#1E293B]">
+                Apply for Party Membership
+              </h2>
+            </div>
+          </div>
+
+          <p className="text-[11px] leading-relaxed text-slate-600">
+            You cannot walk straight into Party HQ without vetting. Submit a formal membership application — approval depends on your <strong>Influence</strong>, <strong>Prior Donations / Sponsorships</strong>, <strong>Clean Record</strong>, and <strong>Qualifications</strong>.
+          </p>
+
+          <div className="grid grid-cols-4 gap-1.5">
+            {(['BDP', 'BNF', 'BCP', 'AP'] as PartyId[]).map((pid) => (
+              <button
+                key={pid}
+                type="button"
+                onClick={() => {
+                  setApplyTarget(pid);
+                  setMembershipNotice(null);
+                }}
+                className={`btn-civic rounded-xl border py-2 text-xs font-extrabold ${
+                  applyTarget === pid
+                    ? 'border-[#15803D] bg-[#15803D] text-white'
+                    : 'border-slate-200 bg-[#FAFAF9] text-slate-700'
+                }`}
+              >
+                {pid}
+              </button>
+            ))}
+          </div>
+
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 space-y-1.5">
+            <div className="flex items-center justify-between text-xs font-extrabold">
+              <span className="text-[#1E293B]">
+                {applyTarget} Approval Odds
+              </span>
+              <span className="font-mono-tabular text-[#15803D]">
+                {evalRes.chance}%
+              </span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-white ring-1 ring-emerald-200">
+              <div
+                className="h-full rounded-full bg-[#15803D] transition-all duration-300"
+                style={{ width: `${evalRes.chance}%` }}
+              />
+            </div>
+            <div className="flex flex-wrap gap-1 pt-0.5">
+              {evalRes.breakdown.map((b) => (
+                <span
+                  key={b}
+                  className="rounded bg-white px-1.5 py-0.5 text-[9.5px] font-bold text-slate-700"
+                >
+                  {b}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          {membershipNotice && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] font-bold text-[#92400E]">
+              {membershipNotice}
+            </div>
+          )}
+
+          {onCooldown && !alreadyMemberOfTarget && (
+            <div className="rounded-lg bg-rose-50 px-3 py-1.5 text-[10.5px] font-bold text-rose-700">
+              Cooldown Active: You may re-apply to {applyTarget} in {cooldownUntil}.
+            </div>
+          )}
+
+          <button
+            type="button"
+            disabled={locked || ap <= 0 || onCooldown}
+            onClick={() => {
+              const res = applyForPartyMembership(state, applyTarget);
+              setMembershipNotice(res.message);
+              onUpdateState(res.state);
+            }}
+            className="btn-civic w-full rounded-xl border border-[#1E293B] bg-[#FACC15] py-2.5 text-xs font-extrabold text-[#1E293B] hover:brightness-105 disabled:opacity-45"
+          >
+            {onCooldown
+              ? `Re-apply to ${applyTarget} in ${cooldownUntil}`
+              : `Submit ${applyTarget} Membership Form (1 AP)`}
+          </button>
+        </section>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      {/* Party Fleet & Treasury Banner */}
+      <section className="rounded-2xl border-2 border-[#15803D]/30 bg-white p-3.5 shadow-xs space-y-2.5">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-1.5">
+            <Car className="h-4 w-4 text-[#15803D]" />
+            <h2 className="text-xs font-extrabold text-[#15803D] uppercase">
+              {pShort} HQ &amp; Treasury
+            </h2>
+          </div>
+          <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-mono-tabular text-[10px] font-extrabold text-[#15803D]">
+            {rallyCap} Rallies / 6m
+          </span>
+        </div>
+
+        <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2">
+          <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#1E293B]">
+            <Coins className="h-4 w-4 text-[#EAB308]" />
+            <span>{pShort} Party Treasury</span>
+          </div>
+          <span
+            className={`font-mono-tabular text-sm font-black ${
+              assets.partyTreasury < 15000 ? 'text-rose-600' : 'text-[#15803D]'
+            }`}
+          >
+            {formatMoney(assets.partyTreasury)}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-semibold text-slate-600">
+          <span>
+            Members: <strong className="text-[#15803D]">{(assets.partyMembersCount ?? 1200).toLocaleString()}</strong>
+          </span>
+          <span>
+            Branches: <strong className="text-[#15803D]">{assets.partyBranchesCount ?? 14}</strong>
+          </span>
+          <span>
+            Elders: <strong className="text-[#15803D]">{state.eldersGoodwill ?? 35}%</strong>
+          </span>
+          <span>
+            HQ: <strong>{assets.headOffice ? 'Owned' : 'Leased'}</strong> · Disc{' '}
+            <strong className="text-[#15803D]">{Math.round(discount * 100)}%</strong>
+          </span>
+        </div>
+
+        {assets.partyDebt > 0 && (
+          <div className="rounded-lg bg-rose-50 px-2.5 py-1 text-[10px] font-bold text-rose-700">
+            Party Campaign Debt: {formatMoney(assets.partyDebt)} (default risks sheriff auction!)
+          </div>
+        )}
+      </section>
+
+      {/* DEDICATED PARTY PROPERTY & FLEET PANEL (Request & Donate buttons next to every asset!) */}
+      {!isInd && (
+        <section className="rounded-2xl border-2 border-[#15803D]/35 bg-white p-3.5 shadow-xs space-y-2.5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#1E293B] uppercase">
+              <Building2 className="h-4 w-4 text-[#15803D]" />
+              <span>Party Property &amp; Fleet</span>
+            </div>
+            <span className="font-mono-tabular text-[10px] font-bold text-[#15803D]">
+              Cash {formatMoney(state.bankBalance)}
+            </span>
+          </div>
+
+          <p className="text-[10px] text-slate-600">
+            <strong>Request</strong> allocates an asset from the treasury for your ward/district. <strong>Donate</strong> funds one personally to boost Loyalty, Elders Goodwill, and Primary backing.
+          </p>
+
+          {propNotice && (
+            <div className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-[10px] font-bold text-[#92400E]">
+              {propNotice}
+            </div>
+          )}
+
+          {/* Head Office status row */}
+          <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50/50 px-2.5 py-2 text-[11px]">
+            <div>
+              <div className="font-extrabold text-[#1E293B]">Party Head Office</div>
+              <div className="text-[9.5px] text-slate-600">
+                {assets.headOffice ? 'Permanent National HQ Building' : 'Leased Offices'}
+              </div>
+            </div>
+            <span className="rounded-md bg-white px-2 py-0.5 text-[10px] font-extrabold text-[#15803D]">
+              {assets.headOffice ? 'OWNED' : 'LEASED'}
+            </span>
+          </div>
+
+          <div className="space-y-1.5">
+            {PARTY_ASSET_CATALOG.map((item) => {
+              const ownedCount = getOwnedCount(item.id);
+              const canDonate = !locked && ap > 0 && state.bankBalance >= item.cost;
+              return (
+                <div
+                  key={item.id}
+                  className="rounded-xl border border-slate-200 bg-[#FAFAF9] p-2.5 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {item.category === 'vehicle' ? (
+                        <Car className="h-3.5 w-3.5 shrink-0 text-[#15803D]" />
+                      ) : (
+                        <Building2 className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="truncate text-[11px] font-extrabold text-[#1E293B]">
+                          {item.name}
+                        </div>
+                        <div className="truncate text-[9px] text-slate-500">
+                          {item.effect}
+                        </div>
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded-md bg-white border border-slate-200 px-1.5 py-0.5 font-mono-tabular text-[10px] font-black text-[#1E293B]">
+                      ×{ownedCount}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      disabled={locked || ap <= 0}
+                      onClick={() => {
+                        const res = requestPartyPropertyAsset(state, item.id);
+                        setPropNotice(res.message);
+                        onUpdateState(res.state);
+                      }}
+                      className="btn-civic flex items-center justify-center gap-1 rounded-lg border border-[#15803D] bg-emerald-50 py-1.5 text-[10px] font-extrabold text-[#15803D] hover:bg-emerald-100 disabled:opacity-40"
+                    >
+                      <HandCoins className="h-3 w-3" />
+                      <span>Request ({formatMoney(Math.round(item.cost * 0.35))})</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canDonate}
+                      onClick={() => {
+                        onUpdateState(donatePartyPropertyAsset(state, item.id));
+                        setPropNotice(
+                          `Donated ${item.name} to ${pShort}! +Loyalty, +Elders Goodwill, +Primary Backing.`
+                        );
+                      }}
+                      className="btn-civic flex items-center justify-center gap-1 rounded-lg border border-[#1E293B] bg-[#FACC15] py-1.5 text-[10px] font-extrabold text-[#1E293B] hover:brightness-105 disabled:opacity-40"
+                    >
+                      <Gift className="h-3 w-3" />
+                      <span>Donate ({formatMoney(item.cost)})</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* REQUEST CASH / STIPEND FROM PARTY TREASURY */}
+      {!isInd && (
+        <section className="rounded-2xl border border-[#EAB308]/70 bg-white p-3.5 shadow-xs space-y-2">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#1E293B] uppercase">
+              <HandCoins className="h-4 w-4 text-[#EAB308]" />
+              <span>Campaign Stipends &amp; Materials</span>
+            </div>
+            <span className="text-[9.5px] font-extrabold text-[#15803D]">
+              Loyalty {state.stats.loyalty}% · Inf {state.influence}
+            </span>
+          </div>
+          {reqNotice && (
+            <div className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-[10px] font-bold text-[#92400E]">
+              {reqNotice}
+            </div>
+          )}
+          <div className="space-y-1.5">
+            {PARTY_REQUEST_CATALOG.map((item) => (
+              <div
+                key={item.kind}
+                className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-[#FAFAF9] p-2"
+              >
+                <div className="min-w-0">
+                  <div className="truncate text-[11px] font-extrabold text-[#1E293B]">
+                    {item.label}
+                  </div>
+                  <div className="text-[9px] text-slate-600">{item.effectHint}</div>
+                </div>
+                <button
+                  type="button"
+                  disabled={locked || ap <= 0}
+                  onClick={() => {
+                    const res = requestFromPartyTreasury(state, item.kind);
+                    setReqNotice(res.message);
+                    onUpdateState(res.state);
+                  }}
+                  className="btn-civic shrink-0 rounded-lg border border-[#15803D] bg-emerald-50 px-2.5 py-1.5 text-[9.5px] font-extrabold text-[#15803D] hover:bg-emerald-100 disabled:opacity-40"
+                >
+                  Request ({formatMoney(item.cost)})
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* PLAYABLE PARTY TREASURER COMMAND DESK */}
+      {!isInd && controlsTreasury && (
+        <section className="rounded-2xl border-2 border-[#15803D] bg-emerald-50/70 p-3.5 shadow-xs space-y-2.5">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#15803D] uppercase">
+              <Crown className="h-4 w-4 text-[#EAB308]" />
+              <span>{isTreasurer ? 'Treasurer Control Desk' : 'Leader Treasury Oversight'}</span>
+            </div>
+            <span className="font-mono-tabular text-[10px] font-extrabold text-[#15803D]">
+              {formatMoney(assets.partyTreasury)}
+            </span>
+          </div>
+
+          {assets.partyTreasury < 15000 && (
+            <div className="flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[10px] font-extrabold text-rose-700">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              <span>DANGER: Treasury below P15,000! Chairman may fire &amp; expel you at year-end.</span>
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <div className="text-[10px] font-extrabold uppercase text-slate-600">
+              Pending Member Requests ({pendingRequests.length})
+            </div>
+            {pendingRequests.length === 0 ? (
+              <div className="rounded-lg bg-white px-2.5 py-2 text-[10px] font-semibold text-slate-500">
+                No pending member requests. Advance time for new submissions.
+              </div>
+            ) : (
+              pendingRequests.map((req) => (
+                <div
+                  key={req.id}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-white p-2"
+                >
+                  <div className="min-w-0">
+                    <div className="truncate text-[10.5px] font-extrabold text-[#1E293B]">
+                      {req.requesterName} — {req.label}
+                    </div>
+                    <div className="text-[9.5px] text-slate-500">
+                      {formatMoney(req.cost)} · +{req.loyaltyBonus}% Loyalty on approval
+                    </div>
+                  </div>
+                  <div className="flex shrink-0 gap-1">
+                    <button
+                      type="button"
+                      disabled={locked || assets.partyTreasury < req.cost}
+                      onClick={() =>
+                        onUpdateState(decideMemberTreasuryRequest(state, req.id, 'approve'))
+                      }
+                      className="rounded-lg border border-[#15803D] bg-emerald-50 px-2 py-1 text-[9.5px] font-extrabold text-[#15803D] disabled:opacity-40"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      disabled={locked}
+                      onClick={() =>
+                        onUpdateState(decideMemberTreasuryRequest(state, req.id, 'deny'))
+                      }
+                      className="rounded-lg border border-slate-300 bg-[#FAFAF9] px-2 py-1 text-[9.5px] font-bold text-slate-600"
+                    >
+                      Deny
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            {state.districts[0] && (
+              <button
+                type="button"
+                disabled={locked || assets.partyTreasury < 15000}
+                onClick={() =>
+                  onUpdateState(
+                    fundDistrictFromPartyTreasury(state, state.districts[0].id, 15000)
+                  )
+                }
+                className="btn-civic rounded-lg border border-[#15803D] bg-white px-2 py-1.5 text-[9.5px] font-extrabold text-[#15803D] disabled:opacity-40"
+              >
+                Fund {state.districts[0].name} (P15k)
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={locked || assets.partyTreasury < 28000}
+              onClick={() => onUpdateState(buyPartyAssetFromTreasury(state, 'bakkie'))}
+              className="btn-civic rounded-lg border border-[#1E293B] bg-[#FACC15] px-2 py-1.5 text-[9.5px] font-extrabold text-[#1E293B] disabled:opacity-40"
+            >
+              Buy Party Bakkie (P28k)
+            </button>
+          </div>
+
+          {isTreasurer && (
+            <button
+              type="button"
+              disabled={locked || assets.partyTreasury < 10000}
+              onClick={() => onUpdateState(skimPartyTreasury(state, 10000))}
+              className="btn-civic w-full rounded-lg border border-rose-400 bg-rose-50 py-1.5 text-[10px] font-extrabold text-rose-700 hover:bg-rose-100 disabled:opacity-40"
+            >
+              Secretly Skim P10,000 to Personal Bank (High Firing &amp; Expulsion Risk!)
+            </button>
+          )}
+        </section>
+      )}
+
+      {/* ACTIVE PARTY STRUCTURE ROLE DUTIES + TOPPLING RISK */}
+      {!isInd && state.playerPartyRole && (
+        <section className="rounded-2xl border-2 border-[#15803D] bg-emerald-50/70 p-3.5 shadow-xs space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#15803D] uppercase">
+                <Crown className="h-4 w-4" />
+                <span>
+                  Your Role Duties ({state.playerPartyRole.replace('_', ' ')})
+                </span>
+              </div>
+              <div className="text-[10px] font-bold text-slate-600">
+                Party Confidence:{' '}
+                <span
+                  className={
+                    (state.partyConfidence ?? 70) < 40
+                      ? 'text-rose-700 font-extrabold'
+                      : 'text-[#15803D] font-extrabold'
+                  }
+                >
+                  {state.partyConfidence ?? 70}%
+                </span>{' '}
+                · Tenure {state.partyMembershipYears ?? 0} yr(s)
+                {isPlayerLeaderOfOpposition(state) && (
+                  <span className="ml-1.5 rounded bg-[#FACC15] px-1.5 py-0.5 text-[8.5px] font-extrabold text-[#1E293B] uppercase">
+                    Leader of Opposition
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+          <p className="text-[9.5px] text-slate-600">
+            Complete role duties to grow party membership, treasury, branches &amp; national approval — and keep confidence above 25% so rivals cannot topple you!
+          </p>
+          {dutyNotice && (
+            <div className="rounded-xl border border-[#15803D]/40 bg-white px-2.5 py-1.5 text-[10px] font-extrabold text-[#15803D]">
+              {dutyNotice}
+            </div>
+          )}
+          <div className="grid gap-1.5">
+            {PARTY_ROLE_DUTIES.filter((d) => d.role === state.playerPartyRole).map((duty) => {
+              const done = (state.partyDutiesDoneThisYear ?? []).includes(duty.id);
+              const gainLine = `+${duty.membersGain} Members · +${formatMoney(duty.treasuryGain)} Treasury${
+                duty.branchesGain > 0 ? ` · +${duty.branchesGain} Branch` : ''
+              } · +${duty.approvalGain}% Approval · +${duty.loyaltyGain}% Loy`;
+              return (
+                <button
+                  key={duty.id}
+                  type="button"
+                  disabled={locked || ap <= 0 || done}
+                  onClick={() => {
+                    onUpdateState(performPartyRoleDuty(state, duty.id));
+                    setDutyNotice(`${duty.label}: ${gainLine}`);
+                  }}
+                  className={`btn-civic flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 text-left text-[10px] disabled:opacity-50 ${
+                    done
+                      ? 'border-emerald-300 bg-white text-slate-500'
+                      : 'border-[#15803D]/40 bg-white hover:bg-emerald-50 text-[#1E293B]'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="font-extrabold">
+                      {duty.label} {done ? '✓' : ''}
+                    </div>
+                    <div className="text-[9px] text-slate-500">{duty.description}</div>
+                    <div className="mt-0.5 text-[8.5px] font-extrabold text-[#15803D]">
+                      {gainLine}
+                    </div>
+                  </div>
+                  <span className="shrink-0 font-mono-tabular text-[9px] font-extrabold text-[#15803D]">
+                    {done ? 'DONE' : '1 AP'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* FULL 10-ROLE PARTY STRUCTURE HIERARCHY (EASIEST -> HARDEST) */}
+      {!isInd && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#1E293B] uppercase">
+              <Users className="h-4 w-4 text-[#15803D]" />
+              <span>{pShort} Leadership Structure (10 Roles)</span>
+            </div>
+            <span className="text-[9px] font-extrabold text-slate-500">
+              Your Loyalty: {state.stats.loyalty}% · {state.partyMembershipYears ?? 0}y
+            </span>
+          </div>
+          <p className="text-[9.5px] text-slate-500">
+            All 10 positions require an Elective Congress Primary. Hold at least <strong>Additional Member</strong> to contest Parliament. Losing a challenge for Chairman, Vice President, or Party President slashes Loyalty by -25% to -45%!
+          </p>
+          {roleNotice && (
+            <div
+              data-testid="party-role-alert"
+              className={`rounded-xl border px-2.5 py-2 text-[10.5px] font-extrabold ${
+                roleNotice.ok
+                  ? 'border-[#15803D] bg-emerald-50 text-[#15803D]'
+                  : 'border-rose-300 bg-rose-50 text-rose-800'
+              }`}
+            >
+              {roleNotice.text}
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            {structure.map((slot) => {
+              const req = PARTY_ROLE_REQUIREMENTS.find((r) => r.role === slot.role);
+              return (
+                <div
+                  key={slot.role}
+                  className={`rounded-xl border p-2.5 space-y-1 ${
+                    slot.isPlayer
+                      ? 'border-[#15803D] bg-emerald-50/70'
+                      : 'border-slate-200 bg-[#FAFAF9]'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {req && (
+                          <span className="rounded bg-slate-200 px-1 py-0 text-[8.5px] font-extrabold text-slate-700">
+                            #{req.order}
+                          </span>
+                        )}
+                        <span className="text-[11px] font-extrabold text-[#1E293B]">
+                          {slot.title}
+                        </span>
+                        {slot.isPlayer && (
+                          <span className="rounded bg-[#15803D] px-1.5 py-0 text-[8.5px] font-extrabold text-white uppercase">
+                            You
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10.5px] font-bold text-[#15803D]">
+                        {slot.holderName}
+                      </div>
+                      <div className="text-[9px] text-slate-500">{slot.description}</div>
+                      {req && !slot.isPlayer && (
+                        <div className="text-[8.5px] font-bold text-slate-500">
+                          Req: {req.minLoyalty}% Loy · {req.minInfluence} Inf · Office {req.minOffice}+ · {req.minPartyYears}y in party
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex shrink-0 flex-col gap-1">
+                      {!slot.isPlayer && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const res = launchPartyRolePrimary(state, slot.role);
+                            if (res.ok) {
+                              setRoleNotice(null);
+                              setRoleAlertOpen(false);
+                            } else {
+                              setRoleNotice({
+                                role: slot.role,
+                                title: slot.title,
+                                ok: false,
+                                text: res.message,
+                              });
+                              setRoleAlertOpen(true);
+                            }
+                            onUpdateState(res.state);
+                          }}
+                          className="btn-civic rounded-lg border border-[#1E293B] bg-[#FACC15] px-2 py-1 text-[9px] font-extrabold text-[#1E293B] hover:brightness-105"
+                        >
+                          Run (1 AP)
+                        </button>
+                      )}
+                      {state.isPartyLeader && !slot.isPlayer && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSelectedRoleForSwap(
+                              selectedRoleForSwap === slot.role ? null : slot.role
+                            )
+                          }
+                          className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-[9px] font-extrabold text-slate-700"
+                        >
+                          Swap
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-x-2.5 text-[9px] font-mono-tabular font-bold text-slate-600">
+                    <span>Loy {slot.loyalty}%</span>
+                    <span>Smarts {slot.smarts}</span>
+                    <span>Int {slot.integrity}</span>
+                    <span>Pop {slot.popularity}</span>
+                  </div>
+
+                  {roleNotice && !roleNotice.ok && roleNotice.role === slot.role && (
+                    <div
+                      data-testid="party-role-alert-inline"
+                      className="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[10px] font-extrabold text-rose-800"
+                    >
+                      {roleNotice.text}
+                    </div>
+                  )}
+
+                  {selectedRoleForSwap === slot.role && (
+                    <div className="flex flex-wrap gap-1 pt-1">
+                      {swapCandidates.map((npc) => (
+                        <button
+                          key={npc.id}
+                          type="button"
+                          onClick={() => {
+                            onUpdateState(appointNpcToPartyRole(state, slot.role, npc.id));
+                            setSelectedRoleForSwap(null);
+                          }}
+                          className="rounded-md border border-[#15803D] bg-white px-2 py-0.5 text-[9px] font-extrabold text-[#15803D] hover:bg-emerald-50"
+                        >
+                          {npc.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Party Manifesto (3 Core Promises) */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs space-y-2">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#1E293B] uppercase">
+            <ScrollText className="h-4 w-4 text-[#2563EB]" />
+            <span>{pShort} Election Manifesto</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {!canSetManifesto && (
+              <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-slate-700">
+                Read-Only
+              </span>
+            )}
+            <span className="font-mono-tabular text-[10px] font-extrabold text-[#2563EB]">
+              {assets.manifestoPromises.length}/3 Chosen
+            </span>
+          </div>
+        </div>
+        {!canSetManifesto && (
+          <div className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[10px] font-bold text-[#92400E]">
+            Manifesto drafting is restricted to the Party President and Vice President.
+          </div>
+        )}
+        <div className="grid grid-cols-1 gap-1.5">
+          {MANIFESTO_PROMISES.map((m) => {
+            const active = assets.manifestoPromises.includes(m.id);
+            return (
+              <button
+                key={m.id}
+                type="button"
+                disabled={!canSetManifesto}
+                onClick={() => togglePromise(m.id)}
+                className={`btn-civic flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-[11px] disabled:opacity-65 ${
+                  active
+                    ? 'border-[#15803D] bg-emerald-50 font-extrabold text-[#15803D]'
+                    : 'border-slate-200 bg-[#FAFAF9] font-semibold text-[#1E293B]'
+                }`}
+              >
+                <div>
+                  <div>{m.label}</div>
+                  <div className="text-[9.5px] font-normal text-slate-500">{m.targetHint}</div>
+                </div>
+                {active && <CheckCircle2 className="h-4 w-4 shrink-0 text-[#15803D]" />}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* DEDICATED FLOOR CROSSING & PARTY PANEL (Inside Party HQ Only) */}
+      {state.office < 6 && (
+        <section className="rounded-2xl border-2 border-[#EAB308]/70 bg-white p-3.5 shadow-xs space-y-2">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5">
+              <ArrowLeftRight className="h-4 w-4 text-[#15803D]" />
+              <h2 className="text-xs font-extrabold tracking-wider text-[#15803D] uppercase">
+                Floor Crossing &amp; Party
+              </h2>
+            </div>
+            <span className="text-[10.5px] font-bold text-slate-500">
+              {pShort} ({state.route})
+            </span>
+          </div>
+          <p className="text-[10px] text-slate-600">
+            Switching parties requires confirmation. Crossing the floor strips any party structure seat you hold in {pShort} and angers former allies.
+          </p>
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              (['BDP', 'BNF', 'BCP', 'AP', 'IND'] as PartyId[]).concat(
+                state.customParty ? ['CUSTOM'] : []
+              )
+            ).map((pid) => {
+              const active = state.playerPartyId === pid;
+              const lockedByOneParty =
+                state.stateMetrics.onePartyState &&
+                pid !== state.stateMetrics.rulingPartyId;
+              return (
+                <button
+                  key={pid}
+                  type="button"
+                  disabled={active || lockedByOneParty || locked}
+                  onClick={() => setPendingFloorCross(pid)}
+                  className={`btn-civic inline-flex items-center justify-center gap-1 rounded-xl px-2 py-2 text-[11px] font-extrabold min-h-[38px] whitespace-nowrap border ${
+                    active
+                      ? 'border-[#1E293B] bg-[#FACC15] text-[#1E293B]'
+                      : lockedByOneParty
+                      ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                      : 'border-slate-200 bg-[#FAFAF9] text-slate-700 hover:border-emerald-500'
+                  }`}
+                >
+                  <PartyEmblemIcon
+                    partyId={pid}
+                    customParty={state.customParty}
+                    className="h-3.5 w-3.5 shrink-0"
+                  />
+                  <span>{getPartyShort(pid, state.customParty)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* CONFIRMATION MODAL: FLOOR CROSSING & LOSING PARTY STRUCTURE ROLE */}
+      {pendingFloorCross && (() => {
+        const heldSlot = structure.find(
+          (slot) => slot.isPlayer || (state.playerPartyRole && slot.role === state.playerPartyRole)
+        );
+        const roleLabel = heldSlot?.title ?? null;
+        const newPartyShort = getPartyShort(pendingFloorCross, state.customParty);
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Confirm Floor Crossing"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E293B]/75 p-4"
+          >
+            <div className="w-full max-w-sm rounded-2xl border-2 border-[#15803D] bg-[#FAFAF9] p-4 text-[#1E293B] shadow-2xl space-y-3">
+              <div className="text-[10px] font-extrabold tracking-widest text-rose-700 uppercase">
+                Defection &amp; Structure Warning
+              </div>
+              <h3 className="font-display text-lg font-bold text-[#1E293B]">
+                Cross the Floor: {pShort} → {newPartyShort}?
+              </h3>
+              <div className="flex items-center justify-center gap-3 rounded-xl border border-slate-200 bg-white py-2.5 px-3">
+                <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-700">
+                  <PartyEmblemIcon partyId={state.playerPartyId} customParty={state.customParty} className="h-5 w-5" />
+                  <span>{pShort}</span>
+                </div>
+                <ArrowLeftRight className="h-4 w-4 text-rose-600" />
+                <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#15803D]">
+                  <PartyEmblemIcon partyId={pendingFloorCross} customParty={state.customParty} className="h-5 w-5" />
+                  <span>{newPartyShort}</span>
+                </div>
+              </div>
+              <p className="text-xs leading-relaxed text-slate-700">
+                Crossing the floor from <strong>{pShort}</strong> to <strong>{newPartyShort}</strong> will immediately strip you of your position as{' '}
+                <strong>{roleLabel ?? 'Member (No Executive Role)'}</strong> and anger your former allies. Do you want to continue?
+              </p>
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setPendingFloorCross(null)}
+                  className="btn-civic rounded-xl border border-slate-300 bg-white py-2.5 text-xs font-extrabold text-slate-700 hover:bg-slate-100"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdateState(switchParty(state, pendingFloorCross));
+                    setPendingFloorCross(null);
+                  }}
+                  className="btn-civic rounded-xl border border-rose-700 bg-rose-600 py-2.5 text-xs font-extrabold text-white hover:bg-rose-700"
+                >
+                  Confirm Floor Crossing
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* MISSING REQUIREMENTS ALERT DIALOG (Impossible to miss regardless of scroll position) */}
+      {roleAlertOpen && roleNotice && !roleNotice.ok && (
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-label={`Requirements Missing for ${roleNotice.title}`}
+          data-testid="party-role-alert-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E293B]/75 p-4"
+        >
+          <div className="w-full max-w-sm rounded-2xl border-2 border-rose-500 bg-[#FAFAF9] p-4 text-[#1E293B] shadow-2xl space-y-3">
+            <div className="flex items-center gap-2 text-[10.5px] font-extrabold tracking-widest text-rose-700 uppercase">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-600" />
+              <span>Requirements Lacking</span>
+            </div>
+            <h3 className="font-display text-base font-bold text-[#1E293B]">
+              Cannot Run for {roleNotice.title}
+            </h3>
+            <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-bold leading-relaxed text-rose-900">
+              {roleNotice.text}
+            </div>
+            <p className="text-[10.5px] font-medium text-slate-600">
+              Build up your <strong>Party Loyalty</strong>, <strong>Influence</strong>, <strong>Political Office</strong>, and <strong>Party Years</strong> (and ensure you have at least <strong>1 AP</strong>) before challenging for this seat.
+            </p>
+            <button
+              type="button"
+              onClick={() => setRoleAlertOpen(false)}
+              className="btn-civic w-full rounded-xl border border-[#1E293B] bg-[#FACC15] py-2.5 text-xs font-extrabold text-[#1E293B] hover:brightness-105"
+            >
+              Got It
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

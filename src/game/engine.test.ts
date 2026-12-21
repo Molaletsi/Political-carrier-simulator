@@ -1,0 +1,3601 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  actOnWard,
+  advanceHalfYear,
+  ageUpYear,
+  bribeChronicleEditor,
+  computeTenderBidPricingPreview,
+  dateSocialNpc,
+  evaluateSocialAttraction,
+  fireNamedEmployee,
+  generateAnnualChronicleEdition,
+  getCompanyStaffQualityStats,
+  getPopularityElectionBonusPct,
+  hireNamedEmployee,
+  hireSocialNpc,
+  isChronicleWorthyHeadline,
+  partyWithSocialNpc,
+  promoteNamedEmployee,
+  rollPlayerLeak,
+  AD_CHANNELS,
+  LEAGUE_SPONSOR_SPECS,
+  ageSocialPeopleYear,
+  buySoccerClub,
+  buySoccerPlayer,
+  completeOrAcceptPrivateJob,
+  foundLowerDivisionClub,
+  generatePrivateJobsForCompany,
+  getLeagueSponsorTenderBonus,
+  getWeddingCost,
+  hireClubCoach,
+  processAnnualPrivateClientsTick,
+  runAnnualSoccerSeason,
+  runCompanyAdCampaign,
+  sellSoccerPlayer,
+  signLeagueSponsorship,
+  spendTimeWithSpouse,
+  sponsorSoccerTeam,
+  allocatePartyCampaignFunds,
+  applyForJob,
+  applyForPartyMembership,
+  applyForVacancy,
+  appointNpcToPortfolio,
+  attendKgotlaTownHall,
+  bribeNpcToDefect,
+  bribeOrGiftNpc,
+  buyLifestyleAsset,
+  buyNpcIntel,
+  buyOrUpgradeBusiness,
+  donatePartyPropertyAsset,
+  enrollInCourse,
+  evaluatePartyMembershipChance,
+  evaluateVacancyEligibility,
+  filterGrievancesForRole,
+  formatPlayerTitleName,
+  generateJobVacancies,
+  getCourseSpec,
+  isPartyMember,
+  isPlayerLeaderOfOpposition,
+  performCommunityDevelopment,
+  performPartyRoleDuty,
+  requestPartyPropertyAsset,
+  resolveBusinessLawsuit,
+  runForPartyRole,
+  syncRivalsForTier,
+  canContestParliamentSeat,
+  canEditPartyManifesto,
+  evaluateTenderFinancing,
+  getCompanyAssetValue,
+  getMutiOptionCost,
+  getNextTenderMilestoneInfo,
+  launchPartyRolePrimary,
+  PARTY_ROLE_REQUIREMENTS,
+  resolveTenderStrike,
+  takeTenderBackedLoan,
+  updateTenderOperations,
+  campaignInSettlement,
+  canAccessNationalBudget,
+  canAccessRebelHQ,
+  canRegisterBreakawayParty,
+  canUseCorporateLobbying,
+  canUseForeignBacker,
+  checkOfficeEligibility,
+  commitCrimeAction,
+  computeCoupRiskPct,
+  computeElectionWinOdds,
+  continueAsHeir,
+  counterRival,
+  createElectionPreview,
+  createInitialGameState,
+  donateToHomeVillage,
+  draftElectionTeamMember,
+  enrollInUniversity,
+  evaluateLoanUnderwriting,
+  evaluateMinisterQualification,
+  extrajudicialKillNpc,
+  fireNpc,
+  getDutiesForOffice,
+  getSectorCompanyAdvantage,
+  getTierEarningCap,
+  getWorkContactPoliticalBonus,
+  haveChild,
+  investInSettlement,
+  investigateNpc,
+  isActiveInPolitics,
+  maybeCreateWorkplaceEvent,
+  performWorkAction,
+  requestJobPromotion,
+  resignFromJob,
+  resolveWorkplaceEvent,
+  HOUSING_CATALOG,
+  NO_HOME_CHILD_NOTICE,
+  buyHousingProperty,
+  canHaveChildNow,
+  canUpgradeHomeSecurityNow,
+  getActiveOfficialResidence,
+  getCurrentResidenceSummary,
+  getEffectivePersonalProtectionPct,
+  getHousingBillingSummary,
+  getPrimaryOwnedHousingSpec,
+  getPrivateHomeRentalIncome,
+  getTenantInfoForHouse,
+  getUnusedLifestyleAssetSpecs,
+  moveBackToFamilyYard,
+  getActiveLoans,
+  getLoanRiskStatus,
+  paySpecificLoan,
+  rentHousingProperty,
+  sellHousingProperty,
+  sellLifestyleAsset,
+  setPrimaryOwnedHouse,
+  syncOfficialResidence,
+  toggleRentHouse,
+  toggleRentOutPrivateHome,
+  workAtJob,
+  launchNoConfidenceMotion,
+  manageSecurityApparatus,
+  marrySpouse,
+  openCoalitionModal,
+  openInvestorMeeting,
+  openNationalBudgetModal,
+  openPressConference,
+  orderMilitaryEscort,
+  payOffNationalDebt,
+  performAction,
+  performEconomyAction,
+  performMinistryDuty,
+  performOfficeDuty,
+  performRebelOp,
+  performRebelSecurityUpgrade,
+  poachMpForParty,
+  proposeParliamentaryBill,
+  takeUnderwrittenLoan,
+  workForPromotion,
+  proposeTaxChange,
+  registerBreakawayParty,
+  resolveAffairConfrontation,
+  resolveBlackmail,
+  resolveBudgetVote,
+  resolveByElection,
+  resolveCoalitionDeal,
+  resolveElection,
+  resolveElectionRiggingChallenge,
+  resolveForeignLeak,
+  resolveInvestorMeeting,
+  resolveNoConfidenceMotion,
+  resolveOppositionArrest,
+  resolveParliamentaryVote,
+  resolvePlotRumour,
+  resolvePressConference,
+  resolveSovereignDefault,
+  seekForeignFunding,
+  setMinimumWagePolicy,
+  setSchoolAllowancePolicy,
+  startAffair,
+  stepDownAndRetire,
+  submitNationalBudget,
+  switchParty,
+  switchRoute,
+  toggleStateGuardBeefUp,
+  triggerDeath,
+  upgradePersonalSecurity,
+  advocateDistrictDevelopment,
+  campaignInDistrict,
+  consultTraditionalDoctor,
+  donateAssetToParty,
+  endorseDistrictCandidate,
+  getDistrictLeaderInfo,
+  getPartyRallyCapacity,
+  getPartyRallyDiscount,
+  hostTownHallQA,
+  resignFromPolitics,
+  resolveGrievance,
+  runAnnualRivalDistrictPoaching,
+  setPartyManifesto,
+  buyCompanyEquipment,
+  buyOutRivalTycoon,
+  checkTenderEligibility,
+  executePendingTender,
+  getActiveTenders,
+  getEquipmentForSector,
+  getSingleMissingEquipment,
+  getTotalWorkers,
+  getWorkerRolesForSector,
+  hireWorker,
+  registerCompany,
+  resolveTenderBidAction,
+  runAnnualBusinessEmpireTurn,
+  sellCompany,
+  sponsorParty,
+  submitTenderBid,
+  applyPrimaryTactic,
+  buyPartyAssetFromTreasury,
+  claimPartyTreasurerRole,
+  createInitialPartyStructures,
+  createPrimaryElection,
+  decideMemberTreasuryRequest,
+  fundDistrictFromPartyTreasury,
+  isPlayerPartyTreasurer,
+  requestFromPartyTreasury,
+  resolvePrimaryBallot,
+  runAnnualTreasurerTurn,
+  shouldTriggerPrimary,
+  skimPartyTreasury,
+  createGeneralElectionTally,
+  createProtestCrisis,
+  evaluateCabinetLobby,
+  finalizeGeneralElectionTally,
+  getParliamentLeadershipInfo,
+  lobbyForCabinetMinistry,
+  maybeCreatePoliticalScandal,
+  performDisOperation,
+  resolvePoliticalScandal,
+  resolveProtestCrisis,
+  stepRevealElectionTally,
+  syncSeatTotals,
+} from './engine';
+import {
+  PARLIAMENT_ELECTED_SEATS,
+  PARLIAMENT_MAJORITY_SEATS,
+  SPECIALLY_ELECTED_SEATS,
+  TENDER_POOL,
+  TOTAL_PARLIAMENT_SEATS,
+} from './constants';
+
+const fixedRng = (val: number) => () => val;
+
+test('initial state seeds 32+ NPCs, 6 settlements, home ward/village roots, and tight wealth', () => {
+  const s = createInitialGameState({
+    playerName: 'Naledi Khumalo',
+    countryId: 'kalahari',
+    homeVillageId: 's_maun',
+    homeWard: 'Boseja Ward',
+    route: 'opposition',
+    rng: fixedRng(0.5),
+  });
+  assert.equal(s.age, 18);
+  assert.equal(s.bankBalance, 5000);
+  assert.equal(s.bankDebt, 0);
+  assert.equal(s.homeVillage, 'Maun');
+  assert.equal(s.homeWard, 'Boseja Ward');
+  assert.equal(s.settlements.length, 6);
+  assert.ok(s.personnel.length >= 32);
+});
+
+test('home ward kgotla, donations, and lifestyle assets affect ward trust, wealth, and upkeep', () => {
+  let s = createInitialGameState({
+    playerName: 'Thabo',
+    countryId: 'kalahari',
+    homeVillageId: 's_serowe',
+    route: 'ruling',
+    rng: fixedRng(0.1),
+  });
+  s = { ...s, bankBalance: 120000, actionPoints: 6, maxActionPoints: 6 };
+
+  const beforeTrust = s.homeWardTrust;
+  s = attendKgotlaTownHall(s);
+  assert.equal(s.homeWardTrust, beforeTrust + 10);
+
+  s = donateToHomeVillage(s, 'scholarship');
+  assert.ok(s.homeWardTrust >= beforeTrust + 32);
+
+  s = buyLifestyleAsset(s, 'asset_suv');
+  assert.ok(s.ownedAssets.includes('asset_suv'));
+
+  s = { ...s, office: 6, stateMetrics: { ...s.stateMetrics, treasury: 500 } };
+  s = orderMilitaryEscort(s);
+  assert.equal(s.militaryEscortActive, true);
+  assert.equal(s.stateMetrics.treasury, 470);
+});
+
+test('private investor meeting modal handles clean, shady, and decline options', () => {
+  let s = createInitialGameState({
+    playerName: 'Investor Test',
+    countryId: 'zambezi',
+    route: 'ruling',
+    rng: fixedRng(0.3),
+  });
+  s = { ...s, office: 2, bankBalance: 5000, actionPoints: 4 };
+  s = openInvestorMeeting(s, fixedRng(0.3));
+  assert.equal(s.activeModal.type, 'investor_meeting');
+  if (s.activeModal.type === 'investor_meeting') {
+    const offer = s.activeModal.offer;
+    const afterShady = resolveInvestorMeeting(s, offer, 'shady');
+    assert.equal(afterShady.activeModal.type, 'none');
+    assert.ok(afterShady.bankBalance > 5000);
+    assert.ok(afterShady.crimeHeat > 0);
+    assert.equal(afterShady.sealedIndictments, 1);
+  }
+});
+
+test('NPC pool appoint, replace bitter rival, fire high-pop rival, check plot, and eliminate work', () => {
+  let s = createInitialGameState({
+    playerName: 'President',
+    countryId: 'valoria',
+    route: 'ruling',
+    rng: fixedRng(0.2),
+  });
+  s = {
+    ...s,
+    office: 6,
+    highestOffice: 6,
+    isPartyLeader: true,
+    bankBalance: 350000,
+    actionPoints: 8,
+    maxActionPoints: 8,
+  };
+
+  // Bribe Col. Samuel Karanja (npc_5) and appoint ArmyChief, displacing Marcus Thorne (npc_4)
+  s = bribeOrGiftNpc(s, 'npc_5', 'plot');
+  const karanja = s.personnel.find((a) => a.id === 'npc_5')!;
+  assert.equal(karanja.isFriend, true);
+
+  s = appointNpcToPortfolio(s, 'npc_5', 'ArmyChief');
+  assert.equal(s.personnel.find((a) => a.id === 'npc_5')!.portfolio, 'ArmyChief');
+  const displaced = s.personnel.find((a) => a.id === 'npc_4')!;
+  assert.equal(displaced.portfolio, 'None');
+  assert.equal(displaced.bitter, true);
+
+  // Investigate plotting MP Grace Okafor (npc_2)
+  s = investigateNpc(s, 'npc_2');
+  assert.equal(s.personnel.find((a) => a.id === 'npc_2')!.plotDiscovered, true);
+
+  // Fire popular low-loyalty MP Grace Okafor -> bitter & plotting
+  s = fireNpc(s, 'npc_2', fixedRng(0.1));
+  const fired = s.personnel.find((a) => a.id === 'npc_2')!;
+  assert.equal(fired.bitter, true);
+  assert.equal(fired.isPlotting, true);
+
+  // Eliminate MP Pule Modise (npc_15)
+  s = extrajudicialKillNpc(s, 'npc_15', fixedRng(0.2));
+  assert.equal(s.personnel.find((a) => a.id === 'npc_15')!.alive, false);
+  assert.equal(s.sealedIndictments, 2);
+});
+
+test('Opposition Leader can appoint Shadow Cabinet and allocate Party funds', () => {
+  let s = createInitialGameState({
+    playerName: 'OpLeader',
+    countryId: 'kalahari',
+    route: 'opposition',
+    rng: fixedRng(0.2),
+  });
+  s = {
+    ...s,
+    office: 5,
+    isPartyLeader: true,
+    bankBalance: 120000,
+    actionPoints: 4,
+    maxActionPoints: 4,
+  };
+  s = appointNpcToPortfolio(s, 'npc_16', 'CampaignManager');
+  assert.equal(s.personnel.find((p) => p.id === 'npc_16')!.portfolio, 'CampaignManager');
+
+  s = allocatePartyCampaignFunds(s, 'modest');
+  assert.equal(s.bankBalance, 95000);
+  assert.ok(s.stateMetrics.partyUnity >= 74);
+});
+
+test('Parliamentary bill vote and Motion of No Confidence resolve cleanly', () => {
+  let s = createInitialGameState({
+    playerName: 'Speaker',
+    countryId: 'zambezi',
+    route: 'ruling',
+    rng: fixedRng(0.2),
+  });
+  s = {
+    ...s,
+    office: 6,
+    bankBalance: 100000,
+    actionPoints: 4,
+    stateMetrics: { ...s.stateMetrics, treasury: 2000, rulingSeats: 62 },
+  };
+  s = proposeParliamentaryBill(s, 'jobs_bill');
+  assert.equal(s.activeModal.type, 'parliament_vote');
+  if (s.activeModal.type === 'parliament_vote') {
+    const afterBill = resolveParliamentaryVote(
+      s,
+      s.activeModal.bill,
+      'compromise',
+      fixedRng(0.5)
+    );
+    assert.equal(afterBill.activeModal.type, 'none');
+    assert.ok(afterBill.stateMetrics.unemploymentRate < 24.5);
+  }
+
+  // Opposition MP Motion of No Confidence
+  let opp = createInitialGameState({
+    playerName: 'Rebel MP',
+    countryId: 'zambezi',
+    route: 'opposition',
+    rng: fixedRng(0.5),
+  });
+  opp = {
+    ...opp,
+    office: 3,
+    bankBalance: 80000,
+    stateMetrics: { ...opp.stateMetrics, oppositionSeats: 44, independentSeats: 8 },
+  };
+  opp = launchNoConfidenceMotion(opp);
+  assert.equal(opp.activeModal.type, 'no_confidence');
+  if (opp.activeModal.type === 'no_confidence') {
+    const res = resolveNoConfidenceMotion(
+      opp,
+      opp.activeModal.motion,
+      'bribe_defectors',
+      fixedRng(0.9)
+    );
+    assert.equal(res.activeModal.type, 'none');
+    assert.ok(res.stateMetrics.oppositionSeats >= 35);
+  }
+});
+
+test('settlements campaign, businesses, crime heat, cabinet duties, and One-Party inheritance work', () => {
+  let s = createInitialGameState({
+    playerName: 'Kofi',
+    countryId: 'aurelia',
+    route: 'opposition',
+    rng: fixedRng(0.2),
+  });
+  assert.equal(checkOfficeEligibility(s).eligible, false);
+
+  s = { ...s, bankBalance: 80000, actionPoints: 6, maxActionPoints: 6 };
+  const village = s.settlements[0];
+  s = campaignInSettlement(s, village.id);
+  const devBefore = s.settlements[0].development;
+  s = investInSettlement(s, village.id);
+  assert.equal(s.settlements[0].development, devBefore + 8);
+
+  s = buyOrUpgradeBusiness(s, 'biz_taxi');
+  s = performAction(s, 'crime_smuggling', fixedRng(0.5));
+  assert.ok(s.crimeHeat >= 24);
+
+  // Age up keeps personnel pool >= 32 active
+  const aged = ageUpYear(s, fixedRng(0.8));
+  assert.ok(aged.personnel.filter((p) => p.alive && !p.retired).length >= 32);
+
+  // Cabinet duty
+  let minState: import('../types/game').GameState = {
+    ...aged,
+    office: 4,
+    ministry: 'finance',
+    actionPoints: 3,
+  };
+  minState = performMinistryDuty(minState, 'mandate', fixedRng(0.5));
+  assert.equal(minState.ministryWorkDoneThisYear, true);
+
+  // Presidential policies + opposition presidency transfer + dynasty
+  const ready = {
+    ...s,
+    age: 45,
+    office: 5 as const,
+    highestOffice: 5 as const,
+    yearsInCurrentOffice: 5,
+    homeWardTrust: 80,
+    influence: 90,
+    following: 150000,
+    deliveriesCompleted: 25,
+    bankBalance: 850000,
+    stats: { approval: 85, integrity: 80, smarts: 80, loyalty: 85 },
+    stateMetrics: { ...s.stateMetrics, coalitionFormed: true, treasury: 2000 },
+  };
+  assert.equal(checkOfficeEligibility({ ...ready, yearsInCurrentOffice: 2 }).eligible, false);
+  assert.equal(checkOfficeEligibility(ready).eligible, true);
+  const preview = createElectionPreview(ready, 6, fixedRng(0.1));
+  assert.ok(computeElectionWinOdds(ready, preview, 'honest') > 40);
+  const afterWin = resolveElection(ready, preview, 'honest', (() => {
+    const rolls = [0.05, 0.85, 0.2];
+    let i = 0;
+    return () => rolls[i++ % rolls.length];
+  })());
+  assert.equal(afterWin.office, 6);
+  assert.equal(afterWin.activeModal.type, 'transfer_of_power');
+
+  let dyn = setMinimumWagePolicy(afterWin, 650);
+  dyn = setSchoolAllowancePolicy(dyn, 'generous');
+  dyn = marrySpouse(dyn, fixedRng(0.2));
+  dyn = haveChild(dyn, fixedRng(0.2));
+  dyn = startAffair(dyn, fixedRng(0.2));
+  dyn = resolveAffairConfrontation(dyn, 'hush_money', fixedRng(0.2));
+  dyn = { ...dyn, stats: { ...dyn.stats, loyalty: 88, approval: 75 } };
+  dyn = performAction(dyn, 'exec_one_party', fixedRng(0.5));
+  dyn = triggerDeath(dyn, 'Natural causes', fixedRng(0.5));
+  const gen2 = continueAsHeir(dyn, fixedRng(0.5));
+  assert.equal(gen2.generation, 2);
+  assert.equal(gen2.office, 6);
+
+  const switched = switchRoute(s, 'ruling');
+  assert.equal(switched.route, 'ruling');
+  const retired = stepDownAndRetire(afterWin, fixedRng(0.5));
+  assert.equal(retired.office, 0);
+});
+
+test('press conference timeout and smooth resolution update approval and WhatsApp rumors', () => {
+  let s = createInitialGameState({
+    playerName: 'Naledi',
+    countryId: 'kalahari',
+    route: 'ruling',
+    rng: fixedRng(0.4),
+  });
+  assert.equal(s.wards.length, 6);
+  assert.ok(s.rumors.length >= 2);
+
+  s = openPressConference(s, fixedRng(0.1));
+  assert.equal(s.pressConferenceUsedThisYear, true);
+  assert.equal(s.activeModal.type, 'press_conference');
+
+  if (s.activeModal.type === 'press_conference') {
+    const timedOut = resolvePressConference(s, s.activeModal.scenario, 'timeout', fixedRng(0.1));
+    assert.equal(timedOut.activeModal.type, 'none');
+    assert.ok(timedOut.stats.approval < s.stats.approval);
+    assert.ok(timedOut.rumors[0].text.includes('speechless'));
+
+    const aced = resolvePressConference({ ...s, stats: { ...s.stats, smarts: 70 } }, s.activeModal.scenario, 'smooth', fixedRng(0.1));
+    assert.ok(aced.stats.approval > s.stats.approval);
+    assert.equal(aced.rumors[0].sentiment, 'positive');
+  }
+});
+
+test('territory ward interaction, NPC intel purchase, and defection bribery work', () => {
+  let s = createInitialGameState({
+    playerName: 'Kabelo',
+    countryId: 'kalahari',
+    route: 'ruling',
+    rng: fixedRng(0.2),
+  });
+  s = { ...s, office: 3, bankBalance: 90000, actionPoints: 6, maxActionPoints: 6 };
+
+  const targetWard = s.wards[1];
+  s = actOnWard(s, targetWard.id, 'rally', fixedRng(0.2));
+  assert.equal(s.wards[1].loyaltyPct, targetWard.loyaltyPct + 11);
+
+  s = buyNpcIntel(s, 'npc_1', fixedRng(0.1));
+  assert.equal(s.personnel.find((p) => p.id === 'npc_1')!.intelBought, true);
+  assert.ok(s.personnel.some((p) => p.isPlotting && p.plotDiscovered));
+
+  const seatsBefore = s.stateMetrics.rulingSeats;
+  s = bribeNpcToDefect(s, 'npc_28', fixedRng(0.05));
+  assert.equal(s.personnel.find((p) => p.id === 'npc_28')!.faction, 'ruling');
+  assert.equal(s.stateMetrics.rulingSeats, seatsBefore + 1);
+});
+
+test('security apparatus, personal protection, coup risk radar, and plot rumour work', () => {
+  let s = createInitialGameState({
+    playerName: 'Commander',
+    countryId: 'zambezi',
+    route: 'ruling',
+    rng: fixedRng(0.2),
+  });
+  s = { ...s, bankBalance: 120000, actionPoints: 6, maxActionPoints: 6 };
+  // Family Yard blocks Personal Home Security upgrades
+  const blockedSec = upgradePersonalSecurity(s, 2);
+  assert.equal(blockedSec.personalSecurityTier, 0);
+  // Renting a home unlocks Personal Home Security upgrades
+  const rentedRes = rentHousingProperty(s, 'house_single_room');
+  assert.equal(rentedRes.ok, true);
+  s = upgradePersonalSecurity(rentedRes.state, 2);
+  assert.equal(s.personalSecurityTier, 2);
+
+  let pres: import('../types/game').GameState = {
+    ...s,
+    office: 6,
+    stats: { ...s.stats, loyalty: 46 },
+    stateMetrics: { ...s.stateMetrics, treasury: 2000 },
+  };
+  const initialRisk = computeCoupRiskPct(pres);
+  pres = manageSecurityApparatus(pres, 'army_pay_cut');
+  assert.ok(computeCoupRiskPct(pres) > initialRisk);
+
+  pres = manageSecurityApparatus(pres, 'army_pay_raise');
+  pres = toggleStateGuardBeefUp(pres);
+  assert.equal(pres.stateGuardBeefedUp, true);
+
+  pres = resolvePlotRumour(pres, 'npc_4', 'deploy_loyalists');
+  assert.equal(pres.militaryEscortActive, true);
+});
+
+test('national economy revenue, tax vote, debt payoff slider, sovereign default, and opposition rigging work', () => {
+  let s = createInitialGameState({
+    playerName: 'Economist',
+    countryId: 'kalahari',
+    route: 'ruling',
+    rng: fixedRng(0.2),
+  });
+  s = {
+    ...s,
+    office: 6,
+    bankBalance: 200000,
+    actionPoints: 8,
+    maxActionPoints: 8,
+    stateMetrics: { ...s.stateMetrics, treasury: 1500, nationalDebt: 3000 },
+  };
+
+  s = performEconomyAction(s, 'econ_infra', fixedRng(0.2));
+  assert.ok(s.stateMetrics.gdp > 34.8);
+
+  s = proposeTaxChange(s, 'high');
+  assert.equal(s.activeModal.type, 'parliament_vote');
+  if (s.activeModal.type === 'parliament_vote') {
+    s = resolveParliamentaryVote(s, s.activeModal.bill, 'bribe_mps', fixedRng(0.5));
+    assert.equal(s.stateMetrics.taxRate, 'high');
+  }
+
+  s = payOffNationalDebt(s, 500);
+  assert.equal(s.stateMetrics.nationalDebt, 2500);
+
+  s = { ...s, activeModal: { type: 'sovereign_default', interestDue: 400 } };
+  s = resolveSovereignDefault(s, 'restructure');
+  assert.equal(s.stateMetrics.creditRating, 'Junk');
+  assert.equal(s.stateMetrics.sanctionsActive, true);
+
+  // Opposition arrest & rigging challenge
+  let opp = createInitialGameState({
+    playerName: 'Challenger',
+    countryId: 'kalahari',
+    route: 'opposition',
+    rng: fixedRng(0.2),
+  });
+  opp = {
+    ...opp,
+    bankBalance: 80000,
+    stats: { ...opp.stats, approval: 75, smarts: 80, integrity: 80 },
+    activeModal: {
+      type: 'opposition_arrest',
+      arrest: { charge: 'Unlawful Assembly', detaineeName: 'Challenger', isSelf: true, bailCost: 2000 },
+    },
+  };
+  opp = resolveOppositionArrest(opp, 'observers', fixedRng(0.2));
+  assert.ok(opp.stats.approval >= 80);
+
+  const preview = createElectionPreview(opp, 1, fixedRng(0.1));
+  const afterRig = resolveElectionRiggingChallenge(
+    opp,
+    { preview, riggedMethod: 'Ballot Stuffing', marginPoints: 2 },
+    'leak_tallies',
+    fixedRng(0.05)
+  );
+  assert.equal(afterRig.office, 1);
+});
+
+test('multi-party start, floor crossing, and Hung Parliament coalition deals work', () => {
+  const bcp = createInitialGameState({
+    playerName: 'Lesego',
+    countryId: 'kalahari',
+    partyId: 'BCP',
+    rng: fixedRng(0.2),
+  });
+  assert.equal(bcp.playerPartyId, 'BCP');
+  assert.equal(bcp.route, 'opposition');
+  assert.equal(bcp.stateMetrics.partySeats.BDP, 36);
+
+  let switched = switchParty({ ...bcp, office: 3 }, 'BNF');
+  assert.equal(switched.playerPartyId, 'BNF');
+  assert.equal(switched.route, 'opposition');
+
+  switched = { ...switched, bankBalance: 60000 };
+  const coalOpen = openCoalitionModal(switched);
+  assert.equal(coalOpen.activeModal.type, 'coalition_negotiation');
+  if (coalOpen.activeModal.type === 'coalition_negotiation') {
+    const dealId = coalOpen.activeModal.coalition.options[0].id;
+    const afterDeal = resolveCoalitionDeal(coalOpen, dealId);
+    assert.equal(afterDeal.stateMetrics.coalitionFormed, true);
+    assert.equal(afterDeal.activeModal.type, 'none');
+  }
+});
+
+test('National Budget 6-slider vote triggers Government Shutdown on defeat and passes on compromise', () => {
+  let s = createInitialGameState({
+    playerName: 'FinanceMin',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.2),
+  });
+  assert.equal(canAccessNationalBudget(s), false);
+  s = {
+    ...s,
+    office: 4,
+    ministry: 'finance',
+    bankBalance: 100000,
+    actionPoints: 5,
+    stateMetrics: {
+      ...s.stateMetrics,
+      treasury: 1200,
+      partySeats: { BDP: 26, BNF: 26, BCP: 24, AP: 18, IND: 6, CUSTOM: 0 },
+    },
+  };
+  assert.equal(canAccessNationalBudget(s), true);
+  const modalOpen = openNationalBudgetModal(s, false);
+  assert.equal(modalOpen.activeModal.type, 'national_budget');
+
+  // Hostile budget rejected -> Shutdown
+  const hostileVote = submitNationalBudget(s, {
+    health: 8,
+    education: 8,
+    infrastructure: 8,
+    security: 40,
+    welfare: 6,
+    debt: 30,
+  });
+  assert.equal(hostileVote.activeModal.type, 'budget_vote');
+  if (hostileVote.activeModal.type === 'budget_vote') {
+    const shut = resolveBudgetVote(hostileVote, hostileVote.activeModal.vote, 'floor_vote', fixedRng(0.1));
+    assert.equal(shut.stateMetrics.governmentShutdown, true);
+    assert.ok(shut.stats.approval < s.stats.approval);
+  }
+
+  // Balanced budget with sweeten_welfare -> Passes & clears shutdown
+  const passVote = submitNationalBudget(
+    { ...s, stateMetrics: { ...s.stateMetrics, partySeats: { BDP: 52, BNF: 19, BCP: 15, AP: 8, IND: 6, CUSTOM: 0 }, governmentShutdown: true } },
+    { health: 20, education: 20, infrastructure: 22, security: 14, welfare: 14, debt: 10 }
+  );
+  if (passVote.activeModal.type === 'budget_vote') {
+    const passed = resolveBudgetVote(passVote, passVote.activeModal.vote, 'sweeten_welfare', fixedRng(0.9));
+    assert.equal(passed.stateMetrics.governmentShutdown, false);
+    assert.equal(passed.stateMetrics.budgetSubmittedThisYear, true);
+  }
+});
+
+test('Breakaway Party registration, Rebel HQ insurgency, Foreign Funding & Leak, and Hardcore debt/heir inheritance work', () => {
+  let s = createInitialGameState({
+    playerName: 'Maverick',
+    countryId: 'kalahari',
+    partyId: 'BNF',
+    rng: fixedRng(0.2),
+  });
+  s = {
+    ...s,
+    office: 3,
+    influence: 60,
+    following: 15000,
+    deliveriesCompleted: 10,
+    bankBalance: 5_200_000,
+    actionPoints: 8,
+    maxActionPoints: 8,
+    stats: { approval: 75, integrity: 70, smarts: 82, loyalty: 75 },
+  };
+  assert.equal(canRegisterBreakawayParty(s).eligible, true);
+  s = registerBreakawayParty(
+    s,
+    { name: 'Desert Reform Party', shortCode: 'DRP', color: 'purple', ideology: 'Reformist' },
+    fixedRng(0.3)
+  );
+  assert.equal(s.playerPartyId, 'CUSTOM');
+  assert.equal(s.formerPartyWarYears, 3);
+  assert.ok((s.stateMetrics.partySeats.CUSTOM ?? 0) > 0);
+
+  // Rebel HQ ops & takeover win
+  assert.equal(canAccessRebelHQ(s), true);
+  s = performRebelOp(s, 'recruit', fixedRng(0.9));
+  s = performRebelOp(s, 'smuggle', fixedRng(0.9));
+  s = performRebelOp(s, 'smuggle', fixedRng(0.9));
+  s = performRebelOp(s, 'sabotage', fixedRng(0.9));
+  assert.ok(s.rebel.strength >= 50);
+  const wonCoup = performRebelOp(s, 'takeover', fixedRng(0.05));
+  assert.equal(wonCoup.office, 6);
+  assert.equal(wonCoup.stateMetrics.sanctionsActive, true);
+
+  // Crushed takeover execution permanent death
+  const executed = performRebelOp(s, 'takeover', fixedRng(0.95));
+  const exec2 = executed.screen === 'gameover' ? executed : performRebelOp(s, 'takeover', (() => {
+    const rolls = [0.99, 0.1];
+    let idx = 0;
+    return () => rolls[idx++ % rolls.length];
+  })());
+  assert.equal(exec2.screen, 'gameover');
+  assert.equal(exec2.deathSummary?.permanent, true);
+
+  // Foreign Funding + Leak + Hardcore 22% APR debt & 85% heir debt inheritance
+  let f = createInitialGameState({
+    playerName: 'Agent',
+    countryId: 'zambezi',
+    partyId: 'AP',
+    rng: fixedRng(0.2),
+  });
+  // Citizen (office 0) is blocked from rival_intel & mining_tycoon
+  assert.equal(canUseForeignBacker(f, 'rival_intel'), false);
+  assert.equal(canUseForeignBacker(f, 'mining_tycoon'), false);
+  const blockedForeign = seekForeignFunding(f, 'rival_intel', fixedRng(0.2));
+  assert.equal(blockedForeign.foreignExposure, 0);
+
+  f = { ...f, office: 4, influence: 65, bankBalance: 20000, bankDebt: 10000, actionPoints: 5, maxActionPoints: 5 };
+  f = seekForeignFunding(f, 'rival_intel', fixedRng(0.2));
+  assert.ok(f.foreignExposure >= 38);
+  const leaked = ageUpYear(f, fixedRng(0.1));
+  assert.equal(leaked.activeModal.type, 'foreign_leak');
+  if (leaked.activeModal.type === 'foreign_leak') {
+    const denied = resolveForeignLeak(leaked, leaked.activeModal.leak, 'deny');
+    assert.equal(denied.treasonWarrantActive, true);
+  }
+
+  // Heir inherits 85% of debt and bitter enemies
+  let dyn = marrySpouse({ ...f, bankDebt: 100000, bankBalance: 50000 }, fixedRng(0.1));
+  dyn = haveChild(dyn, fixedRng(0.1));
+  dyn = triggerDeath(dyn, 'Heart attack', fixedRng(0.5));
+  const heir = continueAsHeir(dyn, fixedRng(0.5));
+  assert.equal(heir.bankDebt, 85000);
+});
+
+test('influence-gated earning caps block low-tier windfalls and enforce career gates', () => {
+  const s = createInitialGameState({
+    playerName: 'Rookie',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.3),
+  });
+
+  // Citizen earning cap is strictly <= 2500
+  const cap = getTierEarningCap(s.office, s.influence);
+  assert.ok(cap <= 2500);
+
+  const afterFund = performAction(s, 'grassroots_fundraiser', fixedRng(0.5));
+  assert.ok(afterFund.bankBalance - s.bankBalance <= cap);
+
+  const afterSmuggle = performAction(s, 'crime_smuggling', fixedRng(0.5));
+  assert.ok(afterSmuggle.bankBalance - s.bankBalance <= cap);
+
+  // Corporate lobbying is locked at office 0
+  assert.equal(canUseCorporateLobbying(s), false);
+  const blockedCorp = performAction(s, 'corporate_lobbying', fixedRng(0.5));
+  assert.equal(blockedCorp.bankBalance, s.bankBalance);
+
+  // Multi-year + Influence + Following + Deliveries gates block early VDC jump
+  const nearReady = {
+    ...s,
+    age: 21,
+    yearsInCurrentOffice: 2,
+    homeWardTrust: 50,
+    bankBalance: 3000,
+    stats: { ...s.stats, approval: 50, loyalty: 45 },
+  };
+  const eligBlocked = checkOfficeEligibility(nearReady);
+  assert.equal(eligBlocked.eligible, false);
+  assert.ok(eligBlocked.reasons.some((r) => r.includes('Influence')));
+  assert.ok(eligBlocked.reasons.some((r) => r.includes('Following')));
+  assert.ok(eligBlocked.reasons.some((r) => r.includes('deliveries')));
+
+  const eligReady = {
+    ...nearReady,
+    influence: 18,
+    following: 300,
+    deliveriesCompleted: 2,
+  };
+  assert.equal(checkOfficeEligibility(eligReady).eligible, true);
+});
+
+test('mandatory office duties, secret citizen needs matching, and inner/outer rivals work across tiers', () => {
+  const s0 = createInitialGameState({
+    playerName: 'Naledi',
+    countryId: 'kalahari',
+    partyId: 'BNF',
+    rng: fixedRng(0.25),
+  });
+
+  // Unique duties exist for every office 0..6
+  for (const off of [0, 1, 2, 3, 4, 5, 6] as const) {
+    assert.ok(getDutiesForOffice(off).length >= 4);
+  }
+  assert.equal(s0.rivals.filter((r) => r.alignment === 'inner').length, 2);
+  assert.equal(s0.rivals.filter((r) => r.alignment === 'outer').length, 2);
+
+  // Secret Citizen Need: force a water need, verify random rally gives low/negative approval, while water duty gives huge approval
+  const withWaterNeed = {
+    ...s0,
+    bankBalance: 15000,
+    actionPoints: 5,
+    maxActionPoints: 5,
+    citizenNeeds: [
+      {
+        id: 'need_test_water',
+        category: 'water' as const,
+        locationLabel: s0.homeWard,
+        complaintText: 'Taps have been dry for 9 days!',
+        backlashText: 'Still no water while speeches continue!',
+        resolvedHeadline: 'Restored Clean Water & Boreholes in Ward',
+        urgency: 1,
+        spawnedYear: 2026,
+        yearsIgnored: 1,
+        resolved: false,
+      },
+    ],
+  };
+
+  const afterEmptyRally = performAction(withWaterNeed, 'public_rally', fixedRng(0.1));
+  assert.ok(afterEmptyRally.stats.approval <= withWaterNeed.stats.approval + 1);
+
+  const afterWaterDuty = performOfficeDuty(withWaterNeed, 'cit_borehole_watch', fixedRng(0.2));
+  assert.equal(afterWaterDuty.citizenNeeds[0].resolved, true);
+  assert.ok(afterWaterDuty.stats.approval >= withWaterNeed.stats.approval + 9);
+  assert.ok(afterWaterDuty.influence >= withWaterNeed.influence + 9);
+  assert.equal(afterWaterDuty.deliveriesCompleted, 1);
+
+  // Neglecting mandatory duties at office >= 1 triggers penalty in ageUpYear
+  const wardZeroDuties = {
+    ...s0,
+    office: 2 as const,
+    bankBalance: 25000,
+    dutiesDoneThisYear: [],
+  };
+  const aged = ageUpYear(wardZeroDuties, fixedRng(0.2));
+  assert.ok(aged.logs.some((l) => l.headline.includes('Neglected Office Duties')));
+
+  // Counter-play against inner/outer rival reduces rival power or hostility
+  const rivalId = aged.rivals[0].id;
+  const powerBefore = aged.rivals[0].power;
+  const afterDirt = counterRival({ ...aged, bankBalance: 25000, actionPoints: 3 }, rivalId, 'dig_dirt', fixedRng(0.2));
+  assert.ok(afterDirt.rivals[0].power < powerBefore);
+});
+
+test('citizen education, job promotions, criminal record, and strict bank underwriting work', () => {
+  let s = createInitialGameState({
+    playerName: 'Boitumelo',
+    countryId: 'kalahari',
+    partyId: 'BCP',
+    startingPath: 'education',
+    rng: fixedRng(0.5),
+  });
+  // Unemployed citizen capped at $1,000 microloan
+  const deniedBig = evaluateLoanUnderwriting(s, 50000);
+  assert.equal(deniedBig.approved, false);
+  assert.equal(deniedBig.maxLimit, 1000);
+  assert.ok(deniedBig.reason.includes('Loan Denied'));
+
+  const blockedLegacy = performAction(s, 'take_loan_large', fixedRng(0.5));
+  assert.equal(blockedLegacy.bankDebt, 0);
+
+  // Enroll & graduate in Teaching (2 years)
+  s = { ...s, bankBalance: 10000, actionPoints: 3 };
+  s = enrollInUniversity(s, 'teaching');
+  assert.equal(s.studyingField, 'teaching');
+  s = ageUpYear(s, fixedRng(0.5));
+  s = ageUpYear(s, fixedRng(0.5));
+  assert.equal(s.degree, 'teaching');
+  assert.equal(s.studyingField, null);
+
+  // Apply for Teacher job & promote
+  s = applyForJob({ ...s, actionPoints: 3 }, 'job_teacher');
+  assert.equal(s.job?.title, 'Public School Teacher');
+  const salaryBefore = s.job!.salary;
+  const employedLoan = evaluateLoanUnderwriting(s, 20000);
+  assert.ok(employedLoan.maxLimit > 1000);
+  assert.equal(evaluateLoanUnderwriting(s, 200000).approved, false);
+
+  // Asking early fails and lowers bossApproval; earning tenure & performance promotes
+  const earlyTry = requestJobPromotion({ ...s, actionPoints: 3 }, fixedRng(0.1));
+  assert.equal(earlyTry.job!.salary, salaryBefore);
+  assert.ok(earlyTry.job!.bossApproval < s.job!.bossApproval);
+
+  let ready: import('../types/game').GameState = {
+    ...s,
+    actionPoints: 3,
+    job: { ...s.job!, years: 2, performance: 90, bossApproval: 80 },
+  };
+  ready = requestJobPromotion(ready, fixedRng(0.1));
+  assert.ok(ready.job!.salary > salaryBefore);
+
+  // Crime getaway vs caught with permanent criminal record
+  const cleanCrime = commitCrimeAction({ ...s, actionPoints: 3 }, 'fraud', fixedRng(0.95));
+  assert.ok(cleanCrime.bankBalance > s.bankBalance);
+  assert.equal(cleanCrime.criminalRecord.length, 0);
+
+  const caughtCrime = commitCrimeAction({ ...s, actionPoints: 3 }, 'heist', fixedRng(0.01));
+  assert.ok(caughtCrime.inPrisonYears >= 2);
+  assert.ok(caughtCrime.criminalRecord.length === 1);
+  assert.ok(caughtCrime.creditScore < s.creditScore);
+});
+
+test('bank collateral repossession, test-the-waters early election, scoped duties, MP poaching, and rebel upgrades', () => {
+  let s = createInitialGameState({
+    playerName: 'Mpho',
+    countryId: 'kalahari',
+    partyId: 'BNF',
+    rng: fixedRng(0.5),
+  });
+
+  // Collateral repossession after 3 missed years (2 missed years triggers Demand Notice warning first)
+  let broke: import('../types/game').GameState = {
+    ...s,
+    office: 0,
+    bankBalance: 0,
+    bankDebt: 80000,
+    ownedAssets: ['asset_sedan'],
+    missedDebtYears: 1,
+    loans: [
+      {
+        id: 'loan_repo_test',
+        type: 'personal',
+        label: 'Personal Bank Loan',
+        principal: 80000,
+        interestRate: 0.11,
+        balance: 80000,
+        annualInterestAdded: 0,
+        totalInterestAccrued: 0,
+        lastPaymentYear: null,
+        originYear: s.year - 1,
+        yearsMissedPayment: 1,
+      },
+    ],
+  };
+  // Year 2 missed -> Demand Notice warning in Inbox, asset NOT seized yet
+  broke = ageUpYear(broke, fixedRng(0.5));
+  assert.equal(broke.ownedAssets.includes('asset_sedan'), true);
+  assert.ok(broke.logs.some((l) => l.headline.includes('Bank Demand Notice')));
+  assert.ok(broke.grievances.some((g) => g.title.includes('Bank Demand Notice')));
+
+  // Year 3 missed -> Court Summons + Asset Repossession
+  broke = ageUpYear(broke, fixedRng(0.5));
+  assert.equal(broke.ownedAssets.includes('asset_sedan'), false);
+  assert.ok(broke.logs.some((l) => l.headline.includes('COURT SUMMONS')));
+  assert.ok(broke.logs.some((l) => l.headline.includes('BANK REPOSSESSION')));
+
+  // Test the Waters early election for President from Citizen
+  const earlyPrev = createElectionPreview(s, 6, fixedRng(0.5));
+  assert.equal(earlyPrev.testTheWaters, true);
+  assert.ok(computeElectionWinOdds(s, earlyPrev, 'honest') < 25);
+  const earlyLoss = resolveElection({ ...s, bankBalance: 10000 }, earlyPrev, 'honest', fixedRng(0.99));
+  assert.ok(earlyLoss.nameRecognition >= 6);
+  assert.ok(earlyLoss.bankDebt > 0);
+
+  // Scoped ministry & global duties
+  const finDuties = getDutiesForOffice(4, 'finance');
+  const defDuties = getDutiesForOffice(4, 'defense');
+  assert.ok(finDuties.some((d) => d.id === 'min_finance_bonds'));
+  assert.ok(!finDuties.some((d) => d.id === 'min_defense_borders'));
+  assert.ok(defDuties.some((d) => d.id === 'min_defense_borders'));
+  const presDuties = getDutiesForOffice(6, null);
+  assert.ok(presDuties.some((d) => d.id === 'pres_global_summit'));
+
+  // Draft election team & MP poaching auto-wins Presidency on 34 majority seats for leader
+  let founder: import('../types/game').GameState = {
+    ...s,
+    playerPartyId: 'CUSTOM',
+    customParty: {
+      name: 'New Dawn',
+      shortCode: 'NDA',
+      color: 'emerald',
+      ideology: 'Reformist',
+      foundedYear: 2026,
+    },
+    isPartyLeader: true,
+    influence: 78,
+    bankBalance: 500000,
+    actionPoints: 4,
+    personnel: s.personnel.map((p) =>
+      p.id === 'npc_2' ? { ...p, role: 'MP', partyId: 'BDP', loyalty: 30, integrity: 32, bitter: true } : p
+    ),
+    stateMetrics: {
+      ...s.stateMetrics,
+      ...syncSeatTotals(
+        { BDP: 20, BNF: 8, BCP: 4, AP: 2, IND: 0, CUSTOM: 33 },
+        'BDP'
+      ),
+    },
+  };
+  founder = draftElectionTeamMember(founder, 'npc_16');
+  assert.ok(founder.draftedTeamIds.includes('npc_16'));
+  const poached = poachMpForParty(founder, 'npc_2', fixedRng(0.05));
+  assert.equal(poached.office, 6);
+  assert.equal(poached.route, 'ruling');
+
+  // Deep rebel training, camp security, and anti-discovery bribe
+  let reb: import('../types/game').GameState = {
+    ...s,
+    office: 2,
+    route: 'opposition',
+    bankBalance: 250000,
+    actionPoints: 5,
+    rebel: {
+      ...s.rebel,
+      active: true,
+      strength: 30,
+      efficiency: 15,
+      campSecurity: 15,
+    },
+  };
+  reb = performRebelSecurityUpgrade(reb, 'train', fixedRng(0.9));
+  assert.ok(reb.rebel.efficiency > 15);
+  reb = performRebelSecurityUpgrade(reb, 'camp_security', fixedRng(0.9));
+  assert.ok(reb.rebel.campSecurity > 15);
+  const riskBeforeBribe = reb.rebel.discoveryRisk;
+  reb = performRebelSecurityUpgrade(reb, 'bribe_intel', fixedRng(0.95));
+  assert.equal(reb.rebel.bribedIntel, true);
+  assert.ok(reb.rebel.discoveryRisk < riskBeforeBribe);
+});
+
+test('all 7 realism fixes: resign gate, national-only news, clean inheritance, harder promotions, half-year pacing, leader locks, minister qualifications', () => {
+  // 1. Ordinary Citizen has no personal political noise & half-year pacing
+  let c = createInitialGameState({
+    playerName: 'Lesedi',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    startingPath: 'education',
+    rng: fixedRng(0.5),
+  });
+  assert.equal(isActiveInPolitics(c), false);
+  assert.equal(c.halfYear, 0);
+  assert.ok(c.rumors.every((r) => r.text.includes('NATIONAL NEWS')));
+
+  const afterH1 = advanceHalfYear(c, fixedRng(0.5));
+  assert.equal(afterH1.year, 2026);
+  assert.equal(afterH1.halfYear, 1);
+  assert.equal(afterH1.age, 18);
+
+  const afterH2 = advanceHalfYear(afterH1, fixedRng(0.5));
+  assert.equal(afterH2.year, 2027);
+  assert.equal(afterH2.halfYear, 0);
+  assert.equal(afterH2.age, 19);
+  // Still ordinary citizen -> still no rival attack logs
+  assert.equal(afterH2.logs.some((l) => l.headline.includes('hammered you')), false);
+
+  // 2. Resign from job keeps businesses open & marks enteredPolitics
+  c = {
+    ...c,
+    actionPoints: 3,
+    businesses: [{ id: 'biz_tuckshop', level: 1 }],
+  };
+  c = applyForJob(c, 'job_clerk');
+  assert.ok(c.job !== null);
+  c = workAtJob(c);
+  assert.ok(c.job!.performance > 62);
+  c = resignFromJob(c);
+  assert.equal(c.job, null);
+  assert.equal(c.enteredPolitics, true);
+  assert.equal(c.businesses.length, 1);
+
+  // 3. Clean inheritance: NO job/degree/record/normal office; YES money/assets/businesses/debt
+  const parent: import('../types/game').GameState = {
+    ...c,
+    office: 3,
+    bankBalance: 100000,
+    bankDebt: 20000,
+    ownedAssets: ['asset_sedan'],
+    businesses: [{ id: 'biz_tuckshop', level: 2 }],
+    degree: 'law',
+    criminalRecord: ['Fraud Conviction'],
+    nameRecognition: 45,
+    draftedTeamIds: ['npc_1'],
+    job: {
+      id: 'job_lawyer',
+      title: 'Attorney',
+      field: 'law',
+      salary: 45000,
+      level: 2,
+      years: 3,
+      maxLevel: 4,
+      performance: 88,
+      bossApproval: 82,
+    },
+    children: [{ id: 'ch_1', name: 'Kago Lesedi', age: 20, gender: 'Son', smarts: 60, isHeir: true }],
+  };
+  const heir = continueAsHeir(parent, fixedRng(0.5));
+  assert.equal(heir.office, 0);
+  assert.equal(heir.job, null);
+  assert.equal(heir.degree, null);
+  assert.equal(heir.criminalRecord.length, 0);
+  assert.equal(heir.nameRecognition, 0);
+  assert.equal(heir.draftedTeamIds.length, 0);
+  assert.equal(heir.bankBalance, 80000);
+  assert.equal(heir.bankDebt, 17000);
+  assert.deepEqual(heir.ownedAssets, ['asset_sedan']);
+  assert.equal(heir.businesses.length, 1);
+  assert.equal(heir.enteredPolitics, false);
+
+  // 4. Party Leader only for drafting/poaching/appointing/firing
+  const nonLeader: import('../types/game').GameState = {
+    ...c,
+    office: 3,
+    isPartyLeader: false,
+    playerPartyId: 'BDP',
+    bankBalance: 500000,
+    actionPoints: 4,
+  };
+  assert.equal(draftElectionTeamMember(nonLeader, 'npc_16'), nonLeader);
+  assert.equal(poachMpForParty(nonLeader, 'npc_1', fixedRng(0.05)), nonLeader);
+  assert.equal(appointNpcToPortfolio(nonLeader, 'npc_1', 'Finance'), nonLeader);
+  assert.equal(fireNpc(nonLeader, 'npc_1', fixedRng(0.5)), nonLeader);
+
+  // 5. Minister qualifications
+  assert.equal(evaluateMinisterQualification({ ...c, degree: 'medicine' }, 'health').qualified, true);
+  assert.equal(evaluateMinisterQualification({ ...c, degree: 'economics' }, 'finance').qualified, true);
+  assert.equal(evaluateMinisterQualification({ ...c, degree: 'law' }, 'justice').qualified, true);
+  assert.equal(evaluateMinisterQualification({ ...c, degree: 'teaching' }, 'finance').qualified, false);
+  assert.equal(evaluateMinisterQualification({ ...c, degree: null, stats: { ...c.stats, smarts: 55 } }, 'health').qualified, false);
+});
+
+test('expanded politics: resign from politics, contested districts, grievances, party HQ assets, muti doctor, and unread badges', () => {
+  // Helper RNG sequence generator
+  const seqRng = (values: number[]) => {
+    let i = 0;
+    return () => values[i++ % values.length];
+  };
+
+  let s = createInitialGameState({
+    playerName: 'Kagiso',
+    countryId: 'kalahari',
+    partyId: 'BNF',
+    rng: fixedRng(0.5),
+  });
+
+  // 1. Resign from Politics: non-president clears office/party leader, preserves businesses/assets, hires pending job
+  const mpState: import('../types/game').GameState = {
+    ...s,
+    office: 3,
+    isPartyLeader: true,
+    enteredPolitics: true,
+    degree: 'teaching',
+    bankBalance: 80000,
+    actionPoints: 5,
+    businesses: [{ id: 'biz_tuckshop', level: 1 }],
+    ownedAssets: ['asset_sedan'],
+    unreadChronicle: 0,
+    unreadWhatsApp: 0,
+  };
+  const resignedMp = resignFromPolitics(mpState, 'job_teacher');
+  assert.equal(resignedMp.office, 0);
+  assert.equal(resignedMp.isPartyLeader, false);
+  assert.equal(resignedMp.enteredPolitics, false);
+  assert.equal(resignedMp.businesses.length, 1);
+  assert.deepEqual(resignedMp.ownedAssets, ['asset_sedan']);
+  assert.equal(resignedMp.job?.id, 'job_teacher');
+  assert.ok(resignedMp.unreadChronicle >= 1);
+  assert.ok(resignedMp.unreadWhatsApp >= 1);
+
+  // Resign from Presidency unseals sealedIndictments -> fine + prison
+  const presState: import('../types/game').GameState = {
+    ...mpState,
+    office: 6,
+    sealedIndictments: 2,
+    bankBalance: 100000,
+    inPrisonYears: 0,
+  };
+  const resignedPres = resignFromPolitics(presState, 'job_teacher');
+  assert.equal(resignedPres.office, 0);
+  assert.equal(resignedPres.sealedIndictments, 0);
+  assert.equal(resignedPres.bankBalance, 56000);
+  assert.equal(resignedPres.inPrisonYears, 2);
+  assert.equal(resignedPres.job, null); // in prison, so pending job not hired
+
+  // 2. Contested Districts, Campaigning, Development, Endorsements & Poaching
+  const activeLeader: import('../types/game').GameState = {
+    ...s,
+    office: 3,
+    isPartyLeader: true,
+    enteredPolitics: true,
+    bankBalance: 300000,
+    actionPoints: 8,
+    maxActionPoints: 8,
+    unreadChronicle: 0,
+    unreadWhatsApp: 0,
+  };
+  const targetDist = activeLeader.districts[0];
+  const leaderBefore = getDistrictLeaderInfo(targetDist);
+  assert.ok(['Safe', 'Lean', 'Toss-Up'].includes(leaderBefore.status));
+
+  // Campaign in district shifts support and bumps unreadChronicle
+  const afterRally = campaignInDistrict(activeLeader, targetDist.id, fixedRng(0.5));
+  assert.ok(
+    afterRally.districts[0].support.BNF > targetDist.support.BNF
+  );
+  assert.equal(afterRally.districts[0].lastRalliedYear, activeLeader.year);
+  assert.ok(afterRally.unreadChronicle > activeLeader.unreadChronicle);
+
+  // Advocate development uses personal cash when office < 4
+  const afterDev = advocateDistrictDevelopment(afterRally, targetDist.id);
+  assert.equal(afterDev.districts[0].developmentPushed, true);
+  assert.ok(afterDev.districts[0].support.BNF > afterRally.districts[0].support.BNF);
+
+  // Endorse candidate is leader-gated
+  const nonLeader = { ...afterDev, isPartyLeader: false, office: 3 as const };
+  assert.equal(endorseDistrictCandidate(nonLeader, targetDist.id, 'npc_16', 12000), nonLeader);
+  const afterEndorse = endorseDistrictCandidate(afterDev, targetDist.id, 'npc_16', 12000);
+  assert.equal(afterEndorse.districts[0].endorsedNpcId, 'npc_16');
+  assert.equal(afterEndorse.districts[0].endorsedFunded, 12000);
+
+  // Rival district poaching hits unguarded districts (lastRalliedYear < state.year)
+  const unguarded = {
+    ...activeLeader,
+    districts: activeLeader.districts.map((d) => ({ ...d, lastRalliedYear: activeLeader.year - 2 })),
+  };
+  const poached = runAnnualRivalDistrictPoaching(unguarded, activeLeader.year + 1, fixedRng(0.1));
+  assert.ok(poached.extraLogs.length > 0);
+
+  // 3. People's Grievances Desk + Open Mic Town Hall Q&A
+  const withGrievances: import('../types/game').GameState = {
+    ...activeLeader,
+    unreadChronicle: 0,
+    unreadWhatsApp: 0,
+    grievances: [
+      {
+        id: 'grv_scam',
+        category: 'hardship',
+        senderName: 'Fake Caller',
+        location: 'Gaborone',
+        title: 'Urgent Funeral Cash',
+        description: 'Send money immediately.',
+        cost: 2000,
+        isScam: true,
+        verified: false,
+        resolved: false,
+        spawnedYear: activeLeader.year,
+      },
+      {
+        id: 'grv_real',
+        category: 'service',
+        senderName: 'Kgomotso Dube',
+        location: 'Maun',
+        title: 'Broken Borehole Pump',
+        description: 'Ward tap dry for 5 days.',
+        cost: 3000,
+        isScam: false,
+        verified: false,
+        resolved: false,
+        spawnedYear: activeLeader.year,
+      },
+    ],
+  };
+
+  // Verify catches scam without resolving it
+  const verifiedScam = resolveGrievance(withGrievances, 'grv_scam', 'verify', fixedRng(0.5));
+  const scItem = verifiedScam.grievances.find((g) => g.id === 'grv_scam')!;
+  assert.equal(scItem.verified, true);
+  assert.equal(scItem.resolved, false);
+  assert.ok(scItem.outcomeNote?.includes('SCAM'));
+
+  // Declining a verified scam rewards integrity without approval penalty
+  const declinedScam = resolveGrievance(verifiedScam, 'grv_scam', 'ignore', fixedRng(0.5));
+  assert.equal(declinedScam.grievances.find((g) => g.id === 'grv_scam')!.resolved, true);
+  assert.ok(declinedScam.stats.integrity > verifiedScam.stats.integrity);
+  assert.equal(declinedScam.stats.approval, verifiedScam.stats.approval);
+
+  // Pay genuine grievance boosts approval, integrity, recognition, and both unread counters
+  const paidReal = resolveGrievance(verifiedScam, 'grv_real', 'pay', fixedRng(0.5));
+  assert.equal(paidReal.grievances.find((g) => g.id === 'grv_real')!.resolved, true);
+  assert.ok(paidReal.stats.approval > verifiedScam.stats.approval);
+  assert.ok(paidReal.stats.integrity > verifiedScam.stats.integrity);
+  assert.ok(paidReal.nameRecognition > verifiedScam.nameRecognition);
+  assert.ok(paidReal.unreadWhatsApp > verifiedScam.unreadWhatsApp);
+
+  // Empty promise increments brokenPromises & Town Hall confronts it
+  const promised = resolveGrievance(withGrievances, 'grv_real', 'empty_promise', fixedRng(0.5));
+  assert.equal(promised.brokenPromises, 1);
+  const afterTownHall = hostTownHallQA(promised, fixedRng(0.5));
+  assert.equal(afterTownHall.brokenPromises, 0);
+  assert.ok(afterTownHall.unreadChronicle > promised.unreadChronicle);
+  assert.ok(afterTownHall.unreadWhatsApp > promised.unreadWhatsApp);
+  assert.ok(afterTownHall.rumors[0].text.includes('HEATED OPEN MIC'));
+
+  // 4. Party HQ donations & Manifesto
+  const capBefore = getPartyRallyCapacity(activeLeader.partyAssets.BNF);
+  const discBefore = getPartyRallyDiscount(activeLeader.partyAssets.BNF);
+  const afterDonate = donateAssetToParty(activeLeader, 'bus');
+  assert.equal(afterDonate.partyAssets.BNF.buses, activeLeader.partyAssets.BNF.buses + 1);
+  assert.ok(afterDonate.stats.loyalty > activeLeader.stats.loyalty);
+  assert.ok(getPartyRallyCapacity(afterDonate.partyAssets.BNF) > capBefore);
+  assert.ok(getPartyRallyDiscount(afterDonate.partyAssets.BNF) > discBefore);
+
+  // Manifesto is leader-gated and capped at 3 unique promises
+  const nonLeaderMan = { ...afterDonate, isPartyLeader: false, office: 3 as const };
+  assert.equal(
+    setPartyManifesto(nonLeaderMan, ['free_uni', 'rural_roads', 'health_clinics']),
+    nonLeaderMan
+  );
+  const afterMan = setPartyManifesto(afterDonate, ['free_uni', 'rural_roads', 'health_clinics', 'anti_corruption']);
+  assert.equal(afterMan.partyAssets.BNF.manifestoPromises.length, 3);
+
+  // 5. Traditional Doctor / Sangoma (Muti) — NOT a crime!
+  const mutiBase: import('../types/game').GameState = {
+    ...activeLeader,
+    crimeHeat: 0,
+    inPrisonYears: 0,
+    criminalRecord: [],
+    unreadChronicle: 0,
+    unreadWhatsApp: 0,
+  };
+  // Scam + NOT exposed: rng rolls -> worked=0.95 (fail), upsell=0.1 (offer), exposed=0.99 (safe)
+  const scamRes = consultTraditionalDoctor(mutiBase, 'election_luck', seqRng([0.95, 0.1, 0.99]));
+  assert.equal(scamRes.outcome.worked, false);
+  assert.equal(scamRes.outcome.scamUpsellOffered, true);
+  assert.equal(scamRes.outcome.exposed, false);
+  assert.ok(scamRes.state.bankBalance < mutiBase.bankBalance);
+  assert.equal(scamRes.state.crimeHeat, 0);
+  assert.equal(scamRes.state.inPrisonYears, 0);
+  assert.equal(scamRes.state.criminalRecord.length, 0);
+  assert.equal(scamRes.state.unreadChronicle, 1);
+
+  // Coincidence + EXPOSED: rng rolls -> worked=0.05 (hit), exposed=0.01 (leaked!)
+  const exposedRes = consultTraditionalDoctor(mutiBase, 'election_luck', seqRng([0.05, 0.01]));
+  assert.equal(exposedRes.outcome.worked, true);
+  assert.equal(exposedRes.outcome.exposed, true);
+  assert.ok(exposedRes.state.mutiLuckBonus > 0);
+  assert.equal(exposedRes.state.stats.approval, mutiBase.stats.approval - 18);
+  assert.equal(exposedRes.state.stats.integrity, mutiBase.stats.integrity - 16);
+  assert.equal(exposedRes.state.crimeHeat, 0);
+  assert.equal(exposedRes.state.inPrisonYears, 0);
+  assert.equal(exposedRes.state.criminalRecord.length, 0);
+  assert.equal(exposedRes.state.unreadChronicle, 2);
+  assert.equal(exposedRes.state.unreadWhatsApp, 2);
+});
+
+test('business empire: 8 sectors, staff/equipment, 41-tender pool (2/3/1/1 rotation), eligibility, rent shortcut, sponsorship & skimp scandal', () => {
+  const seqRng = (values: number[]) => {
+    let i = 0;
+    return () => values[i++ % values.length];
+  };
+
+  // Expanded 41-tender pool (35+) & 7-card rotation (2 Small, 3 Medium, 1 Emergency, 1 Mega)
+  assert.ok(TENDER_POOL.length >= 35);
+  assert.equal(TENDER_POOL.length, 41);
+  const rotated = getActiveTenders(TENDER_POOL, fixedRng(0.4), { year: 2026 });
+  assert.equal(rotated.length, 7);
+  assert.equal(rotated.filter((t) => t.tier === 'Small').length, 2);
+  assert.equal(rotated.filter((t) => t.tier === 'Medium').length, 3);
+  assert.equal(rotated.filter((t) => t.tier === 'Emergency').length, 1);
+  assert.equal(rotated.filter((t) => t.tier === 'Mega').length, 1);
+  assert.equal(rotated.every((t) => t.status === 'OPEN' && !t.locked && t.winningRival === null), true);
+
+  let s = createInitialGameState({
+    playerName: 'Tycoon Thabo',
+    countryId: 'kalahari',
+    partyId: 'BNF',
+    startingPath: 'business',
+    rng: fixedRng(0.5),
+  });
+  s = { ...s, bankBalance: 600000, actionPoints: 10, maxActionPoints: 10 };
+
+  // Register construction company, hire staff, buy equipment
+  s = { ...s, bankBalance: 600000, actionPoints: 5 };
+  s = registerCompany(s, 'construction', 'Kalahari Builders');
+  assert.equal(s.companies.length, 1);
+  const compId = s.companies[0].id;
+  // Zero-work resale value MUST be strictly less than startup cost (260,000 * 0.70 = 182,000)
+  assert.ok(getCompanyAssetValue(s.companies[0]) < 260000);
+  s = hireWorker(s, compId, 'labourers', 4);
+  s = hireWorker(s, compId, 'site_foremen', 1);
+  assert.ok(getTotalWorkers(s.companies[0]) >= 6);
+
+  // Check rural electrification tender eligibility fails when missing electricians/generators/rep
+  const gravelRoad = TENDER_POOL.find((t) => t.id === 'tnd_rural_electrification')!;
+  const bushClear = TENDER_POOL.find((t) => t.id === 'tnd_bush_clear')!;
+  const blockedCheck = checkTenderEligibility(s.companies[0], gravelRoad, {
+    rulingPartyId: s.stateMetrics.rulingPartyId,
+    sponsoredParties: s.sponsoredParties,
+    cash: s.bankBalance,
+  });
+  assert.equal(blockedCheck.eligible, false);
+  assert.equal(blockedCheck.canBypassWithSponsor, false);
+  assert.ok(blockedCheck.reasons.length >= 2);
+  assert.ok(blockedCheck.checklist.some((c) => !c.met));
+
+  // Single missing equipment shortcut works on bush clear (missing only 1 bakkie)
+  const missingOne = getSingleMissingEquipment(s.companies[0], bushClear);
+  assert.equal(missingOne?.item, 'bakkie');
+
+  // Buy bakkie -> now eligible for bush clear!
+  s = buyCompanyEquipment(s, compId, 'bakkie');
+  assert.equal(
+    checkTenderEligibility(s.companies[0], bushClear, {
+      rulingPartyId: 'BDP',
+      sponsoredParties: s.sponsoredParties,
+    }).eligible,
+    true
+  );
+
+  // Sponsor ruling party >= $50,000 unlocks canBypassWithSponsor for gravel road!
+  s = sponsorParty(s, 'BDP', 'cash', 50000, fixedRng(0.99));
+  const sponsorCheck = checkTenderEligibility(s.companies[0], gravelRoad, {
+    rulingPartyId: 'BDP',
+    sponsoredParties: s.sponsoredParties,
+  });
+  assert.equal(sponsorCheck.canBypassWithSponsor, true);
+
+  // Bid with sponsor wins & triggers exposure scandal when rng hits auditRisk
+  const bidOut = submitTenderBid({
+    business: s.companies[0],
+    tender: gravelRoad,
+    playerState: { rulingPartyId: 'BDP', sponsoredParties: s.sponsoredParties, cash: s.bankBalance },
+    method: 'sponsor',
+    rng: seqRng([0.1, 0.1]),
+  });
+  assert.equal(bidOut.won, true);
+  assert.equal(bidOut.exposed, true);
+
+  // Test resolveTenderBidAction + skimp materials washaway scandal
+  s = { ...s, activeTenders: [bushClear, ...s.activeTenders.slice(1)], unreadChronicle: 0, unreadWhatsApp: 0 };
+  const wonAction = resolveTenderBidAction({
+    state: s,
+    companyId: compId,
+    tenderId: bushClear.id,
+    method: 'honest',
+    rng: seqRng([0.05, 0.99]),
+  });
+  assert.equal(wonAction.outcome.won, true);
+  assert.equal(wonAction.state.pendingTenders.length, 1);
+
+  const contractId = wonAction.state.pendingTenders[0].id;
+  const afterWashaway = executePendingTender(wonAction.state, contractId, 'skimp', fixedRng(0.1));
+  assert.equal(afterWashaway.pendingTenders.length, 0);
+  assert.equal(afterWashaway.companies[0].isBlacklisted, true);
+  assert.ok(afterWashaway.unreadWhatsApp > wonAction.state.unreadWhatsApp);
+  assert.ok(afterWashaway.unreadChronicle > wonAction.state.unreadChronicle);
+
+  // Buy out rival tycoon & sell company
+  const rivalId = afterWashaway.rivalTycoons[0].id;
+  const rich = { ...afterWashaway, bankBalance: 500000, actionPoints: 5 };
+  const afterBuyout = buyOutRivalTycoon(rich, rivalId);
+  assert.equal(afterBuyout.rivalTycoons[0].acquired, true);
+  assert.equal(afterBuyout.companies.length, 2);
+
+  // Annual turn triggers regime-change kingmaker payout if sponsored opposition wins!
+  const beforeFlip = {
+    ...afterBuyout,
+    lastKnownRulingPartyId: 'BDP' as const,
+    stateMetrics: { ...afterBuyout.stateMetrics, rulingPartyId: 'BNF' as const },
+    sponsoredParties: { ...afterBuyout.sponsoredParties, BNF: 60000 },
+  };
+  const turn = runAnnualBusinessEmpireTurn(beforeFlip, beforeFlip.age + 1, beforeFlip.year + 1, fixedRng(0.95));
+  assert.equal(turn.activeTenders.length, 7);
+  assert.ok(turn.extraLogs.some((l) => l.headline.includes('KINGMAKER PAYOFF')));
+
+  const sold = sellCompany(afterBuyout, compId);
+  assert.equal(sold.companies.length, 1);
+  assert.ok(sold.bankBalance > afterBuyout.bankBalance);
+});
+
+test('Party Structures, Treasurer control/audit-expulsion, and Primary Elections work', () => {
+  let s = createInitialGameState({
+    playerName: 'Kagiso Modise',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.5),
+  });
+
+  // Every active party has all 10 leadership structure roles (Additional Member -> Vice President -> Leader); IND is empty
+  for (const pid of ['BDP', 'BNF', 'BCP', 'AP', 'CUSTOM'] as const) {
+    assert.equal(s.partyStructures[pid].length, 10);
+  }
+  assert.equal(s.partyStructures.IND.length, 0);
+  const directStructures = createInitialPartyStructures(s.personnel, fixedRng(0.3));
+  assert.equal(directStructures.BDP.length, 10);
+
+  // Treasurer request: NPC denies low-loyalty cash stipend request or approves with high loyalty/influence
+  s = {
+    ...s,
+    influence: 60,
+    partyMembershipYears: 2,
+    stats: { ...s.stats, loyalty: 90, approval: 60 },
+    actionPoints: 5,
+    bankBalance: 10000,
+  };
+  const reqApproved = requestFromPartyTreasury(s, 'cash_stipend', fixedRng(0.1));
+  assert.equal(reqApproved.approved, true);
+  assert.ok(reqApproved.state.bankBalance > s.bankBalance);
+  assert.ok(reqApproved.state.partyAssets.BDP.partyTreasury < s.partyAssets.BDP.partyTreasury);
+
+  const reqDenied = requestFromPartyTreasury(
+    { ...s, influence: 0, stats: { ...s.stats, loyalty: 10 } },
+    'campaign_bakkie',
+    fixedRng(0.95)
+  );
+  assert.equal(reqDenied.approved, false);
+
+  // Claim Party Treasurer role
+  s = claimPartyTreasurerRole(
+    { ...s, influence: 70, partyMembershipYears: 2, stats: { ...s.stats, loyalty: 85, smarts: 80 }, actionPoints: 5 },
+    fixedRng(0.1)
+  );
+  assert.equal(isPlayerPartyTreasurer(s), true);
+  assert.equal(s.playerPartyRole, 'treasurer');
+
+  // Decide pending member request, fund district, buy party asset from treasury
+  const pendingReq = s.treasuryRequests.find((r) => r.status === 'pending');
+  if (pendingReq) {
+    const decided = decideMemberTreasuryRequest(s, pendingReq.id, 'approve');
+    assert.equal(decided.treasuryRequests.find((r) => r.id === pendingReq.id)?.status, 'approved');
+    s = decided;
+  }
+  const distId = s.districts[0].id;
+  const beforeDistSupport = s.districts[0].support.BDP ?? 0;
+  s = fundDistrictFromPartyTreasury(s, distId, 15000);
+  assert.equal(s.districts[0].support.BDP, Math.min(92, beforeDistSupport + 5));
+
+  const bakkiesBefore = s.partyAssets.BDP.bakkies;
+  s = buyPartyAssetFromTreasury(s, 'bakkie');
+  assert.equal(s.partyAssets.BDP.bakkies, bakkiesBefore + 1);
+
+  // Skim triggers audit expulsion when caught via rng, or tracks total when not caught
+  const skimmedQuiet = skimPartyTreasury(s, 10000, fixedRng(0.95));
+  assert.equal(skimmedQuiet.treasurerEmbezzledTotal, 10000);
+  assert.equal(skimmedQuiet.playerPartyId, 'BDP');
+
+  // Low-treasury annual check fires & expels treasurer to IND
+  const brokeTreas = {
+    ...skimmedQuiet,
+    partyAssets: {
+      ...skimmedQuiet.partyAssets,
+      BDP: { ...skimmedQuiet.partyAssets.BDP, partyTreasury: 0 },
+    },
+  };
+  // Annual ruling party dues add 48k, so test audit firing via embezzlement + low rng (<0.35)
+  const auditedTurn = runAnnualTreasurerTurn(brokeTreas, brokeTreas.year + 1, fixedRng(0.1));
+  assert.equal(auditedTurn.statePatch.playerPartyId, 'IND');
+  assert.equal(auditedTurn.statePatch.playerPartyRole, null);
+  assert.ok(auditedTurn.extraLogs.some((l) => l.headline.includes('FIRED & EXPELLED')));
+
+  // Primary election gating & tactics (door_to_door boost, bribe disqualification, win & loss)
+  const primBase = createInitialGameState({
+    playerName: 'Naledi Seretse',
+    countryId: 'kalahari',
+    partyId: 'BNF',
+    rng: fixedRng(0.4),
+  });
+  assert.equal(shouldTriggerPrimary(primBase, 1), false);
+  assert.equal(shouldTriggerPrimary(primBase, 2), true);
+  assert.equal(shouldTriggerPrimary(primBase, 3), true);
+  assert.equal(shouldTriggerPrimary({ ...primBase, playerPartyId: 'IND' }, 2), false);
+
+  const primary = createPrimaryElection(primBase, 2, fixedRng(0.4));
+  assert.ok(primary.candidates.length >= 3);
+  assert.equal(primary.candidates.some((c) => c.isPlayer), true);
+
+  const boosted = applyPrimaryTactic(
+    { ...primBase, bankBalance: 10000 },
+    primary,
+    'door_to_door',
+    fixedRng(0.5)
+  );
+  const pBefore = primary.candidates.find((c) => c.isPlayer)!.strength;
+  const pAfter = boosted.primary.candidates.find((c) => c.isPlayer)!.strength;
+  assert.ok(pAfter > pBefore);
+
+  // Win ballot -> sets primaryWonForOffice = 2
+  const winState = resolvePrimaryBallot(
+    boosted.state,
+    {
+      ...boosted.primary,
+      candidates: boosted.primary.candidates.map((c) => ({
+        ...c,
+        strength: c.isPlayer ? 99 : 5,
+      })),
+    },
+    fixedRng(0.5)
+  );
+  assert.equal(winState.primaryWonForOffice, 2);
+
+  // Lose ballot -> sets primaryBlockedOffice = 2
+  const loseState = resolvePrimaryBallot(
+    boosted.state,
+    {
+      ...boosted.primary,
+      candidates: boosted.primary.candidates.map((c) => ({
+        ...c,
+        strength: c.isPlayer ? 5 : 99,
+      })),
+    },
+    fixedRng(0.5)
+  );
+  assert.equal(loseState.primaryBlockedOffice, 2);
+
+  // Bribe disqualification when rng < 0.34
+  const dqOut = applyPrimaryTactic(
+    { ...primBase, bankBalance: 10000 },
+    primary,
+    'bribe_delegates',
+    fixedRng(0.1)
+  );
+  assert.equal(dqOut.state.primaryBlockedOffice, 2);
+  assert.equal(dqOut.primary.disqualified, true);
+  assert.equal(dqOut.primary.finished, true);
+});
+
+test('multi-course education + Dr. prefix, rotating job vacancies, party membership gating, party property request/donate, and community dev work', () => {
+  let s = createInitialGameState({
+    playerName: 'Kabo Modise',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.4),
+  });
+
+  // 1. Multi-course education with unique durations/tuition honoring floors + strictly self-funded PhD + Dr. prefix
+  assert.equal(formatPlayerTitleName('Dr. Kabo Modise', true), 'Dr. Kabo Modise');
+  const pubAdminDip = getCourseSpec('public_admin', 'diploma');
+  const lawDeg = getCourseSpec('law', 'degree');
+  const medPhd = getCourseSpec('medicine', 'phd');
+  assert.ok(pubAdminDip.years >= 2 && pubAdminDip.tuition >= 100000);
+  assert.ok(lawDeg.years >= 6 && lawDeg.tuition >= 700000);
+  assert.ok(medPhd.years >= 10 && medPhd.tuition >= 1500000);
+  assert.notEqual(pubAdminDip.tuition, getCourseSpec('law', 'diploma').tuition);
+
+  const lawDipSpec = getCourseSpec('law', 'diploma');
+  let edu = enrollInCourse({ ...s, bankBalance: 1000, actionPoints: 5 }, 'law', 'diploma', 'student_loan');
+  assert.equal(edu.activeCourse?.totalYears, lawDipSpec.years);
+  assert.equal(edu.activeCourse?.tuitionTotal, lawDipSpec.tuition);
+  assert.equal(edu.bankDebt, lawDipSpec.annualInstallment);
+  for (let i = 0; i < Math.ceil(lawDipSpec.years); i++) {
+    edu = ageUpYear(edu, fixedRng(0.5));
+  }
+  assert.equal(edu.activeCourse, null);
+  assert.equal(edu.earnedQualifications.length, 1);
+
+  // PhD MUST block student loan and underfunded personal cash
+  const econPhdSpec = getCourseSpec('economics', 'phd');
+  const phdLoanBlocked = enrollInCourse({ ...edu, bankBalance: econPhdSpec.tuition + 100000, actionPoints: 5 }, 'economics', 'phd', 'student_loan');
+  assert.equal(phdLoanBlocked.activeCourse, null);
+  assert.ok(phdLoanBlocked.logs[0].detail.toLowerCase().includes('strictly self-funded'));
+
+  const phdPoorBlocked = enrollInCourse({ ...edu, bankBalance: econPhdSpec.tuition - 100, actionPoints: 5 }, 'economics', 'phd', 'cash');
+  assert.equal(phdPoorBlocked.activeCourse, null);
+  assert.ok(phdPoorBlocked.logs[0].detail.toLowerCase().includes('strictly self-funded'));
+
+  // Fully self-funded PhD succeeds and grants Dr. prefix on graduation
+  const startPhdCash = econPhdSpec.tuition + 50000;
+  let phd = enrollInCourse({ ...edu, bankBalance: startPhdCash, actionPoints: 5 }, 'economics', 'phd', 'cash');
+  assert.equal(phd.activeCourse?.totalYears, econPhdSpec.years);
+  assert.equal(phd.activeCourse?.tuitionTotal, econPhdSpec.tuition);
+  assert.ok(phd.bankBalance < startPhdCash);
+  assert.equal(phd.activeCourse?.paidViaLoan, false);
+  phd = {
+    ...phd,
+    activeCourse: { ...phd.activeCourse!, yearsRemaining: 1 },
+  };
+  phd = ageUpYear(phd, fixedRng(0.5));
+  assert.equal(phd.hasDoctorate, true);
+  assert.ok(phd.playerName.startsWith('Dr. '));
+  assert.equal(phd.playerName.startsWith('Dr. Dr. '), false);
+  assert.equal(phd.earnedQualifications.length, 2);
+
+  // 2. Job Vacancy Board (10 rotating openings: 3 none, 3 diploma, 3 degree, 1 phd)
+  const vacs = generateJobVacancies(2026, fixedRng(0.3));
+  assert.equal(vacs.length, 10);
+  assert.equal(vacs.filter((v) => v.requiredLevel === 'none').length, 3);
+  assert.equal(vacs.filter((v) => v.requiredLevel === 'diploma').length, 3);
+  assert.equal(vacs.filter((v) => v.requiredLevel === 'degree').length, 3);
+  assert.equal(vacs.filter((v) => v.requiredLevel === 'phd').length, 1);
+
+  const phdVac = vacs.find((v) => v.requiredLevel === 'phd')!;
+  const noQualState = { ...s, jobVacancies: vacs, actionPoints: 5 };
+  const rejectCheck = evaluateVacancyEligibility(noQualState, phdVac);
+  assert.equal(rejectCheck.eligible, false);
+  assert.ok(rejectCheck.reasons.length >= 1);
+  const rejectedRes = applyForVacancy(noQualState, phdVac.id, fixedRng(0.01));
+  assert.equal(rejectedRes.hired, false);
+  assert.ok(rejectedRes.message.includes('Rejected'));
+
+  const eligibleEntry = vacs.find((v) => v.requiredLevel === 'none' && v.requiredExperienceYears === 0)!;
+  const entryState = {
+    ...s,
+    jobVacancies: vacs,
+    actionPoints: 5,
+    stats: { ...s.stats, smarts: 80 },
+  };
+  const hiredRes = applyForVacancy(entryState, eligibleEntry.id, fixedRng(0.01));
+  assert.equal(hiredRes.hired, true);
+  assert.ok(hiredRes.state.job !== null);
+
+  // 3. Party Membership Application Gate
+  assert.equal(isPartyMember(s, 'BNF'), false);
+  const baseOdds = evaluatePartyMembershipChance(s, 'BNF').chance;
+  const sponsoredOdds = evaluatePartyMembershipChance(
+    { ...s, sponsoredParties: { ...s.sponsoredParties, BNF: 60000 } },
+    'BNF'
+  ).chance;
+  assert.ok(sponsoredOdds > baseOdds);
+
+  const deferred = applyForPartyMembership({ ...s, actionPoints: 3 }, 'BNF', fixedRng(0.99));
+  assert.equal(deferred.accepted, false);
+  assert.equal(deferred.state.membershipCooldownUntilYear.BNF, s.year + 1);
+
+  const approved = applyForPartyMembership({ ...s, actionPoints: 3 }, 'BNF', fixedRng(0.01));
+  assert.equal(approved.accepted, true);
+  assert.equal(approved.state.playerPartyId, 'BNF');
+  assert.equal(isPartyMember(approved.state, 'BNF'), true);
+
+  // 4. Party Property Request & Donate
+  const richMember = { ...approved.state, bankBalance: 2000000, actionPoints: 5 };
+  const donated = donatePartyPropertyAsset(richMember, 'bakkie');
+  assert.ok(donated.partyAssets.BNF.bakkies > richMember.partyAssets.BNF.bakkies);
+  assert.ok(donated.stats.loyalty > richMember.stats.loyalty);
+  assert.ok(donated.eldersGoodwill > 0);
+  assert.ok(donated.primaryBackingBonus > 0);
+
+  const req = requestPartyPropertyAsset(donated, 'sedan', fixedRng(0.01));
+  assert.equal(req.approved, true);
+  assert.ok(req.state.homeWardTrust > donated.homeWardTrust);
+
+  // 5. Ordinary Citizen Community Development (Music Show, Food/Medicine, Solar Borehole)
+  let comm = { ...s, bankBalance: 100000, actionPoints: 5 };
+  comm = performCommunityDevelopment(comm, 'music_show', fixedRng(0.5));
+  comm = performCommunityDevelopment(comm, 'food_medicine', fixedRng(0.5));
+  comm = performCommunityDevelopment(comm, 'borehole_solar', fixedRng(0.5));
+  assert.equal(comm.communityDevProjects.musicShows, 1);
+  assert.equal(comm.communityDevProjects.foodMedicineDrives, 1);
+  assert.equal(comm.communityDevProjects.boreholesBuilt, 1);
+  assert.ok(comm.homeWardTrust > s.homeWardTrust);
+  assert.ok(comm.nameRecognition > s.nameRecognition);
+});
+
+test('position-based rivals, floor crossing stripping party role with media reactions, and role-based inbox filtering', () => {
+  const base = createInitialGameState({
+    playerName: 'Neo Kgosi',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.3),
+  });
+
+  // 1. Position-based rivals match exact position & locality
+  const vdcRivals = syncRivalsForTier(base.rivals, 'BDP', 1, fixedRng(0.4), {
+    homeWard: base.homeWard,
+    homeVillage: base.homeVillage,
+  });
+  assert.ok(
+    vdcRivals.every(
+      (r) =>
+        r.roleTitle.includes(base.homeWard) &&
+        (r.roleTitle.toLowerCase().includes('vdc') ||
+          r.roleTitle.toLowerCase().includes('committee'))
+    )
+  );
+
+  const mpRivals = syncRivalsForTier(base.rivals, 'BDP', 3, fixedRng(0.4), {
+    homeWard: base.homeWard,
+    homeVillage: base.homeVillage,
+  });
+  assert.ok(mpRivals.every((r) => r.roleTitle.includes(base.homeVillage)));
+
+  const wardRivals = syncRivalsForTier(base.rivals, 'BDP', 2, fixedRng(0.4), {
+    homeWard: base.homeWard,
+    homeVillage: base.homeVillage,
+  });
+  assert.ok(
+    wardRivals.every(
+      (r) =>
+        r.roleTitle.includes(base.homeWard) ||
+        r.roleTitle.toLowerCase().includes('ward')
+    )
+  );
+
+  const minRivals = syncRivalsForTier(base.rivals, 'BDP', 4, fixedRng(0.4), {
+    ministry: 'finance',
+    playerPartyRole: 'treasurer',
+  });
+  assert.ok(
+    minRivals.some(
+      (r) =>
+        r.roleTitle.toLowerCase().includes('finance') ||
+        r.roleTitle.toLowerCase().includes('treasurer') ||
+        r.roleTitle.toLowerCase().includes('cabinet')
+    )
+  );
+
+  const presRivals = syncRivalsForTier(base.rivals, 'BDP', 6, fixedRng(0.4), {
+    homeWard: base.homeWard,
+    homeVillage: base.homeVillage,
+  });
+  assert.ok(
+    presRivals.some(
+      (r) =>
+        r.roleTitle.toLowerCase().includes('president') ||
+        r.roleTitle.toLowerCase().includes('opposition') ||
+        r.roleTitle.toLowerCase().includes('heavyweight') ||
+        r.roleTitle.toLowerCase().includes('contender')
+    )
+  );
+
+  // 2. Floor crossing strips held party structure position, replaces with NPC, and fires Chronicle + WhatsApp reaction
+  const treasState = claimPartyTreasurerRole(
+    { ...base, influence: 80, partyMembershipYears: 2, stats: { ...base.stats, loyalty: 90, smarts: 85 }, actionPoints: 5 },
+    fixedRng(0.1)
+  );
+  assert.equal(treasState.playerPartyRole, 'treasurer');
+  assert.equal(treasState.partyStructures.BDP.find((sl) => sl.role === 'treasurer')?.isPlayer, true);
+  const logsBefore = treasState.logs.length;
+  const rumorsBefore = treasState.rumors.length;
+
+  const crossed = switchParty(treasState, 'BNF', fixedRng(0.4));
+  assert.equal(crossed.playerPartyId, 'BNF');
+  assert.equal(crossed.playerPartyRole, null);
+  assert.equal(crossed.partyStructures.BDP.find((sl) => sl.role === 'treasurer')?.isPlayer, false);
+  assert.ok(crossed.partyStructures.BDP.find((sl) => sl.role === 'treasurer')?.holderName);
+  assert.equal(crossed.partyMemberships.BNF, 'member');
+  assert.ok(crossed.logs.length > logsBefore);
+  assert.ok(crossed.rumors.length > rumorsBefore);
+  assert.ok(crossed.unreadChronicle > 0);
+  assert.ok(crossed.unreadWhatsApp > 0);
+
+  // 3. Role-based inbox filtering blocks civic complaints for Ordinary Citizen & unlocks at Ward Councillor
+  const mixedItems = [
+    { id: 'g1', category: 'service' as const, location: 'Ward 1', title: 'Dry Borehole', description: 'Fix water', senderName: 'A', spawnedYear: 2026, isScam: false, verified: false, resolved: false, cost: 5000 },
+    { id: 'g2', category: 'hardship' as const, location: 'Ward 1', title: 'Clinic Beds', description: 'Need beds', senderName: 'B', spawnedYear: 2026, isScam: false, verified: false, resolved: false, cost: 4000 },
+    { id: 'g3', category: 'personal_favor' as const, location: 'Home', title: 'Wedding Loan', description: 'Cousin asks', senderName: 'C', spawnedYear: 2026, isScam: false, verified: false, resolved: false, cost: 1200 },
+    { id: 'g4', category: 'job_request' as const, location: 'Yard', title: 'Driver Job', description: 'Need work', senderName: 'D', spawnedYear: 2026, isScam: false, verified: false, resolved: false, cost: 800 },
+    { id: 'g5', category: 'party_sponsorship' as const, location: 'HQ', title: 'Rally Banners', description: 'Support us', senderName: 'E', spawnedYear: 2026, isScam: false, verified: false, resolved: false, cost: 3000, targetPartyId: 'BDP' as const },
+  ];
+
+  const poorCitizenFiltered = filterGrievancesForRole(
+    { ...base, office: 0, enteredPolitics: false, bankBalance: 2000, companies: [], businesses: [] },
+    mixedItems
+  );
+  assert.deepEqual(poorCitizenFiltered.map((g) => g.id), ['g3']);
+
+  const richTycoonFiltered = filterGrievancesForRole(
+    { ...base, office: 0, enteredPolitics: false, bankBalance: 50000, businesses: [{ id: 'biz_tuckshop', level: 1 }] },
+    mixedItems
+  );
+  assert.deepEqual(richTycoonFiltered.map((g) => g.id), ['g3', 'g4', 'g5']);
+
+  const councillorFiltered = filterGrievancesForRole(
+    { ...base, office: 2, enteredPolitics: true, bankBalance: 5000, companies: [], businesses: [] },
+    mixedItems
+  );
+  assert.ok(councillorFiltered.some((g) => g.category === 'service'));
+  assert.ok(councillorFiltered.some((g) => g.category === 'hardship'));
+  assert.equal(councillorFiltered.some((g) => g.category === 'job_request'), false);
+});
+
+test('salary cap <= P5k, zero-work company resale, lost tender removal, lawsuits, 9-role Congress, MP gate, duties/toppling, opposition leader, and inbox bribes', () => {
+  // 1. Unqualified vacancies strictly P1,800 - P5,000; qualified >= P8,000
+  const vacs = generateJobVacancies(2026, fixedRng(0.99));
+  for (const v of vacs.filter((x) => x.requiredLevel === 'none')) {
+    assert.ok(v.annualSalary >= 1800 && v.annualSalary <= 5000);
+  }
+  for (const v of vacs.filter((x) => x.requiredLevel !== 'none')) {
+    assert.ok(v.annualSalary >= 8000);
+  }
+
+  // 2. Startup >= P100k & zero-work resale strictly less than startup cost
+  let s = createInitialGameState({
+    playerName: 'Boikanyo',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.4),
+  });
+  s = { ...s, bankBalance: 250000, actionPoints: 5 };
+  s = registerCompany(s, 'security', 'Delta Watch');
+  assert.equal(s.bankBalance, 150000); // 250k - 100k
+  const resale = getCompanyAssetValue(s.companies[0]);
+  assert.equal(resale, 70000);
+  assert.ok(resale < 100000);
+
+  // 3. Lost tender stays visible as LOST & locked with winning rival + loss breakdown & blocks re-bid
+  const tender = {
+    id: 'tnd_sec_test',
+    title: 'Guard Gate',
+    tier: 'Small' as const,
+    payout: 200000,
+    costToExecute: 110000,
+    requiredType: 'security' as const,
+    minWorkers: 1,
+    minReputation: 0,
+    requiresTaxClearance: false,
+    status: 'OPEN' as const,
+    locked: false,
+    winningRival: null,
+    lossReason: null,
+  };
+  const readyFirm = { ...s, companies: [{ ...s.companies[0], reputation: 20 }], activeTenders: [tender] };
+  const lostBid = resolveTenderBidAction({
+    state: readyFirm,
+    companyId: s.companies[0].id,
+    tenderId: tender.id,
+    method: 'honest',
+    rng: fixedRng(0.95),
+  });
+  assert.equal(lostBid.outcome.blocked, false);
+  assert.equal(lostBid.outcome.won, false);
+  assert.ok((lostBid.outcome.winChance ?? 0) >= 10 && (lostBid.outcome.winChance ?? 0) <= 22);
+  const closedCard = lostBid.state.activeTenders.find((t) => t.id === tender.id);
+  assert.ok(closedCard);
+  assert.equal(closedCard?.status, 'LOST');
+  assert.equal(closedCard?.locked, true);
+  assert.equal(closedCard?.closedLost, true);
+  assert.ok((closedCard?.winningRival ?? '').length > 3);
+  assert.ok((closedCard?.lossReason ?? '').length > 10);
+  assert.ok(closedCard?.lossBreakdown);
+  assert.ok((lostBid.state.closedTenderIds ?? []).includes(tender.id));
+
+  // 4. Business Lawsuit resolution (settle & ignore)
+  const sued = {
+    ...s,
+    businessLawsuit: {
+      id: 'law_1',
+      companyId: s.companies[0].id,
+      companyName: s.companies[0].name,
+      kind: 'injured_worker' as const,
+      title: 'Injured Worker Claim',
+      description: 'Claim filed.',
+      claimAmount: 40000,
+      settlementAmount: 22000,
+      lawyerFee: 8000,
+      spawnedYear: 2026,
+    },
+  };
+  const settled = resolveBusinessLawsuit(sued, 'settle');
+  assert.equal(settled.businessLawsuit, null);
+  assert.equal(settled.bankBalance, sued.bankBalance - 22000);
+
+  const ignored = resolveBusinessLawsuit(sued, 'ignore');
+  assert.ok(ignored.auditFreezeYears >= 2);
+  assert.ok((ignored.companies[0].unpaidDebts ?? 0) === 40000);
+
+  // 5. Parliament Party-Structure Gate & 9-Role ordering
+  assert.equal(PARTY_ROLE_REQUIREMENTS[0].role, 'additional_member');
+  assert.equal(PARTY_ROLE_REQUIREMENTS[PARTY_ROLE_REQUIREMENTS.length - 1].role, 'leader');
+  assert.equal(canContestParliamentSeat({ ...s, playerPartyId: 'BDP', playerPartyRole: null, isPartyLeader: false }).allowed, false);
+  assert.equal(canContestParliamentSeat({ ...s, playerPartyId: 'IND', playerPartyRole: null, isPartyLeader: false }).allowed, true);
+
+  // Win Additional Member (easiest), unlock Parliament, complete duty & test toppling
+  const amWon = runForPartyRole(
+    { ...s, actionPoints: 5, stats: { ...s.stats, loyalty: 45, approval: 55 }, influence: 20 },
+    'additional_member',
+    fixedRng(0.05)
+  );
+  assert.equal(amWon.playerPartyRole, 'additional_member');
+  assert.equal(canContestParliamentSeat(amWon).allowed, true);
+
+  const afterDuty = performPartyRoleDuty(amWon, 'am_grassroots', fixedRng(0.5));
+  assert.ok((afterDuty.partyConfidence ?? 0) > (amWon.partyConfidence ?? 0));
+  assert.ok(afterDuty.stats.loyalty > amWon.stats.loyalty);
+
+  // Annual donation loyalty cap <= +3/yr
+  let don: import('../types/game').GameState = { ...s, bankBalance: 2000000, actionPoints: 5, partyCashLoyaltyYear: s.year, partyCashLoyaltyGained: 0 };
+  const startLoy = don.stats.loyalty;
+  don = donatePartyPropertyAsset(don, 'regional_office');
+  don = donatePartyPropertyAsset(don, 'rally_ground');
+  don = donatePartyPropertyAsset(don, 'bakkie');
+  assert.ok(don.stats.loyalty - startLoy <= 3);
+
+  // 6. Strict Leader of the Opposition rule
+  const oppBiggest = {
+    ...s,
+    playerPartyId: 'BNF' as const,
+    isPartyLeader: true,
+    playerPartyRole: 'leader' as const,
+    stateMetrics: {
+      ...s.stateMetrics,
+      rulingPartyId: 'BDP' as const,
+      partySeats: { BDP: 50, BNF: 25, BCP: 15, AP: 8, IND: 2, CUSTOM: 0 },
+    },
+  };
+  assert.equal(isPlayerLeaderOfOpposition(oppBiggest), true);
+  assert.equal(isPlayerLeaderOfOpposition({ ...oppBiggest, isPartyLeader: false, playerPartyRole: 'treasurer' }), false);
+  assert.equal(isPlayerLeaderOfOpposition({ ...oppBiggest, playerPartyId: 'BCP' }), false);
+
+  // 7. Parliamentary Bribe Offer in Inbox (Accept / Refuse / Report to DCEC)
+  const mpState = {
+    ...s,
+    office: 3 as const,
+    actionPoints: 5,
+    grievances: [
+      {
+        id: 'b_test',
+        category: 'bribe_offer' as const,
+        senderName: 'Mr Fixer',
+        location: 'Parliament',
+        title: 'Road Tender Kickback',
+        description: 'Push tender for cash.',
+        cost: 0,
+        bribeAmount: 250000,
+        isScam: false,
+        verified: false,
+        resolved: false,
+        spawnedYear: 2026,
+      },
+    ],
+  };
+  assert.equal(filterGrievancesForRole({ ...mpState, office: 0 }).length, 0);
+  assert.equal(filterGrievancesForRole(mpState).length, 1);
+
+  const reported = resolveGrievance(mpState, 'b_test', 'report_bribe', fixedRng(0.5));
+  assert.ok(reported.stats.integrity > mpState.stats.integrity);
+  assert.ok(reported.stats.approval > mpState.stats.approval);
+});
+
+test('multi-year tenders, tender-backed loans, shifts/strikes, 10-role Congress primaries, defeat penalties, manifesto lock & growth duties', () => {
+  const seqRng = (values: number[]) => {
+    let i = 0;
+    return () => values[i++ % values.length];
+  };
+
+  let s = createInitialGameState({
+    playerName: 'Boitumelo Kgosi',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.4),
+  });
+  s = { ...s, bankBalance: 10_000_000, actionPoints: 10, maxActionPoints: 10 };
+
+  // 1. Register construction firm & stock crew/equipment for Mega tender
+  const mega = TENDER_POOL.find((t) => (t.durationYears ?? 1) >= 4 && t.requiredType === 'construction')
+    ?? TENDER_POOL.find((t) => (t.durationYears ?? 1) >= 4)!;
+  assert.ok((mega.durationYears ?? 1) >= 4);
+  s = registerCompany(s, mega.requiredType, 'Kalahari Roads');
+  const compId = s.companies[0].id;
+  if (mega.requiredRoles) {
+    for (const [role, qty] of Object.entries(mega.requiredRoles)) {
+      const current = s.companies[0].workers[role as import('../types/game').WorkerRole] || 0;
+      if ((qty ?? 0) > current) {
+        s = hireWorker(s, compId, role as import('../types/game').WorkerRole, (qty ?? 0) - current);
+      }
+    }
+  }
+  const currentTotal = Object.values(s.companies[0].workers).reduce((sum, n) => sum + (n || 0), 0);
+  if (currentTotal < mega.minWorkers) {
+    s = hireWorker(s, compId, 'labourers', mega.minWorkers - currentTotal);
+  }
+  if (mega.requiredEquipment) {
+    for (const [eqId, qty] of Object.entries(mega.requiredEquipment)) {
+      const owned = s.companies[0].equipment[eqId as import('../types/game').EquipmentId] || 0;
+      for (let q = owned; q < (qty ?? 0); q++) {
+        s = buyCompanyEquipment(s, compId, eqId as import('../types/game').EquipmentId);
+      }
+    }
+  }
+  s = {
+    ...s,
+    companies: s.companies.map((c) => ({ ...c, reputation: Math.max(c.reputation, mega.minReputation) })),
+    activeTenders: [mega, ...s.activeTenders.slice(1)],
+  };
+  const balBeforeWin = s.bankBalance;
+  const bidWon = resolveTenderBidAction({
+    state: s,
+    companyId: compId,
+    tenderId: mega.id,
+    method: 'honest',
+    rng: seqRng([0.05, 0.99]),
+  });
+  assert.equal(bidWon.outcome.won, true);
+  // Strict Payout Rule: NO full upfront payout!
+  assert.equal(bidWon.state.bankBalance, balBeforeWin);
+  assert.equal(bidWon.state.pendingTenders.length, 1);
+  const contract = bidWon.state.pendingTenders[0];
+  assert.equal(contract.payoutReceived, 0);
+  assert.ok((contract.durationYears ?? 1) >= 4);
+
+  // 2. Tender-Backed Bank Loan (40%-65% of remaining value)
+  const ev = evaluateTenderFinancing(bidWon.state, contract.id, 100000);
+  assert.ok(ev.advanceRatePct >= 40 && ev.advanceRatePct <= 65);
+  assert.equal(ev.approved, true);
+  const withLoan = takeTenderBackedLoan(bidWon.state, contract.id, 100000);
+  assert.equal(withLoan.bankBalance, bidWon.state.bankBalance + 100000);
+  assert.equal(withLoan.pendingTenders[0].tenderLoanDebt, 100000);
+
+  // 3. Overtime Crunch & Below-Min wages spike fatigue & tank morale -> Worker Strike
+  let ops = updateTenderOperations(withLoan, contract.id, { shiftSchedule: 'overtime' }).state;
+  ops = updateTenderOperations(ops, contract.id, { wageLevel: 'below' }).state;
+  assert.equal(ops.pendingTenders[0].shiftSchedule, 'overtime');
+  assert.equal(ops.pendingTenders[0].wageLevel, 'below');
+  // Annual turn triggers milestone (not full payout) + pushes fatigue/morale into strike after 2nd crunch year
+  ops = ageUpYear(ops, fixedRng(0.95));
+  assert.ok((ops.pendingTenders[0].payoutReceived ?? 0) > 0);
+  assert.ok((ops.pendingTenders[0].payoutReceived ?? 0) < contract.payout);
+  const mileInfo = getNextTenderMilestoneInfo(ops.pendingTenders[0]);
+  assert.ok(mileInfo.label.length > 0);
+
+  // Push fatigue high and verify strike halts contract, then resolve via rotate_crew
+  ops = {
+    ...ops,
+    bankBalance: 5_000_000,
+    pendingTenders: ops.pendingTenders.map((p) => ({ ...p, fatigue: 86, morale: 25 })),
+  };
+  ops = ageUpYear(ops, fixedRng(0.95));
+  assert.equal(ops.pendingTenders[0].strikeActive, true);
+  assert.equal(ops.pendingTenders[0].status, 'Strike Halted');
+
+  const resolvedStrike = resolveTenderStrike({ ...ops, bankBalance: Math.max(ops.bankBalance, 50000) }, ops.pendingTenders[0].id, 'rotate_crew', fixedRng(0.5));
+  assert.equal(resolvedStrike.pendingTenders[0].strikeActive, false);
+  assert.equal(resolvedStrike.pendingTenders[0].shiftRotation, true);
+
+  // 4. Party Role Primaries (all 10 roles incl. Vice President & Party President) + Severe Top-Tier Loss Penalty
+  const seniorMember: import('../types/game').GameState = {
+    ...s,
+    office: 3,
+    playerPartyId: 'BDP',
+    partyMemberships: { ...s.partyMemberships, BDP: 'member' },
+    partyMembershipYears: 5,
+    influence: 80,
+    actionPoints: 5,
+    stats: { ...s.stats, loyalty: 90, approval: 70, smarts: 80 },
+    unreadChronicle: 0,
+  };
+  const blockedLow = launchPartyRolePrimary(
+    { ...seniorMember, stats: { ...seniorMember.stats, loyalty: 30 } },
+    'leader',
+    fixedRng(0.5)
+  );
+  assert.equal(blockedLow.ok, false);
+  assert.ok(blockedLow.message.includes('Loyalty'));
+
+  const launchedPres = launchPartyRolePrimary(seniorMember, 'leader', fixedRng(0.5));
+  assert.equal(launchedPres.ok, true);
+  assert.equal(launchedPres.state.activeModal.type, 'primary_election');
+  if (launchedPres.state.activeModal.type === 'primary_election') {
+    assert.equal(launchedPres.state.activeModal.primary.kind, 'party_role');
+    assert.equal(launchedPres.state.activeModal.primary.targetRole, 'leader');
+
+    // Losing Party President challenge slashes Loyalty -25% to -45% & prints Chronicle coup headline!
+    const crushed = resolvePrimaryBallot(
+      launchedPres.state,
+      {
+        ...launchedPres.state.activeModal.primary,
+        candidates: launchedPres.state.activeModal.primary.candidates.map((c) => ({
+          ...c,
+          strength: c.isPlayer ? 5 : 95,
+        })),
+      },
+      fixedRng(0.5)
+    );
+    const loyLost = seniorMember.stats.loyalty - crushed.stats.loyalty;
+    assert.ok(loyLost >= 25 && loyLost <= 45);
+    assert.ok(crushed.logs.some((l) => l.headline.includes('Failed Palace Coup')));
+  }
+
+  // Winning Vice President unlocks Manifesto + Growth Duties increase members/treasury/branches
+  const launchedVp = launchPartyRolePrimary(seniorMember, 'vice_president', fixedRng(0.5));
+  assert.equal(launchedVp.ok, true);
+  if (launchedVp.state.activeModal.type === 'primary_election') {
+    const wonVp = resolvePrimaryBallot(
+      launchedVp.state,
+      {
+        ...launchedVp.state.activeModal.primary,
+        candidates: launchedVp.state.activeModal.primary.candidates.map((c) => ({
+          ...c,
+          strength: c.isPlayer ? 99 : 5,
+        })),
+      },
+      fixedRng(0.5)
+    );
+    assert.equal(wonVp.playerPartyRole, 'vice_president');
+    assert.equal(canEditPartyManifesto(wonVp), true);
+    assert.equal(canEditPartyManifesto({ ...wonVp, playerPartyRole: 'treasurer', isPartyLeader: false }), false);
+
+    const membersBefore = wonVp.partyAssets.BDP.partyMembersCount ?? 0;
+    const treasBefore = wonVp.partyAssets.BDP.partyTreasury;
+    const branchesBefore = wonVp.partyAssets.BDP.partyBranchesCount ?? 0;
+    const afterGrowth = performPartyRoleDuty(wonVp, 'vp_diplomacy', fixedRng(0.5));
+    assert.ok((afterGrowth.partyAssets.BDP.partyMembersCount ?? 0) > membersBefore);
+    assert.ok(afterGrowth.partyAssets.BDP.partyTreasury > treasBefore);
+    assert.ok((afterGrowth.partyAssets.BDP.partyBranchesCount ?? 0) > branchesBefore);
+  }
+});
+
+test('lost tenders remain visible as LOST & locked with breakdown until next year full purge, and Tender Luck Muti rolls scam/backfire/luck', () => {
+  let s = createInitialGameState({
+    playerName: 'Naledi Molefe',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.3),
+  });
+  s = { ...s, bankBalance: 600000, actionPoints: 6, maxActionPoints: 6, halfYear: 0 };
+  s = registerCompany(s, 'security', 'Naledi Guards');
+  const compId = s.companies[0].id;
+  s = hireWorker(s, compId, 'security_guards', 6);
+  s = buyCompanyEquipment(s, compId, 'patrol_bakkie');
+
+  const testTender = {
+    id: 'tnd_lost_vis',
+    templateId: 'tnd_warehouse_rapid',
+    title: 'Council Depot Gate Guarding',
+    tier: 'Small' as const,
+    payout: 240000,
+    costToExecute: 130000,
+    requiredType: 'security' as const,
+    minWorkers: 4,
+    minReputation: 0,
+    requiresTaxClearance: false,
+    status: 'OPEN' as const,
+    locked: false,
+    winningRival: null,
+    lossReason: null,
+  };
+  const openTender2 = {
+    ...testTender,
+    id: 'tnd_second_open',
+    templateId: 'tnd_courthouse_screening',
+    title: 'Water Pump Station Guarding',
+  };
+  s = {
+    ...s,
+    companies: s.companies.map((c) => ({ ...c, reputation: 25 })),
+    activeTenders: [testTender, openTender2],
+  };
+
+  // 1. Lose bid -> stays visible with status='LOST', locked=true, winningRival & lossBreakdown; re-bid blocked
+  const lostRes = resolveTenderBidAction({
+    state: s,
+    companyId: compId,
+    tenderId: testTender.id,
+    method: 'honest',
+    rng: fixedRng(0.95),
+  });
+  assert.equal(lostRes.outcome.won, false);
+  const kept = lostRes.state.activeTenders.find((t) => t.id === testTender.id);
+  assert.ok(kept);
+  assert.equal(kept?.status, 'LOST');
+  assert.equal(kept?.locked, true);
+  assert.equal(kept?.closedLost, true);
+  assert.ok((kept?.winningRival ?? '').length > 4);
+  assert.ok((kept?.lossReason ?? '').length > 10);
+  assert.ok(kept?.lossBreakdown);
+
+  const rebid = resolveTenderBidAction({
+    state: lostRes.state,
+    companyId: compId,
+    tenderId: testTender.id,
+    method: 'honest',
+    rng: fixedRng(0.01),
+  });
+  assert.equal(rebid.outcome.blocked, true);
+
+  // 2. Half-year H1 -> H2 stays in the SAME year, keeping LOST visible; Next Year purges ALL LOST tenders & generates fresh unique OPEN tenders!
+  const h2 = advanceHalfYear(lostRes.state, fixedRng(0.5));
+  assert.equal(h2.halfYear, 1);
+  assert.equal(h2.activeTenders.find((t) => t.id === testTender.id)?.status, 'LOST');
+
+  const nextYear = advanceHalfYear(h2, fixedRng(0.5));
+  assert.equal(nextYear.year, lostRes.state.year + 1);
+  assert.equal(nextYear.activeTenders.some((t) => t.id === testTender.id), false);
+  assert.equal(nextYear.activeTenders.length, 7);
+  assert.equal(nextYear.closedTenderIds?.length ?? 0, 0);
+  assert.equal(
+    nextYear.activeTenders.every(
+      (t) =>
+        t.status === 'OPEN' &&
+        !t.locked &&
+        t.winningRival === null &&
+        t.lossReason === null &&
+        !t.closedLost &&
+        t.id !== testTender.id
+    ),
+    true
+  );
+
+  // 3. Traditional Doctor Tender Luck Muti: cost P5,000-P25,000 + 75% scam / 15% backfire / 10% luck
+  const mutiCost = getMutiOptionCost(s, 'tender_luck');
+  assert.ok(mutiCost >= 5000 && mutiCost <= 25000);
+
+  // ~75% Scam (roll = 0.25) -> 0% bonus, active status badge on, no scandal
+  const scam = consultTraditionalDoctor(s, 'tender_luck', fixedRng(0.25));
+  assert.equal(scam.outcome.worked, false);
+  assert.equal(scam.outcome.exposed, false);
+  assert.equal(scam.state.tenderMutiActive, true);
+  assert.equal(scam.state.tenderMutiBonus, 0);
+  assert.ok(scam.outcome.summary.toLowerCase().includes('river water'));
+
+  // ~15% Backfire (roll = 0.80) -> Integrity/Approval/Rep hit + Chronicle gossip
+  const backfire = consultTraditionalDoctor(s, 'tender_luck', fixedRng(0.8));
+  assert.equal(backfire.outcome.worked, false);
+  assert.equal(backfire.outcome.exposed, true);
+  assert.ok(backfire.state.stats.integrity < s.stats.integrity);
+  assert.ok(backfire.state.logs.some((l) => l.headline.includes('Bidding War Turns Mystical')));
+
+  // ~10% Tiny Luck Bump (roll = 0.94) -> +5% to +8% boost, then clears immediately after next bid!
+  const lucky = consultTraditionalDoctor(s, 'tender_luck', fixedRng(0.94));
+  assert.equal(lucky.outcome.worked, true);
+  assert.equal(lucky.state.tenderMutiActive, true);
+  assert.ok((lucky.state.tenderMutiBonus ?? 0) >= 0.05 && (lucky.state.tenderMutiBonus ?? 0) <= 0.08);
+
+  const afterNextBid = resolveTenderBidAction({
+    state: lucky.state,
+    companyId: compId,
+    tenderId: openTender2.id,
+    method: 'honest',
+    rng: fixedRng(0.95),
+  });
+  assert.equal(afterNextBid.state.tenderMutiActive, false);
+  assert.equal(afterNextBid.state.tenderMutiBonus, 0);
+});
+
+test('company-specific staff & equipment filtering, cross-sector hire/buy blocking, strict specialist tender checklists, and zero back-to-back repeat tenders', () => {
+  // 1. Company-specific staff & equipment catalogs
+  const secRoles = getWorkerRolesForSector('security').map((r) => r.id);
+  const conRoles = getWorkerRolesForSector('construction').map((r) => r.id);
+  assert.ok(secRoles.includes('security_guards') && secRoles.includes('armed_response') && secRoles.includes('cctv_techs'));
+  assert.equal(secRoles.includes('builders'), false);
+  assert.equal(secRoles.includes('heavy_drivers'), false);
+  assert.ok(conRoles.includes('builders') && conRoles.includes('site_foremen') && conRoles.includes('electricians'));
+  assert.equal(conRoles.includes('security_guards'), false);
+
+  const secEquip = getEquipmentForSector('security').map((e) => e.id);
+  const farmEquip = getEquipmentForSector('farming').map((e) => e.id);
+  assert.ok(secEquip.includes('armoured_van') && secEquip.includes('cctv_kits'));
+  assert.equal(secEquip.includes('combine_harvester'), false);
+  assert.ok(farmEquip.includes('tractor') && farmEquip.includes('irrigation_pivot'));
+
+  // 2. Cross-sector hire/buy blocked
+  let s = createInitialGameState({
+    playerName: 'Kgosi Sec',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.3),
+  });
+  s = { ...s, bankBalance: 2_000_000, actionPoints: 10, maxActionPoints: 10 };
+  s = registerCompany(s, 'security', 'Lionheart Guarding');
+  const secId = s.companies[0].id;
+  const beforeCrossHire = s;
+  assert.equal(hireWorker(beforeCrossHire, secId, 'builders', 1), beforeCrossHire);
+  assert.equal(buyCompanyEquipment(beforeCrossHire, secId, 'grader'), beforeCrossHire);
+
+  // 3. Strict sector & specialist checklist validation (Border CCTV + Rural Electrification)
+  const borderCctv = TENDER_POOL.find((t) => t.id === 'tnd_border_cctv')!;
+  const ruralElec = TENDER_POOL.find((t) => t.id === 'tnd_rural_electrification')!;
+
+  const wrongSectorCheck = checkTenderEligibility(s.companies[0], ruralElec, {
+    rulingPartyId: 'BDP',
+  });
+  assert.equal(wrongSectorCheck.eligible, false);
+  assert.equal(wrongSectorCheck.canBypassWithSponsor, false);
+  assert.equal(wrongSectorCheck.checklist.find((c) => c.label === 'Company Sector')?.met, false);
+
+  const cctvIncomplete = checkTenderEligibility(s.companies[0], borderCctv, {
+    rulingPartyId: 'BDP',
+  });
+  assert.equal(cctvIncomplete.eligible, false);
+  assert.equal(cctvIncomplete.checklist.find((c) => c.label === 'Company Sector')?.met, true);
+  assert.equal(cctvIncomplete.checklist.find((c) => c.label === 'CCTV / Alarm Technicians')?.met, false);
+
+  // Equip security firm with exact specialists & gear for Border CCTV -> checklist turns 100% green!
+  s = hireWorker(s, secId, 'cctv_techs', 3);
+  s = hireWorker(s, secId, 'control_operators', 1);
+  s = hireWorker(s, secId, 'security_guards', 1);
+  s = buyCompanyEquipment(s, secId, 'cctv_kits');
+  s = buyCompanyEquipment(s, secId, 'cctv_kits');
+  s = buyCompanyEquipment(s, secId, 'cctv_kits');
+  s = buyCompanyEquipment(s, secId, 'patrol_bakkie');
+  s = { ...s, companies: s.companies.map((c) => ({ ...c, reputation: 40 })) };
+
+  const cctvReady = checkTenderEligibility(s.companies[0], borderCctv, {
+    rulingPartyId: 'BDP',
+  });
+  assert.equal(cctvReady.eligible, true);
+  assert.equal(cctvReady.checklist.every((c) => c.met), true);
+
+  // 4. Zero back-to-back repeat tenders across consecutive years
+  const yr1 = getActiveTenders(TENDER_POOL, fixedRng(0.41), { year: 2026 });
+  const yr1Templates = yr1.map((t) => t.templateId!);
+  const yr2 = getActiveTenders(TENDER_POOL, fixedRng(0.41), {
+    year: 2027,
+    excludeTemplateIds: yr1Templates,
+  });
+  const yr2Templates = new Set(yr2.map((t) => t.templateId!));
+  assert.equal(yr1Templates.some((tid) => yr2Templates.has(tid)), false);
+  assert.equal(yr1.some((t1) => yr2.some((t2) => t1.id === t2.id)), false);
+});
+
+test('strict P0 living bills, 67-seat Botswana Parliament (61+6), sitting-MP Cabinet guard, 4y/8y cycles, Cabinet lobby, DIS ops & living scandals', () => {
+  // 1. Strict Asset-Based Upkeep & Zero Phantom Debt for 18yo Citizen owning nothing
+  const start = createInitialGameState({
+    playerName: 'Kabo Modise',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    startingPath: 'education',
+    rng: fixedRng(0.5),
+  });
+  assert.equal(start.bankBalance, 5000);
+  assert.equal(start.bankDebt, 0);
+  assert.equal(start.nextPrimaryYear, 2030);
+  assert.equal(start.nextGeneralElectionYear, 2034);
+
+  const after1Yr = ageUpYear(start, fixedRng(0.92));
+  assert.equal(after1Yr.bankDebt, 0);
+  assert.equal(after1Yr.bankBalance, 4850);
+
+  // 2. Botswana Parliament 67-seat math (61 Elected + 6 Specially Elected, Majority 34)
+  const seatValues = Object.values(start.stateMetrics.partySeats) as number[];
+  const totalSeats = seatValues.reduce((a, b) => a + b, 0);
+  assert.equal(totalSeats, TOTAL_PARLIAMENT_SEATS);
+  assert.equal(PARLIAMENT_ELECTED_SEATS + SPECIALLY_ELECTED_SEATS, 67);
+  assert.equal(PARLIAMENT_MAJORITY_SEATS, 34);
+
+  const leadership = getParliamentLeadershipInfo(start);
+  assert.equal(leadership.rulingPartyId, 'BDP');
+  assert.ok(leadership.presidentName.length > 0);
+  assert.equal(leadership.officialOppositionPartyId, 'BNF');
+  assert.ok(leadership.leaderOfOppositionName.length > 0);
+
+  // 3. Sitting-MP Guard for Cabinet Minister slots (non-MP General blocked from Finance)
+  const presState: import('../types/game').GameState = {
+    ...start,
+    office: 6,
+    route: 'ruling',
+    isPartyLeader: true,
+    enteredPolitics: true,
+    bankBalance: 250000,
+    actionPoints: 5,
+    maxActionPoints: 5,
+    personnel: start.personnel.map((p, idx) =>
+      idx === 0
+        ? { ...p, role: 'General', portfolio: 'None' }
+        : idx === 1
+        ? { ...p, role: 'MP', portfolio: 'None' }
+        : p
+    ),
+  };
+  const generalId = presState.personnel[0].id;
+  const mpId = presState.personnel[1].id;
+  const blockedCabinet = appointNpcToPortfolio(presState, generalId, 'Finance');
+  assert.equal(blockedCabinet.personnel[0].portfolio, 'None');
+  assert.ok(blockedCabinet.logs[0].headline.includes('Constitutional Block'));
+  const allowedCabinet = appointNpcToPortfolio(presState, mpId, 'Finance');
+  assert.equal(allowedCabinet.personnel[1].portfolio, 'Finance');
+
+  // 4. Hardened Ruling MP Poaching fails easily when low influence, succeeds when well-backed
+  const weakPoacher: import('../types/game').GameState = {
+    ...start,
+    office: 3,
+    route: 'opposition',
+    playerPartyId: 'BNF',
+    isPartyLeader: true,
+    enteredPolitics: true,
+    influence: 25,
+    bankBalance: 200000,
+    actionPoints: 4,
+    personnel: start.personnel.map((p) =>
+      p.id === 'npc_ruling_test' || p.partyId === 'BDP'
+        ? { ...p, role: 'MP', partyId: 'BDP', loyalty: 75, integrity: 75 }
+        : p
+    ),
+  };
+  const targetRulingMp = weakPoacher.personnel.find((p) => p.partyId === 'BDP' && p.role === 'MP')!;
+  const failedPoach = poachMpForParty(weakPoacher, targetRulingMp.id, fixedRng(0.4));
+  assert.equal(failedPoach.personnel.find((p) => p.id === targetRulingMp.id)?.partyId, 'BDP');
+
+  // 5. 8-Year General Election Night Tally (61 Elected + 6 Specially Elected = 67)
+  const tally = createGeneralElectionTally(presState, fixedRng(0.45));
+  const tallySum = (Object.values(tally.finalSeats) as number[]).reduce((a, b) => a + b, 0);
+  assert.equal(tallySum, 67);
+  const specSum = (Object.values(tally.speciallyElectedSplit) as number[]).reduce((a, b) => a + b, 0);
+  assert.equal(specSum, 6);
+  const revealed = stepRevealElectionTally(tally, true);
+  assert.equal(revealed.finalized, true);
+  const afterElec = finalizeGeneralElectionTally(presState, revealed, fixedRng(0.5));
+  assert.equal(afterElec.nextGeneralElectionYear, 2034 + 8);
+  assert.equal(
+    (Object.values(afterElec.stateMetrics.partySeats) as number[]).reduce((a, b) => a + b, 0),
+    67
+  );
+
+  // 6. MP Lobbying for Cabinet Ministry with earnedQualifications advantage
+  const qualifiedMp: import('../types/game').GameState = {
+    ...start,
+    office: 3,
+    route: 'ruling',
+    enteredPolitics: true,
+    actionPoints: 3,
+    stats: { ...start.stats, loyalty: 70, approval: 66 },
+    influence: 60,
+    earnedQualifications: [
+      {
+        id: 'qual_econ_deg',
+        fieldId: 'economics',
+        fieldLabel: 'Economics',
+        level: 'degree',
+        title: 'B.A. Economics',
+        completedYear: 2029,
+      },
+    ],
+  };
+  const unqualifiedMp = { ...qualifiedMp, earnedQualifications: [], degree: null };
+  const qEval = evaluateCabinetLobby(qualifiedMp, 'finance');
+  const uEval = evaluateCabinetLobby(unqualifiedMp, 'finance');
+  assert.equal(qEval.qualified, true);
+  assert.equal(uEval.qualified, false);
+  assert.ok(qEval.chancePct > uEval.chancePct + 30);
+
+  const lobbiedSuccess = lobbyForCabinetMinistry(qualifiedMp, 'finance', fixedRng(0.1));
+  assert.equal(lobbiedSuccess.office, 4);
+  assert.equal(lobbiedSuccess.ministry, 'finance');
+  assert.equal(lobbiedSuccess.ministerQualified, true);
+
+  // 7. Presidential DIS Covert Ops & Crowd Control + Living Political Scandals
+  const afterWiretap = performDisOperation(presState, 'wiretap_rival', undefined, fixedRng(0.8));
+  assert.ok(afterWiretap.crimeHeat > presState.crimeHeat);
+
+  const afterElimExpose = performDisOperation(presState, 'eliminate_threat', mpId, fixedRng(0.1));
+  assert.equal(afterElimExpose.activeModal.type, 'protest_crisis');
+  if (afterElimExpose.activeModal.type === 'protest_crisis') {
+    const afterDialogue = resolveProtestCrisis(
+      afterElimExpose,
+      afterElimExpose.activeModal.crisis,
+      'dialogue',
+      fixedRng(0.5)
+    );
+    assert.equal(afterDialogue.activeModal.type, 'none');
+    assert.ok(afterDialogue.stats.approval > afterElimExpose.stats.approval);
+  }
+
+  const scandal = maybeCreatePoliticalScandal(qualifiedMp, fixedRng(0.2));
+  assert.ok(scandal !== null);
+  if (scandal) {
+    const apologized = resolvePoliticalScandal(qualifiedMp, scandal, 'apologize', fixedRng(0.5));
+    assert.equal(apologized.stats.integrity, qualifiedMp.stats.integrity + 3);
+  }
+});
+
+test('strict P0 free income, P150 basic living upkeep, rent eviction, interactive workplace actions/events, and revolving-door perks', () => {
+  const start = createInitialGameState({
+    playerName: 'Lesego Dube',
+    countryId: 'kalahari',
+    homeVillageId: 's_gaborone',
+    partyId: 'BDP',
+    startingPath: 'education',
+    rng: fixedRng(0.5),
+  });
+
+  // 1. Broke citizen in Family Yard: P0 income, P0 charged, zero debt
+  const broke = { ...start, bankBalance: 0, bankDebt: 0, isRentingHouse: false };
+  const afterBrokeYear = ageUpYear(broke, fixedRng(0.95));
+  assert.equal(afterBrokeYear.bankBalance, 0);
+  assert.equal(afterBrokeYear.bankDebt, 0);
+  assert.ok(
+    afterBrokeYear.logs.some((l) => l.headline.includes('Unemployed (Family Yard): P0 income, P0 charged'))
+  );
+
+  // Small cash <= 150 stops cleanly at P0 without debt
+  const lowCash = { ...start, bankBalance: 90, bankDebt: 0, isRentingHouse: false };
+  const afterLowYear = ageUpYear(lowCash, fixedRng(0.95));
+  assert.equal(afterLowYear.bankBalance, 0);
+  assert.equal(afterLowYear.bankDebt, 0);
+
+  // 2. Renting house charges P3,600 even if broke, creating debt & eviction after 2 years
+  const renterBroke = toggleRentHouse({ ...start, bankBalance: 0, bankDebt: 0 });
+  assert.equal(renterBroke.isRentingHouse, true);
+  const rentYr1 = ageUpYear(renterBroke, fixedRng(0.95));
+  assert.equal(rentYr1.bankBalance, 0);
+  assert.equal(rentYr1.bankDebt, 3600);
+  assert.equal(rentYr1.rentArrears, 1);
+  assert.equal(new Set(rentYr1.logs.map((l) => l.id)).size, rentYr1.logs.length);
+  const rentYr2 = ageUpYear(rentYr1, fixedRng(0.95));
+  assert.equal(rentYr2.isRentingHouse, false);
+  assert.equal(rentYr2.rentArrears, 0);
+  assert.equal(new Set(rentYr2.logs.map((l) => l.id)).size, rentYr2.logs.length);
+
+  // 3. Interactive At Work actions (all 7)
+  let worker: import('../types/game').GameState = {
+    ...start,
+    bankBalance: 25000,
+    actionPoints: 3,
+    job: {
+      id: 'vac_site_eng',
+      title: 'Site Engineer',
+      employer: 'Kalahari Roads Dept',
+      sector: 'Construction',
+      field: 'engineering',
+      salary: 28000,
+      level: 1,
+      years: 0,
+      maxLevel: 4,
+      performance: 62,
+      bossApproval: 66,
+      stress: 25,
+      coworkerRespect: 64,
+    },
+  };
+
+  const wHard = performWorkAction(worker, 'work_hard');
+  assert.ok(wHard.state.job!.performance > 62);
+  assert.ok(wHard.state.job!.stress! > 25);
+
+  const wCruise = performWorkAction(wHard.state, 'cruise');
+  assert.ok(wCruise.state.job!.stress! < wHard.state.job!.stress!);
+  assert.ok(wCruise.state.job!.bossApproval < wHard.state.job!.bossApproval);
+
+  const wSuckUp = performWorkAction(wCruise.state, 'suck_up', fixedRng(0.2));
+  assert.ok(wSuckUp.state.job!.bossApproval > wCruise.state.job!.bossApproval);
+  assert.ok(wSuckUp.state.job!.coworkerRespect! < 64);
+
+  const wUpskill = performWorkAction({ ...wSuckUp.state, actionPoints: 3 }, 'upskill');
+  assert.equal(wUpskill.state.sectorExperienceYears?.Construction, 1);
+  assert.ok(wUpskill.state.job!.performance > wSuckUp.state.job!.performance);
+
+  const wRaise = performWorkAction(
+    {
+      ...wUpskill.state,
+      actionPoints: 3,
+      job: { ...wUpskill.state.job!, performance: 78, bossApproval: 70 },
+    },
+    'ask_raise',
+    fixedRng(0.1)
+  );
+  assert.ok(wRaise.state.job!.salary > 28000);
+
+  const wWhistle = performWorkAction({ ...wRaise.state, actionPoints: 3 }, 'whistleblow', fixedRng(0.95));
+  assert.ok(wWhistle.state.stats.integrity > wRaise.state.stats.integrity);
+
+  const wSkimCaught = performWorkAction(
+    { ...wRaise.state, actionPoints: 3 },
+    'skim_funds',
+    fixedRng(0.01)
+  );
+  assert.equal(wSkimCaught.state.job, null);
+  assert.equal(wSkimCaught.state.bannedFromGovJobs, true);
+  assert.ok(wSkimCaught.state.criminalRecord.includes('Workplace Embezzlement'));
+
+  // 4. Banned from Government vacancies check
+  const govVac = {
+    id: 'vac_gov_policy',
+    title: 'Ministry Policy Analyst',
+    employer: 'Ministry of Finance',
+    sector: 'Government/Civil Service' as const,
+    annualSalary: 24000,
+    requiredLevel: 'none' as const,
+    preferredField: null,
+    requiredExperienceYears: 0,
+    minSmarts: 40,
+    minAge: 18,
+    requiresCleanRecord: false,
+    maxLevel: 4,
+    promotionRaise: 6000,
+    description: 'Policy role.',
+  };
+  const banCheck = evaluateVacancyEligibility(wSkimCaught.state, govVac);
+  assert.equal(banCheck.eligible, false);
+  assert.ok(banCheck.reasons.some((r) => r.includes('Government')));
+
+  // 5. Workplace event modal & resolution
+  const wpEvent = maybeCreateWorkplaceEvent(worker, fixedRng(0.05));
+  assert.ok(wpEvent !== null);
+  if (wpEvent) {
+    const resolvedWp = resolveWorkplaceEvent(worker, wpEvent, wpEvent.choices[0].id, fixedRng(0.9));
+    assert.equal(resolvedWp.activeModal.type, 'none');
+  }
+
+  // 6. Sector experience -> senior vacancies, company discount/reputation, and revolving-door contacts
+  const experiencedState: import('../types/game').GameState = {
+    ...start,
+    age: 26,
+    bankBalance: 500000,
+    actionPoints: 3,
+    sectorExperienceYears: { Construction: 5 },
+    earnedQualifications: [
+      {
+        id: 'qual_eng_deg',
+        fieldId: 'engineering',
+        fieldLabel: 'Engineering',
+        level: 'degree',
+        title: 'B.Eng. Civil Engineering',
+        completedYear: 2029,
+      },
+    ],
+    job: {
+      id: 'vac_senior_eng',
+      title: 'Senior Site Engineer',
+      employer: 'Kalahari Roads Dept',
+      sector: 'Construction',
+      field: 'engineering',
+      salary: 65000,
+      level: 3,
+      years: 2,
+      maxLevel: 4,
+      performance: 84,
+      bossApproval: 76,
+      stress: 22,
+      coworkerRespect: 72,
+    },
+  };
+
+  const seniorVacs = generateJobVacancies(2031, fixedRng(0.5), experiencedState);
+  assert.ok(seniorVacs.some((v) => v.sector === 'Construction' && v.annualSalary >= 50000));
+
+  const adv = getSectorCompanyAdvantage(experiencedState, 'construction');
+  assert.ok(adv.discountPct > 0);
+  assert.ok(adv.reputationBonus > 0);
+  const discountedFirmState = registerCompany(experiencedState, 'construction', 'Insider Builders');
+  assert.equal(discountedFirmState.companies.length, 1);
+  assert.ok(discountedFirmState.companies[0].reputation > 18);
+
+  // Aging up senior role unlocks passive jobContacts and provides political bonus
+  const agedSenior = ageUpYear(experiencedState, fixedRng(0.95));
+  assert.ok((agedSenior.jobContacts ?? []).length >= 1);
+  const polBonus = getWorkContactPoliticalBonus(agedSenior);
+  assert.ok(polBonus.backingBonus > 0);
+  assert.ok(polBonus.influenceBonus > 0);
+
+  // 7. Bad economy triggers private-sector retrenchment & severance
+  const downturnWorker: import('../types/game').GameState = {
+    ...start,
+    bankBalance: 1000,
+    stateMetrics: { ...start.stateMetrics, gdpGrowthRate: -1.5, unemploymentRate: 26 },
+    job: {
+      id: 'vac_retail',
+      title: 'Store Clerk',
+      employer: 'Choppies',
+      sector: 'Retail',
+      field: 'general',
+      salary: 4800,
+      level: 1,
+      years: 1,
+      maxLevel: 3,
+      performance: 40,
+      bossApproval: 40,
+      stress: 20,
+      coworkerRespect: 50,
+    },
+  };
+  const retrenched = ageUpYear(downturnWorker, fixedRng(0.1));
+  assert.equal(retrenched.job, null);
+  assert.ok(retrenched.logs.some((l) => l.headline.includes('Retrenched')));
+});
+
+test('housing catalog, life-gating, mortgages, official residences, and vacate transitions work', () => {
+  // 1. All 6 tiers present with exact requested rents/prices
+  assert.equal(HOUSING_CATALOG.length, 6);
+  const byId = Object.fromEntries(HOUSING_CATALOG.map((h) => [h.id, h]));
+  assert.equal(byId.house_single_room.rentMonthly, 800);
+  assert.equal(byId.house_single_room.rentAnnual, 9600);
+  assert.equal(byId.house_single_room.buyPrice, null);
+  assert.equal(byId.house_rdp_starter.rentMonthly, 1800);
+  assert.equal(byId.house_rdp_starter.buyPrice, 120000);
+  assert.equal(byId.house_townhouse.rentMonthly, 3500);
+  assert.equal(byId.house_townhouse.buyPrice, 280000);
+  assert.equal(byId.house_suburban.rentMonthly, 6500);
+  assert.equal(byId.house_suburban.buyPrice, 580000);
+  assert.equal(byId.house_villa.rentMonthly, 14000);
+  assert.equal(byId.house_villa.buyPrice, 1450000);
+  assert.equal(byId.house_mansion.rentMonthly, null);
+  assert.equal(byId.house_mansion.buyPrice, 3800000);
+
+  // Unused lifestyle specs exclude legacy duplicate houses
+  let s = createInitialGameState({
+    playerName: 'Homeowner',
+    countryId: 'kalahari',
+    route: 'ruling',
+    rng: fixedRng(0.4),
+  });
+  const nonHousing = getUnusedLifestyleAssetSpecs(s);
+  assert.equal(nonHousing.some((a) => a.id === 'asset_townhouse' || a.id === 'asset_estate'), false);
+
+  // 2. Family Yard blocks having children (exact message) and home security upgrades
+  s = {
+    ...s,
+    bankBalance: 50000,
+    actionPoints: 6,
+    maxActionPoints: 6,
+    spouse: {
+      name: 'Lesego',
+      occupation: 'Teacher',
+      loyalty: 85,
+      marriedYear: s.year,
+    },
+  };
+  assert.equal(getCurrentResidenceSummary(s).mode, 'family_yard');
+  assert.equal(getHousingBillingSummary(s).rentCharge, 0);
+  assert.equal(canHaveChildNow(s).allowed, false);
+  assert.equal(canHaveChildNow(s).reason, NO_HOME_CHILD_NOTICE);
+  assert.equal(canUpgradeHomeSecurityNow(s).allowed, false);
+
+  const blockedChild = haveChild(s, fixedRng(0.4));
+  assert.equal(blockedChild.children.length, 0);
+  assert.ok(blockedChild.logs.some((l) => l.detail.includes(NO_HOME_CHILD_NOTICE) || l.headline.includes('Home Required')));
+  const blockedSecurity = upgradePersonalSecurity(s, 1);
+  assert.equal(blockedSecurity.personalSecurityTier, 0);
+
+  // 3. Renting Single Room (P800/mo = P9,600/yr) unlocks children & security and charges P9,600/yr
+  const rented = rentHousingProperty(s, 'house_single_room');
+  assert.equal(rented.ok, true);
+  assert.equal(getHousingBillingSummary(rented.state).rentCharge, 9600);
+  assert.equal(canHaveChildNow(rented.state).allowed, true);
+  assert.equal(canUpgradeHomeSecurityNow(rented.state).allowed, true);
+
+  const withSec = upgradePersonalSecurity(rented.state, 1);
+  assert.equal(withSec.personalSecurityTier, 1);
+  const withChild = haveChild(withSec, fixedRng(0.4));
+  assert.equal(withChild.children.length, 1);
+
+  // Move back to Family Yard resets rent to P0 and locks security
+  const backYard = moveBackToFamilyYard(withSec);
+  assert.equal(backYard.ok, true);
+  assert.equal(backYard.state.isRentingHouse, false);
+  assert.equal(backYard.state.personalSecurityTier, 0);
+  assert.equal(getHousingBillingSummary(backYard.state).rentCharge, 0);
+  assert.equal(canUpgradeHomeSecurityNow(backYard.state).allowed, false);
+
+  // 4. Buy RDP House via 20% mortgage and Mansion via cash
+  const employed = {
+    ...s,
+    bankBalance: 50000,
+    creditScore: 700,
+    job: {
+      id: 'vac_clerk',
+      title: 'Site Engineer',
+      employer: 'Tswana Build',
+      sector: 'Construction' as const,
+      field: 'engineering' as const,
+      salary: 60000,
+      level: 2,
+      years: 1,
+      maxLevel: 4,
+      performance: 75,
+      bossApproval: 75,
+      stress: 20,
+      coworkerRespect: 70,
+    },
+  };
+  const mortgaged = buyHousingProperty(employed, 'house_rdp_starter', 'mortgage');
+  assert.equal(mortgaged.ok, true);
+  assert.equal(mortgaged.state.bankBalance, 50000 - 24000);
+  assert.equal(mortgaged.state.bankDebt, 96000);
+  assert.ok(mortgaged.state.ownedHousingIds?.includes('house_rdp_starter'));
+
+  const mansionCash = buyHousingProperty({ ...s, bankBalance: 4000000 }, 'house_mansion', 'cash');
+  assert.equal(mansionCash.ok, true);
+  assert.equal(mansionCash.state.bankBalance, 200000);
+  assert.ok(mansionCash.state.ownedHousingIds?.includes('house_mansion'));
+  assert.ok(mansionCash.state.ownedAssets.includes('asset_estate'));
+
+  // 5. Official Residences: Gov job -> gov_house, MP/Minister -> mp_residence, VP/President -> state_house
+  const govWorkerBase: import('../types/game').GameState = {
+    ...s,
+    job: {
+      id: 'vac_gov',
+      title: 'District Officer',
+      employer: 'Ministry of Local Government',
+      sector: 'Government/Civil Service',
+      field: 'law',
+      salary: 48000,
+      level: 1,
+      years: 0,
+      maxLevel: 4,
+      performance: 70,
+      bossApproval: 70,
+      stress: 15,
+      coworkerRespect: 70,
+    },
+  };
+  const govAssigned = syncOfficialResidence(s, govWorkerBase);
+  assert.equal(getActiveOfficialResidence(govAssigned), 'gov_house');
+  assert.equal(getHousingBillingSummary(govAssigned).rentCharge, 0);
+  assert.equal(canHaveChildNow(govAssigned).allowed, true);
+  assert.equal(canUpgradeHomeSecurityNow(govAssigned).allowed, true);
+
+  // Vacating Gov job with NO private home returns to Family Yard
+  const govQuit = syncOfficialResidence(govAssigned, { ...govAssigned, job: null });
+  assert.equal(getActiveOfficialResidence(govQuit), 'none');
+  assert.equal(getCurrentResidenceSummary(govQuit).mode, 'family_yard');
+  assert.ok(govQuit.logs.some((l) => l.headline.includes('vacated the Official Residence')));
+
+  // MP / Ministerial Residence
+  const mpState = syncOfficialResidence(s, { ...s, office: 3 });
+  assert.equal(getActiveOfficialResidence(mpState), 'mp_residence');
+  assert.equal(canUpgradeHomeSecurityNow(mpState).allowed, true);
+
+  // State House (VP / President) -> 100% locked free max security
+  const presState = syncOfficialResidence(mpState, {
+    ...mpState,
+    office: 6,
+    ownedHousingIds: ['house_townhouse'],
+    ownedAssets: ['asset_townhouse'],
+  });
+  assert.equal(getActiveOfficialResidence(presState), 'state_house');
+  assert.equal(getEffectivePersonalProtectionPct(presState), 100);
+  assert.equal(canUpgradeHomeSecurityNow(presState).isStateHouseMax, true);
+  assert.equal(canUpgradeHomeSecurityNow(presState).allowed, false);
+  assert.equal(getHousingBillingSummary(presState).securityUpkeep, 0);
+
+  // Renting out private townhouse while in State House yields passive income
+  const rentedOut = toggleRentOutPrivateHome(presState, 'house_townhouse');
+  assert.equal(rentedOut.ok, true);
+  const expectedYield = getPrivateHomeRentalIncome(byId.house_townhouse);
+  assert.equal(getHousingBillingSummary(rentedOut.state).rentalIncome, expectedYield);
+
+  // Leaving Presidency with owned private home returns to owned house & ends tenant lease on it
+  const leftOffice = syncOfficialResidence(rentedOut.state, {
+    ...rentedOut.state,
+    office: 0,
+    job: null,
+  });
+  assert.equal(getActiveOfficialResidence(leftOffice), 'none');
+  assert.equal(getCurrentResidenceSummary(leftOffice).mode, 'owned');
+  assert.equal(getCurrentResidenceSummary(leftOffice).activeProperty?.id, 'house_townhouse');
+  assert.equal(leftOffice.rentedOutHousingIds?.includes('house_townhouse'), false);
+  assert.ok(
+    leftOffice.logs.some((l) =>
+      l.headline.includes('You have vacated the Official Residence / State House upon leaving office.')
+    )
+  );
+});
+
+test('0% student loans, fixed simple bank interest (no runaway compounding), custom repayment, and 2yr/3yr legal enforcement work', () => {
+  const base = createInitialGameState({
+    playerName: 'Boitumelo',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.5),
+  });
+
+  // 1. Student Loan = 0% interest (balance NEVER grows after graduation)
+  const lawDip = getCourseSpec('law', 'diploma');
+  let stu = enrollInCourse({ ...base, bankBalance: 1000, actionPoints: 5 }, 'law', 'diploma', 'student_loan');
+  const stuLoans0 = getActiveLoans(stu);
+  assert.equal(stuLoans0.length, 1);
+  assert.equal(stuLoans0[0].type, 'student');
+  assert.equal(stuLoans0[0].interestRate, 0);
+  // Advance past graduation
+  for (let i = 0; i < Math.ceil(lawDip.years) + 2; i++) {
+    stu = ageUpYear(stu, fixedRng(0.95));
+  }
+  const stuLoanAfter = getActiveLoans(stu).find((l) => l.type === 'student')!;
+  assert.equal(stuLoanAfter.interestRate, 0);
+  assert.equal(stuLoanAfter.annualInterestAdded, 0);
+  assert.equal(stuLoanAfter.totalInterestAccrued, 0);
+  assert.equal(stuLoanAfter.balance, stuLoanAfter.principal);
+
+  // 2. Regular Bank Loan = fixed simple annual interest (8%-14%), NO compounding interest-on-interest
+  let borrower: import('../types/game').GameState = {
+    ...base,
+    bankBalance: 50000,
+    bankDebt: 0,
+    loans: [],
+    job: {
+      id: 'vac_eng',
+      title: 'Civil Engineer',
+      employer: 'Tswana Civil',
+      sector: 'Construction',
+      field: 'engineering',
+      salary: 60000,
+      level: 2,
+      years: 1,
+      maxLevel: 4,
+      performance: 75,
+      bossApproval: 75,
+      stress: 15,
+      coworkerRespect: 75,
+    },
+  };
+  borrower = takeUnderwrittenLoan(borrower, 10000, fixedRng(0.5));
+  const pLoan = getActiveLoans(borrower)[0];
+  assert.ok(pLoan.interestRate >= 0.08 && pLoan.interestRate <= 0.14);
+  const expectedAnnualInt = Math.round(10000 * pLoan.interestRate);
+  // Age 2 years without paying -> Year 1 originated (no missed strike), Year 2 missed=1, BOTH charge simple interest on principal ONLY
+  const yr1 = ageUpYear(borrower, fixedRng(0.95));
+  const l1 = getActiveLoans(yr1).find((l) => l.id === pLoan.id)!;
+  assert.equal(l1.annualInterestAdded, expectedAnnualInt);
+  assert.equal(l1.balance, 10000 + expectedAnnualInt);
+
+  const yr2 = ageUpYear(yr1, fixedRng(0.95));
+  const l2 = getActiveLoans(yr2).find((l) => l.id === pLoan.id)!;
+  assert.equal(l2.annualInterestAdded, expectedAnnualInt);
+  assert.equal(l2.balance, 10000 + expectedAnnualInt * 2); // STRICT simple interest, NO compounding!
+  assert.equal(getLoanRiskStatus(l2), 'Overdue');
+
+  // 3. Flexible Custom Repayment clamps safely to min(cash, balance) and removes loan at P0
+  const lowCashState = { ...yr2, bankBalance: 2000 };
+  const clampedPay = paySpecificLoan(lowCashState, pLoan.id, 999999);
+  assert.equal(clampedPay.paid, 2000);
+  assert.equal(clampedPay.state.bankBalance, 0);
+  assert.equal(clampedPay.paidOff, false);
+
+  const richState = { ...clampedPay.state, bankBalance: 50000 };
+  const fullPay = paySpecificLoan(richState, pLoan.id, 999999);
+  assert.equal(fullPay.paidOff, true);
+  assert.equal(getActiveLoans(fullPay.state).some((l) => l.id === pLoan.id), false);
+  assert.ok(fullPay.message.includes('PAID OFF'));
+
+  // 4. Default escalation on employed borrower: Year 2 -> Inbox Demand Notice; Year 3 -> Court Summons + 30% Salary Garnishee
+  let defaulter: import('../types/game').GameState = {
+    ...base,
+    bankBalance: 5000,
+    bankDebt: 50000,
+    creditScore: 700,
+    stats: { ...base.stats, approval: 60, integrity: 60 },
+    job: {
+      id: 'vac_acc',
+      title: 'Senior Accountant',
+      employer: 'Gabs Finance',
+      sector: 'Banking/Finance',
+      field: 'economics',
+      salary: 40000,
+      level: 2,
+      years: 1,
+      maxLevel: 4,
+      performance: 75,
+      bossApproval: 75,
+      stress: 15,
+      coworkerRespect: 75,
+    },
+    loans: [
+      {
+        id: 'loan_def_test',
+        type: 'personal',
+        label: 'Overdue Executive Loan',
+        principal: 50000,
+        interestRate: 0.1,
+        balance: 50000,
+        annualInterestAdded: 0,
+        totalInterestAccrued: 0,
+        lastPaymentYear: null,
+        originYear: base.year - 2,
+        yearsMissedPayment: 1,
+      },
+    ],
+  };
+
+  // Turn 1: yearsMissedPayment becomes 2 -> Legal Notice + Inbox Demand Notice
+  const defYr2 = ageUpYear(defaulter, fixedRng(0.95));
+  const dl2 = getActiveLoans(defYr2).find((l) => l.id === 'loan_def_test')!;
+  assert.equal(dl2.yearsMissedPayment, 2);
+  assert.equal(getLoanRiskStatus(dl2), 'Legal Notice');
+  assert.ok(defYr2.grievances.some((g) => g.title.includes('Bank Demand Notice')));
+
+  // Turn 2: yearsMissedPayment becomes 3 -> Court Summons + 30% Salary Garnishee
+  const defYr3 = ageUpYear(defYr2, fixedRng(0.95));
+  assert.ok(defYr3.logs.some((l) => l.headline.includes('COURT SUMMONS')));
+  assert.ok(defYr3.logs.some((l) => l.headline.includes('SALARY GARNISHEE')));
+  assert.ok(defYr3.creditScore < defYr2.creditScore);
+  assert.ok(defYr3.stats.approval < defYr2.stats.approval);
+});
+
+test('33. Custom Tender Pricing: low-ball boosts odds & rep, overpricing penalizes honest bids', () => {
+  const base = createInitialGameState({
+    playerName: 'Pricing Tester',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.5),
+  });
+  let s = { ...base, bankBalance: 400000, actionPoints: 5 };
+  s = registerCompany(s, 'construction', 'Kgosi Build (Pty) Ltd');
+  const compId = s.companies[0].id;
+  const tender = {
+    ...s.activeTenders[0],
+    id: 't_pricing_test',
+    title: 'Clinic Perimeter Wall',
+    tier: 'Small' as const,
+    payout: 100000,
+    costToExecute: 70000,
+    requiredType: 'construction' as const,
+    minWorkers: 2,
+    requiredRoles: undefined,
+    requiredEquipment: undefined,
+    minReputation: 10,
+    requiresTaxClearance: false,
+    status: 'OPEN' as const,
+    locked: false,
+    winningRival: null,
+    lossReason: null,
+  };
+  s = { ...s, activeTenders: [tender] };
+
+  const lowBall = computeTenderBidPricingPreview(tender, 70000, 'honest');
+  const fair = computeTenderBidPricingPreview(tender, 100000, 'honest');
+  const high = computeTenderBidPricingPreview(tender, 125000, 'honest');
+
+  assert.equal(lowBall.pricePct, -30);
+  assert.equal(lowBall.isLowBall, true);
+  assert.ok(lowBall.winChanceModifier > fair.winChanceModifier);
+  assert.ok(lowBall.reputationBonusOnDelivery >= 12);
+  assert.ok(high.winChanceModifier < fair.winChanceModifier);
+  assert.equal(high.isOverpriced, true);
+
+  let idx = 0;
+  const vals = [0.05, 0.99];
+  const localSeqRng = () => vals[idx++ % vals.length];
+  const repBefore = s.companies[0].reputation;
+  const bidRes = resolveTenderBidAction({
+    state: s,
+    companyId: compId,
+    tenderId: tender.id,
+    method: 'honest',
+    customBidPrice: 70000,
+    rng: localSeqRng,
+  });
+  assert.equal(bidRes.outcome.won, true);
+  assert.equal(bidRes.state.pendingTenders[0].payout, 70000);
+  assert.equal(bidRes.state.pendingTenders[0].isLowBall, true);
+
+  const completed = executePendingTender(
+    bidRes.state,
+    bidRes.state.pendingTenders[0].id,
+    'honest',
+    fixedRng(0.95)
+  );
+  assert.ok(completed.companies[0].reputation >= repBefore + 18);
+});
+
+test('34. Tiered Named Employees: hiring syncs workers, promote raises skill, firing senior risks suit', () => {
+  const base = createInitialGameState({
+    playerName: 'Staff Tester',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.5),
+  });
+  let s = { ...base, bankBalance: 400000, actionPoints: 5 };
+  s = registerCompany(s, 'construction', 'Modise Civil (Pty) Ltd');
+  const comp = s.companies[0];
+  assert.ok((comp.candidates?.length ?? 0) >= 6);
+
+  const junior = comp.candidates!.find((c) => c.tier === 'junior')!;
+  const senior = comp.candidates!.find((c) => c.tier === 'senior')!;
+  assert.ok(senior.annualSalary > junior.annualSalary);
+  assert.ok(senior.skillRating > junior.skillRating);
+
+  const workersBefore = comp.workers[senior.role] || 0;
+  const hired = hireNamedEmployee(s, comp.id, senior.id);
+  assert.equal(hired.ok, true);
+  s = hired.state;
+  assert.equal(s.companies[0].workers[senior.role], workersBefore + 1);
+  assert.equal(s.companies[0].employees?.length, 1);
+
+  const qWithSenior = getCompanyStaffQualityStats(s.companies[0]);
+  assert.ok(qWithSenior.seniorCount === 1);
+  assert.ok(qWithSenior.progressSpeedMult > 1.0);
+  assert.ok(qWithSenior.blunderRiskMult < 1.0);
+
+  const empId = s.companies[0].employees![0].id;
+  const skillBefore = s.companies[0].employees![0].skillRating;
+  const promoted = promoteNamedEmployee(s, comp.id, empId);
+  assert.equal(promoted.ok, true);
+  assert.ok(promoted.state.companies[0].employees![0].skillRating > skillBefore);
+
+  const fired = fireNamedEmployee(promoted.state, comp.id, empId, fixedRng(0.1));
+  assert.equal(fired.ok, true);
+  assert.equal(fired.sued, true);
+  assert.ok(fired.state.businessLawsuit !== null);
+  assert.equal(fired.state.companies[0].employees?.length, 0);
+});
+
+test('35. People & Social Circle: attraction checks wealth/car, party boosts popularity, hire aide works', () => {
+  const base = createInitialGameState({
+    playerName: 'Social Tester',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.5),
+  });
+  assert.ok((base.people?.length ?? 0) >= 10);
+
+  const elite = base.people!.find((p) => p.wealthStandards >= 80)!;
+  const brokeEval = evaluateSocialAttraction({ ...base, bankBalance: 200, ownedAssets: [] }, elite);
+  const richEval = evaluateSocialAttraction(
+    {
+      ...base,
+      bankBalance: 500000,
+      ownedAssets: ['asset_suv'],
+      ownedHousingIds: ['house_mansion'],
+      popularityScore: 80,
+    },
+    elite
+  );
+  assert.equal(brokeEval.meetsStandards, false);
+  assert.equal(richEval.meetsStandards, true);
+  assert.ok(richEval.chancePct > brokeEval.chancePct);
+
+  const rejected = dateSocialNpc(
+    { ...base, bankBalance: 1500, actionPoints: 4 },
+    elite.id,
+    'ask_out',
+    fixedRng(0.95)
+  );
+  assert.equal(rejected.accepted, false);
+
+  const popBefore = base.popularityScore ?? 0;
+  const bonusBefore = getPopularityElectionBonusPct(base);
+  const partied = partyWithSocialNpc(
+    { ...base, bankBalance: 20000, actionPoints: 4 },
+    elite.id,
+    'vip_lounge',
+    fixedRng(0.95)
+  );
+  assert.equal(partied.ok, true);
+  assert.ok((partied.state.popularityScore ?? 0) > popBefore);
+  assert.ok(getPopularityElectionBonusPct(partied.state) > bonusBefore);
+
+  const aide = hireSocialNpc(partied.state, base.people![0].id, 'aide');
+  assert.equal(aide.ok, true);
+  assert.equal(aide.state.people!.find((p) => p.id === base.people![0].id)?.hiredAsAide, true);
+});
+
+test('36. The Chronicle Overhaul: blocks routine logs, generates national news, gates player leaks', () => {
+  const base = createInitialGameState({
+    playerName: 'Press Tester',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.5),
+  });
+  assert.ok((base.chronicleArticles?.length ?? 0) >= 4);
+  const sections = new Set(base.chronicleArticles!.map((a) => a.section));
+  assert.ok(sections.has('economy'));
+  assert.ok(sections.has('parliament'));
+  assert.ok(sections.has('society'));
+  assert.ok(sections.has('rivals'));
+
+  assert.equal(isChronicleWorthyHeadline('finance', 'Living Upkeep: P150 deducted'), null);
+  assert.equal(isChronicleWorthyHeadline('finance', 'Bought Toyota Bakkie'), null);
+  assert.equal(isChronicleWorthyHeadline('finance', 'Hired 1x Labourer at Firm'), null);
+  assert.equal(isChronicleWorthyHeadline('career', 'Attended lecture on Economics'), null);
+  assert.equal(isChronicleWorthyHeadline('victory', 'Won Tender: Clinic Fence'), null);
+
+  assert.ok(isChronicleWorthyHeadline('scandal', 'DCEC Raid at Ministry Office'));
+  assert.ok(isChronicleWorthyHeadline('victory', 'Sworn in as President of Republic'));
+  assert.ok(isChronicleWorthyHeadline('scandal', 'Photos Leak: Nightlife Tabloid'));
+
+  const unbribed = rollPlayerLeak(base, 0.7, fixedRng(0.4));
+  const bribedState = bribeChronicleEditor({ ...base, bankBalance: 50000 }).state;
+  const bribed = rollPlayerLeak(bribedState, 0.7, fixedRng(0.4));
+  assert.ok(bribed.finalChance < unbribed.finalChance);
+
+  const nextEdition = generateAnnualChronicleEdition({ ...base, year: base.year + 1 }, fixedRng(0.3));
+  assert.equal(nextEdition.length, 4);
+  assert.ok(nextEdition.every((a) => !a.isPlayerStory));
+
+  const yr2 = ageUpYear(base, fixedRng(0.95));
+  assert.ok((yr2.chronicleArticles?.length ?? 0) > (base.chronicleArticles?.length ?? 0));
+  assert.ok(
+    !yr2.chronicleArticles!.some((a) => a.headline.toLowerCase().includes('unemployed (family yard)'))
+  );
+});
+
+test('37. People Hub: Citizens & Politicians split, Allies starts EMPTY, annual rotation preserves allies', () => {
+  const base = createInitialGameState({
+    playerName: 'Directory Tester',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.5),
+  });
+  const people = base.people ?? [];
+  const citizens = people.filter((p) => (p.directoryCategory ?? 'citizen') === 'citizen');
+  const politicians = people.filter((p) => p.directoryCategory === 'politician');
+  const allies = people.filter((p) => p.isAlly);
+
+  assert.ok(citizens.length >= 4);
+  assert.ok(politicians.length >= 2);
+  assert.equal(allies.length, 0, 'Allies tab must start strictly empty');
+
+  const hired = hireSocialNpc({ ...base, bankBalance: 100000, actionPoints: 4 }, citizens[0].id, 'aide');
+  assert.equal(hired.ok, true);
+  const allyId = citizens[0].id;
+  assert.equal(hired.state.people!.find((p) => p.id === allyId)?.isAlly, true);
+
+  const aged = ageSocialPeopleYear(hired.state, fixedRng(0.3));
+  assert.ok(aged.people.some((p) => p.id === allyId && p.isAlly));
+  assert.ok(aged.people.some((p) => p.directoryCategory === 'politician'));
+});
+
+test('38. Realistic Dating -> Expensive Marriage -> Spouse Care -> Divorce Settlement', () => {
+  let s = createInitialGameState({
+    playerName: 'Marriage Tester',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.5),
+  });
+  s = {
+    ...s,
+    bankBalance: 600000,
+    actionPoints: 6,
+    ownedAssets: ['asset_suv'],
+    ownedHousingIds: ['house_mansion'],
+    popularityScore: 85,
+  };
+  const target = (s.people ?? []).find((p) => p.directoryCategory === 'citizen')!;
+
+  const premature = dateSocialNpc(s, target.id, 'propose', fixedRng(0.1), 'traditional');
+  assert.equal(premature.accepted, false);
+
+  const asked = dateSocialNpc(s, target.id, 'ask_out', fixedRng(0.1));
+  assert.equal(asked.accepted, true);
+  s = asked.state;
+
+  // Build affection >= 60 via gift before proposing marriage
+  const gifted = dateSocialNpc(s, target.id, 'buy_gift', fixedRng(0.1));
+  assert.equal(gifted.accepted, true);
+  s = gifted.state;
+
+  const tradCost = getWeddingCost(target, 'traditional');
+  const royalCost = getWeddingCost(target, 'royal');
+  assert.ok(tradCost >= 45000);
+  assert.ok(royalCost > tradCost);
+
+  const cashBefore = s.bankBalance;
+  const married = dateSocialNpc(s, target.id, 'propose', fixedRng(0.1), 'classic');
+  assert.equal(married.accepted, true);
+  assert.ok(married.state.spouse !== null);
+  assert.equal(married.state.spouse?.name, target.name);
+  assert.ok(married.state.bankBalance < cashBefore - 40000);
+
+  const cared = spendTimeWithSpouse({ ...married.state, spouse: { ...married.state.spouse!, happiness: 50 } }, 'vacation');
+  assert.equal(cared.ok, true);
+  assert.ok((cared.state.spouse?.happiness ?? 0) > 50);
+
+  const brokeState = {
+    ...cared.state,
+    bankBalance: 100000,
+    bankDebt: 200000,
+    isRentingHouse: false,
+    ownedHousingIds: [],
+    hasAffair: true,
+    spouse: { ...cared.state.spouse!, happiness: 20 },
+  };
+  const collapse = ageSocialPeopleYear(brokeState, fixedRng(0.1));
+  assert.equal(collapse.divorced, true);
+  assert.equal(collapse.spouse, null);
+  assert.ok(collapse.bankBalanceDelta < 0);
+});
+
+test('39. Private Clients, Advertising Menu & Job Seeker Reliability', () => {
+  let s = createInitialGameState({
+    playerName: 'Client Tester',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.5),
+  });
+  s = { ...s, bankBalance: 800000, actionPoints: 6 };
+  s = registerCompany(s, 'construction', 'Kgalagadi Builders');
+  const comp = s.companies[0];
+
+  assert.ok((comp.candidates?.length ?? 0) >= 4);
+  assert.ok(comp.candidates!.every((c) => typeof c.reliability === 'number' && c.reliability > 0));
+
+  const jobs = generatePrivateJobsForCompany(comp, { rng: fixedRng(0.5) });
+  assert.ok(jobs.length >= 2);
+  s = { ...s, companies: [{ ...comp, privateJobs: jobs }] };
+
+  const adTv = AD_CHANNELS.find((a) => a.id === 'tv')!;
+  const adRes = runCompanyAdCampaign(s, comp.id, 'tv', fixedRng(0.4));
+  assert.equal(adRes.ok, true);
+  assert.ok(adRes.state.bankBalance === s.bankBalance - adTv.cost);
+  assert.ok((adRes.state.companies[0].adBoostYears ?? 0) >= 1);
+
+  const onceOff = adRes.state.companies[0].privateJobs!.find((j) => j.kind === 'once_off')!;
+  const repBefore = adRes.state.companies[0].reputation;
+  const doneGood = completeOrAcceptPrivateJob(adRes.state, comp.id, onceOff.id, 'good', fixedRng(0.5));
+  assert.equal(doneGood.ok, true);
+  assert.ok(doneGood.state.companies[0].reputation > repBefore);
+
+  const ongoing = doneGood.state.companies[0].privateJobs!.find((j) => j.kind === 'ongoing');
+  if (ongoing) {
+    const accepted = completeOrAcceptPrivateJob(doneGood.state, comp.id, ongoing.id, 'good', fixedRng(0.5));
+    const tick = processAnnualPrivateClientsTick(accepted.state.companies, false, 20, 2027, fixedRng(0.5));
+    assert.ok(tick.netCashDelta > 0);
+  }
+});
+
+test('40. Botswana Premier League: 12-team table, buy/found club, coach/transfers, team & league sponsorships', () => {
+  let s = createInitialGameState({
+    playerName: 'Club Owner',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.5),
+  });
+  s = { ...s, bankBalance: 5000000, actionPoints: 6 };
+
+  assert.equal(s.soccerLeague?.clubs.length, 12);
+
+  const founded = foundLowerDivisionClub(s, 'Serowe Legends FC', 'Serowe', fixedRng(0.5));
+  assert.equal(founded.ok, true);
+  s = founded.state;
+
+  let ownerState: import('../types/game').GameState = {
+    ...s,
+    soccerLeague: createInitialGameState({
+      playerName: 'B',
+      countryId: 'kalahari',
+      partyId: 'BDP',
+      rng: fixedRng(0.5),
+    }).soccerLeague,
+  };
+  const targetClub = ownerState.soccerLeague!.clubs[0];
+  const bought = buySoccerClub(ownerState, targetClub.id);
+  assert.equal(bought.ok, true);
+  ownerState = bought.state;
+
+  const coachId = ownerState.soccerLeague!.coachMarket[0].id;
+  const coached = hireClubCoach(ownerState, coachId);
+  assert.equal(coached.ok, true);
+  ownerState = coached.state;
+
+  const targetPlayer = ownerState.soccerLeague!.transferMarket[0];
+  const boughtP = buySoccerPlayer(ownerState, targetPlayer.id);
+  assert.equal(boughtP.ok, true);
+  const soldP = sellSoccerPlayer(boughtP.state, targetPlayer.id);
+  assert.equal(soldP.ok, true);
+  ownerState = soldP.state;
+
+  const teamSp = sponsorSoccerTeam(ownerState, ownerState.soccerLeague!.clubs[1].id, 'shirt');
+  assert.equal(teamSp.ok, true);
+  const leagueSpec = LEAGUE_SPONSOR_SPECS.find((l) => l.tier === 'title')!;
+  const leagueSp = signLeagueSponsorship(teamSp.state, 'title');
+  assert.equal(leagueSp.ok, true);
+  assert.equal(getLeagueSponsorTenderBonus(leagueSp.state), leagueSpec.tenderBonusPct / 100);
+
+  const season = runAnnualSoccerSeason(leagueSp.state, 2027, 19, fixedRng(0.45));
+  assert.equal(season.soccerLeague.clubs.length, 12);
+  assert.ok(season.soccerLeague.clubs.every((c) => c.played === 22));
+  assert.ok(season.soccerLeague.lastSeasonSummary !== null);
+  assert.ok(season.popularityDelta > 0);
+});
+
+test('41. Property Switching, Renting & Selling (Including Mortgages and Inherited Assets)', () => {
+  const start = createInitialGameState({
+    playerName: 'Homeowner',
+    countryId: 'kalahari',
+    route: 'ruling',
+    rng: fixedRng(0.4),
+  });
+  let state = { ...start, bankBalance: 5000000, bankDebt: 0 };
+
+  // 1. Buy House 1 (Townhouse) and House 2 (Suburban House)
+  const buy1 = buyHousingProperty(state, 'house_townhouse', 'cash');
+  assert.equal(buy1.ok, true);
+  state = buy1.state;
+  assert.equal(state.primaryHousingId, 'house_townhouse');
+  assert.equal(getPrimaryOwnedHousingSpec(state)?.id, 'house_townhouse');
+
+  const buy2 = buyHousingProperty(state, 'house_suburban', 'cash');
+  assert.equal(buy2.ok, true);
+  state = buy2.state;
+  assert.equal(state.primaryHousingId, 'house_suburban');
+  assert.equal(getPrimaryOwnedHousingSpec(state)?.id, 'house_suburban');
+
+  // 2. Switch primary residence back to House 1 (Townhouse)
+  const switchRes = setPrimaryOwnedHouse(state, 'house_townhouse');
+  assert.equal(switchRes.ok, true);
+  state = switchRes.state;
+  assert.equal(state.primaryHousingId, 'house_townhouse');
+  assert.equal(getPrimaryOwnedHousingSpec(state)?.id, 'house_townhouse');
+
+  // 3. Rent out non-primary House 2 (Suburban House)
+  // Verify cannot rent out House 1 because it's primary
+  const rentPrimaryFail = toggleRentOutPrivateHome(state, 'house_townhouse');
+  assert.equal(rentPrimaryFail.ok, false);
+
+  // Successfully rent out House 2
+  const rentSuburban = toggleRentOutPrivateHome(state, 'house_suburban');
+  assert.equal(rentSuburban.ok, true);
+  state = rentSuburban.state;
+  assert.ok(state.rentedOutHousingIds?.includes('house_suburban'));
+
+  // Verify tenant info
+  const tenant = getTenantInfoForHouse('house_suburban');
+  assert.ok(tenant.name.length > 0);
+  assert.ok(tenant.occupation.length > 0);
+  assert.ok(tenant.monthlyRent > 0);
+
+  // Switching primary to House 2 automatically ends tenant lease
+  const moveIn2 = setPrimaryOwnedHouse(state, 'house_suburban');
+  assert.equal(moveIn2.ok, true);
+  state = moveIn2.state;
+  assert.equal(state.primaryHousingId, 'house_suburban');
+  assert.equal(state.rentedOutHousingIds?.includes('house_suburban'), false);
+
+  // Move back to House 1
+  state = setPrimaryOwnedHouse(state, 'house_townhouse').state;
+
+  // 4. Sell House 2 (Suburban) for market value
+  const balanceBeforeSale = state.bankBalance;
+  const sellHouse2 = sellHousingProperty(state, 'house_suburban');
+  assert.equal(sellHouse2.ok, true);
+  state = sellHouse2.state;
+  assert.equal(state.ownedHousingIds?.includes('house_suburban'), false);
+  assert.equal(state.bankBalance, balanceBeforeSale + 580000);
+  // Verified logged to Bank Statement
+  assert.ok(state.bankStatement?.some((s) => s.note.includes('Sold Property: 3-Bedroom Suburban House')));
+
+  // 5. Test mortgage loan payoff on sale
+  let mortState = buyHousingProperty({ ...state, bankBalance: 500000 }, 'house_rdp_starter', 'mortgage').state;
+  assert.ok(mortState.ownedHousingIds?.includes('house_rdp_starter'));
+  assert.ok(mortState.loans && mortState.loans.length > 0);
+  const mortLoan = mortState.loans.find((l) => l.propertyId === 'house_rdp_starter')!;
+  assert.equal(mortLoan.balance, 96000); // 120000 - 24000 down payment
+  const debtBeforeSale = mortState.bankDebt;
+
+  // Sell mortgaged house -> settles 96k mortgage, credits net proceeds 24k
+  const balBeforeMortSale = mortState.bankBalance;
+  const sellMort = sellHousingProperty(mortState, 'house_rdp_starter');
+  assert.equal(sellMort.ok, true);
+  mortState = sellMort.state;
+  assert.equal(mortState.bankBalance, balBeforeMortSale + 24000);
+  assert.equal(mortState.bankDebt, debtBeforeSale - 96000);
+  assert.equal(mortState.loans?.some((l) => l.propertyId === 'house_rdp_starter'), false);
+  assert.ok(mortState.bankStatement?.some((s) => s.note.includes('Mortgage settled: -P96,000')));
+
+  // 6. Sell Lifestyle Assets (Vehicles, Plots, Jet, Island)
+  let assetState = buyLifestyleAsset({ ...state, actionPoints: 5, bankBalance: 1000000 }, 'asset_suv');
+  assert.ok(assetState.ownedAssets.includes('asset_suv'));
+  const balBeforeSuvSale = assetState.bankBalance;
+  const sellSuv = sellLifestyleAsset(assetState, 'asset_suv');
+  assert.equal(sellSuv.ok, true);
+  assetState = sellSuv.state;
+  assert.equal(assetState.ownedAssets.includes('asset_suv'), false);
+  assert.equal(assetState.bankBalance, balBeforeSuvSale + 45000);
+  assert.ok(assetState.bankStatement?.some((s) => s.note.includes('Sold Asset: Armored Campaign SUV')));
+});
+
+
+
+
+

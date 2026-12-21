@@ -1,0 +1,1494 @@
+import {
+  FIRST_NAMES,
+  LAST_NAMES,
+  PARTY_ASSET_CATALOG,
+  PARTY_REQUEST_CATALOG,
+  PARTY_STRUCTURE_ROLE_SPECS,
+  RUMOR_HANDLES,
+} from './constants';
+import type {
+  GameState,
+  LifeLogEntry,
+  NpcCharacter,
+  OfficeId,
+  PartyAssetKind,
+  PartyId,
+  PartyRequestKind,
+  PartyStructureRoleId,
+  PartyStructureSlot,
+  PartyTreasuryRequest,
+  PrimaryCandidate,
+  PrimaryElectionState,
+  PrimaryTactic,
+  RumorItem,
+} from '../types/game';
+
+export type StructureRng = () => number;
+
+function clamp(n: number, min = 0, max = 100): number {
+  return Math.max(min, Math.min(max, n));
+}
+
+function fmt(amount: number): string {
+  const abs = Math.abs(Math.round(amount));
+  const sign = amount < 0 ? '-' : '';
+  return `${sign}$${abs.toLocaleString('en-US')}`;
+}
+
+function pick<T>(arr: T[], rng: StructureRng): T {
+  return arr[Math.floor(rng() * arr.length)] ?? arr[0];
+}
+
+function mkLog(
+  age: number,
+  year: number,
+  category: LifeLogEntry['category'],
+  headline: string,
+  detail: string
+): LifeLogEntry {
+  return {
+    id: `log_${year}_${Math.random().toString(36).slice(2, 9)}`,
+    age,
+    year,
+    category,
+    headline,
+    detail,
+  };
+}
+
+function mkRumor(
+  year: number,
+  text: string,
+  sentiment: RumorItem['sentiment'],
+  rng: StructureRng = Math.random
+): RumorItem {
+  const isWa = rng() < 0.65;
+  const pool = isWa ? RUMOR_HANDLES.whatsapp : RUMOR_HANDLES.social;
+  return {
+    id: `rum_${year}_${Math.random().toString(36).slice(2, 9)}`,
+    handle: pool[Math.floor(rng() * pool.length)] ?? '@CivicPulse',
+    channel: isWa ? 'WhatsApp Group' : 'CivicPulse',
+    text,
+    sentiment,
+    year,
+  };
+}
+
+export function createInitialPartyStructures(
+  personnel: NpcCharacter[],
+  rng: StructureRng = Math.random
+): Record<PartyId, PartyStructureSlot[]> {
+  const parties: PartyId[] = ['BDP', 'BNF', 'BCP', 'AP', 'IND', 'CUSTOM'];
+  const result = {} as Record<PartyId, PartyStructureSlot[]>;
+
+  for (const pid of parties) {
+    if (pid === 'IND') {
+      result[pid] = [];
+      continue;
+    }
+    const partyPool = personnel.filter((p) => p.alive && !p.retired && p.partyId === pid);
+    const fallbackPool = personnel.filter((p) => p.alive && !p.retired);
+    const used = new Set<string>();
+
+    result[pid] = PARTY_STRUCTURE_ROLE_SPECS.map((spec) => {
+      const candidate =
+        partyPool.find((p) => !used.has(p.id)) ??
+        fallbackPool.find((p) => !used.has(p.id));
+      if (candidate) {
+        used.add(candidate.id);
+        return {
+          role: spec.role,
+          title: spec.title,
+          description: spec.description,
+          npcId: candidate.id,
+          holderName: candidate.name,
+          isPlayer: false,
+          loyalty: candidate.loyalty,
+          smarts: candidate.competence,
+          integrity: candidate.integrity,
+          popularity: candidate.popularity,
+        };
+      }
+      const name = `${pick(FIRST_NAMES, rng)} ${pick(LAST_NAMES, rng)}`;
+      return {
+        role: spec.role,
+        title: spec.title,
+        description: spec.description,
+        npcId: null,
+        holderName: name,
+        isPlayer: false,
+        loyalty: 55 + Math.floor(rng() * 30),
+        smarts: 55 + Math.floor(rng() * 30),
+        integrity: 45 + Math.floor(rng() * 35),
+        popularity: 45 + Math.floor(rng() * 35),
+      };
+    });
+  }
+
+  return result;
+}
+
+export function generateMemberTreasuryRequests(
+  year: number,
+  partyId: PartyId,
+  rng: StructureRng = Math.random
+): PartyTreasuryRequest[] {
+  if (partyId === 'IND') return [];
+  const count = 2;
+  const items: PartyTreasuryRequest[] = [];
+  for (let i = 0; i < count; i++) {
+    const spec = pick(PARTY_REQUEST_CATALOG, rng);
+    const name = `${pick(FIRST_NAMES, rng)} ${pick(LAST_NAMES, rng)}`;
+    items.push({
+      id: `treq_${year}_${i}_${Math.floor(rng() * 99999)}`,
+      requesterName: name,
+      kind: spec.kind,
+      label: spec.label,
+      cost: spec.cost,
+      loyaltyBonus: 4 + Math.floor(rng() * 5),
+      isPlayerRequest: false,
+      status: 'pending',
+      year,
+    });
+  }
+  return items;
+}
+
+export function isPlayerPartyTreasurer(state: GameState): boolean {
+  if (state.playerPartyId === 'IND') return false;
+  if (state.playerPartyRole === 'treasurer') return true;
+  const slots = state.partyStructures[state.playerPartyId] ?? [];
+  return slots.some((s) => s.role === 'treasurer' && s.isPlayer);
+}
+
+export function canPlayerControlPartyTreasury(state: GameState): boolean {
+  return (
+    state.playerPartyId !== 'IND' &&
+    (isPlayerPartyTreasurer(state) || state.isPartyLeader)
+  );
+}
+
+export function canEditPartyManifesto(state: GameState): boolean {
+  if (state.playerPartyId === 'IND') return false;
+  return (
+    state.playerPartyId === 'CUSTOM' ||
+    state.isPartyLeader ||
+    state.playerPartyRole === 'leader' ||
+    state.playerPartyRole === 'vice_president'
+  );
+}
+
+export interface PartyRoleRequirement {
+  role: PartyStructureRoleId;
+  order: number;
+  title: string;
+  minLoyalty: number;
+  minInfluence: number;
+  minOffice: OfficeId;
+  minPartyYears: number;
+  rivalDifficulty: number; // higher = harder delegate ballot
+}
+
+export const PARTY_ROLE_REQUIREMENTS: PartyRoleRequirement[] = [
+  { role: 'additional_member', order: 1, title: 'Additional Member', minLoyalty: 20, minInfluence: 0, minOffice: 0, minPartyYears: 0, rivalDifficulty: 28 },
+  { role: 'youth_president', order: 2, title: 'Youth Wing President', minLoyalty: 32, minInfluence: 10, minOffice: 0, minPartyYears: 1, rivalDifficulty: 42 },
+  { role: 'womens_president', order: 3, title: "Women's Wing President", minLoyalty: 32, minInfluence: 10, minOffice: 0, minPartyYears: 1, rivalDifficulty: 42 },
+  { role: 'elections_director', order: 4, title: 'Director of Elections', minLoyalty: 42, minInfluence: 15, minOffice: 0, minPartyYears: 1, rivalDifficulty: 50 },
+  { role: 'treasurer', order: 5, title: 'Party Treasurer', minLoyalty: 48, minInfluence: 15, minOffice: 0, minPartyYears: 1, rivalDifficulty: 56 },
+  { role: 'elders_chair', order: 6, title: 'Elders Council Chair', minLoyalty: 58, minInfluence: 25, minOffice: 1, minPartyYears: 2, rivalDifficulty: 64 },
+  { role: 'secretary_general', order: 7, title: 'Secretary General', minLoyalty: 66, minInfluence: 35, minOffice: 2, minPartyYears: 2, rivalDifficulty: 72 },
+  { role: 'chairman', order: 8, title: 'Party Chairman / Chairperson', minLoyalty: 74, minInfluence: 45, minOffice: 2, minPartyYears: 3, rivalDifficulty: 80 },
+  { role: 'vice_president', order: 9, title: 'Party Vice President', minLoyalty: 78, minInfluence: 52, minOffice: 3, minPartyYears: 3, rivalDifficulty: 85 },
+  { role: 'leader', order: 10, title: 'Party President / Leader', minLoyalty: 82, minInfluence: 60, minOffice: 3, minPartyYears: 4, rivalDifficulty: 90 },
+];
+
+export interface PartyRoleDutySpec {
+  id: string;
+  role: PartyStructureRoleId;
+  label: string;
+  description: string;
+  loyaltyGain: number;
+  confidenceGain: number;
+  influenceGain: number;
+  membersGain: number;
+  treasuryGain: number;
+  branchesGain: number;
+  approvalGain: number;
+  eldersGain: number;
+}
+
+export const PARTY_ROLE_DUTIES: PartyRoleDutySpec[] = [
+  // Additional Member
+  { id: 'am_grassroots', role: 'additional_member', label: 'Attend Grassroots Meeting', description: 'Join branch committees & record local concerns.', loyaltyGain: 4, confidenceGain: 16, influenceGain: 2, membersGain: 45, treasuryGain: 2500, branchesGain: 0, approvalGain: 1, eldersGain: 2 },
+  { id: 'am_recruit', role: 'additional_member', label: 'Recruit Local Members', description: 'Sign up new card-carrying ward supporters.', loyaltyGain: 5, confidenceGain: 18, influenceGain: 2, membersGain: 120, treasuryGain: 4000, branchesGain: 1, approvalGain: 1, eldersGain: 2 },
+  { id: 'am_volunteers', role: 'additional_member', label: 'Mobilize Ward Volunteers', description: 'Organize door-to-door leafleting teams.', loyaltyGain: 4, confidenceGain: 15, influenceGain: 2, membersGain: 80, treasuryGain: 3000, branchesGain: 0, approvalGain: 1, eldersGain: 1 },
+  // Youth Wing President
+  { id: 'yp_rally', role: 'youth_president', label: 'Organize Youth Rally', description: 'Pack campuses & townships with energized youth.', loyaltyGain: 5, confidenceGain: 18, influenceGain: 3, membersGain: 180, treasuryGain: 8000, branchesGain: 1, approvalGain: 2, eldersGain: 2 },
+  { id: 'yp_recruit', role: 'youth_president', label: 'Register First-Time Voters', description: 'Run youth voter-roll drives across districts.', loyaltyGain: 4, confidenceGain: 16, influenceGain: 2, membersGain: 150, treasuryGain: 6000, branchesGain: 1, approvalGain: 2, eldersGain: 2 },
+  { id: 'yp_grievances', role: 'youth_president', label: 'Resolve Youth Wing Grievances', description: 'Calm unemployed youth factions before protests.', loyaltyGain: 5, confidenceGain: 17, influenceGain: 2, membersGain: 90, treasuryGain: 4500, branchesGain: 0, approvalGain: 1, eldersGain: 3 },
+  // Women's Wing President
+  { id: 'wp_rally', role: 'womens_president', label: "Host Women's Outreach Forum", description: 'Lead rural & market rallies on household needs.', loyaltyGain: 5, confidenceGain: 18, influenceGain: 3, membersGain: 170, treasuryGain: 9500, branchesGain: 1, approvalGain: 2, eldersGain: 3 },
+  { id: 'wp_rural', role: 'womens_president', label: 'Recruit Rural Voters', description: 'Build loyal village voting blocks.', loyaltyGain: 4, confidenceGain: 16, influenceGain: 2, membersGain: 145, treasuryGain: 6500, branchesGain: 1, approvalGain: 2, eldersGain: 2 },
+  { id: 'wp_grievances', role: 'womens_president', label: 'Resolve Wing Grievances', description: 'Defend women candidates in primary disputes.', loyaltyGain: 5, confidenceGain: 17, influenceGain: 2, membersGain: 85, treasuryGain: 5000, branchesGain: 0, approvalGain: 1, eldersGain: 3 },
+  // Director of Elections
+  { id: 'ed_polling', role: 'elections_director', label: 'Run Constituency Polling', description: 'Map swing wards & turnout projections.', loyaltyGain: 5, confidenceGain: 18, influenceGain: 3, membersGain: 110, treasuryGain: 11000, branchesGain: 1, approvalGain: 2, eldersGain: 2 },
+  { id: 'ed_logistics', role: 'elections_director', label: 'Coordinate Rally Logistics', description: 'Deploy sound trucks, buses & stage teams.', loyaltyGain: 4, confidenceGain: 16, influenceGain: 2, membersGain: 135, treasuryGain: 14000, branchesGain: 1, approvalGain: 2, eldersGain: 2 },
+  { id: 'ed_screen', role: 'elections_director', label: 'Screen Ward & MP Candidates', description: 'Vet nominees to prevent costly scandals.', loyaltyGain: 5, confidenceGain: 17, influenceGain: 3, membersGain: 75, treasuryGain: 9000, branchesGain: 0, approvalGain: 2, eldersGain: 4 },
+  // Treasurer
+  { id: 'tr_audit', role: 'treasurer', label: 'Balance Party Books', description: 'Publish clean receipts to calm Congress auditors.', loyaltyGain: 5, confidenceGain: 20, influenceGain: 2, membersGain: 60, treasuryGain: 28000, branchesGain: 0, approvalGain: 1, eldersGain: 4 },
+  { id: 'tr_reserves', role: 'treasurer', label: 'Collect Overdue Dues & Gala Funds', description: 'Collect membership dues & host donor tables cleanly.', loyaltyGain: 4, confidenceGain: 16, influenceGain: 2, membersGain: 110, treasuryGain: 45000, branchesGain: 1, approvalGain: 1, eldersGain: 3 },
+  // Elders Council Chair
+  { id: 'ec_mediate', role: 'elders_chair', label: 'Mediate Factional Disputes', description: 'Reconcile warring youth & veteran camps.', loyaltyGain: 6, confidenceGain: 20, influenceGain: 3, membersGain: 95, treasuryGain: 12000, branchesGain: 0, approvalGain: 2, eldersGain: 6 },
+  { id: 'ec_discipline', role: 'elders_chair', label: 'Discipline Rogue MPs', description: 'Enforce caucus unity & party line.', loyaltyGain: 5, confidenceGain: 18, influenceGain: 3, membersGain: 70, treasuryGain: 10000, branchesGain: 0, approvalGain: 2, eldersGain: 5 },
+  { id: 'ec_tradition', role: 'elders_chair', label: 'Safeguard Party Traditions', description: 'Deliver keynote uniting elders & founders.', loyaltyGain: 4, confidenceGain: 16, influenceGain: 2, membersGain: 120, treasuryGain: 15000, branchesGain: 1, approvalGain: 2, eldersGain: 5 },
+  // Secretary General
+  { id: 'sg_rolls', role: 'secretary_general', label: 'Expand National Branch Registers', description: 'Open new regional cells & clean voter rolls.', loyaltyGain: 5, confidenceGain: 18, influenceGain: 3, membersGain: 210, treasuryGain: 18000, branchesGain: 2, approvalGain: 2, eldersGain: 3 },
+  { id: 'sg_nominations', role: 'secretary_general', label: 'Certify Candidate Slates', description: 'Certify official candidates for the national ballot.', loyaltyGain: 5, confidenceGain: 18, influenceGain: 3, membersGain: 130, treasuryGain: 22000, branchesGain: 1, approvalGain: 2, eldersGain: 3 },
+  { id: 'sg_hq', role: 'secretary_general', label: 'Oversee HQ Administration', description: 'Keep regional offices staffed & funded.', loyaltyGain: 4, confidenceGain: 16, influenceGain: 2, membersGain: 105, treasuryGain: 24000, branchesGain: 1, approvalGain: 1, eldersGain: 4 },
+  // Chairman
+  { id: 'ch_congress', role: 'chairman', label: 'Chair Central Committee', description: 'Set NEC agenda and unify top leadership.', loyaltyGain: 6, confidenceGain: 20, influenceGain: 4, membersGain: 160, treasuryGain: 32000, branchesGain: 1, approvalGain: 2, eldersGain: 5 },
+  { id: 'ch_referee', role: 'chairman', label: 'Referee Primary Disputes', description: 'Issue binding rulings on Bhora Dza Bophirima protests.', loyaltyGain: 5, confidenceGain: 18, influenceGain: 3, membersGain: 115, treasuryGain: 18000, branchesGain: 0, approvalGain: 2, eldersGain: 5 },
+  { id: 'ch_discipline', role: 'chairman', label: 'Enforce Party Discipline', description: 'Suspend saboteurs & tighten branch cohesion.', loyaltyGain: 5, confidenceGain: 17, influenceGain: 3, membersGain: 90, treasuryGain: 16000, branchesGain: 1, approvalGain: 2, eldersGain: 4 },
+  // Party Vice President
+  { id: 'vp_diplomacy', role: 'vice_president', label: 'Unite Regional Factions & Chiefs', description: 'Tour swing provinces to lock in rural delegates.', loyaltyGain: 6, confidenceGain: 20, influenceGain: 4, membersGain: 240, treasuryGain: 35000, branchesGain: 2, approvalGain: 3, eldersGain: 5 },
+  { id: 'vp_fundraise', role: 'vice_president', label: 'Lead National Donor Summit', description: 'Bring business sponsors and trade unions behind the ticket.', loyaltyGain: 5, confidenceGain: 19, influenceGain: 4, membersGain: 165, treasuryGain: 48000, branchesGain: 1, approvalGain: 2, eldersGain: 4 },
+  { id: 'vp_policy', role: 'vice_president', label: 'Draft Manifesto Policy Briefs', description: 'Sharpen flagship pledges ahead of national debates.', loyaltyGain: 5, confidenceGain: 18, influenceGain: 4, membersGain: 140, treasuryGain: 25000, branchesGain: 1, approvalGain: 3, eldersGain: 4 },
+  // Party President / Leader
+  { id: 'ld_manifesto', role: 'leader', label: 'Set Manifesto & National Strategy', description: 'Unveil flagship policies for the national race.', loyaltyGain: 6, confidenceGain: 20, influenceGain: 5, membersGain: 260, treasuryGain: 45000, branchesGain: 2, approvalGain: 3, eldersGain: 5 },
+  { id: 'ld_rallies', role: 'leader', label: 'Lead National Star Rallies', description: 'Energize massive crowds across swing districts.', loyaltyGain: 6, confidenceGain: 20, influenceGain: 5, membersGain: 340, treasuryGain: 40000, branchesGain: 2, approvalGain: 3, eldersGain: 4 },
+  { id: 'ld_seats', role: 'leader', label: 'Defend Seat Share & Recruit Defectors', description: 'Lock down MPs and grow national branch cells.', loyaltyGain: 5, confidenceGain: 18, influenceGain: 4, membersGain: 210, treasuryGain: 38000, branchesGain: 2, approvalGain: 2, eldersGain: 5 },
+];
+
+export function isPlayerLeaderOfOpposition(state: GameState): boolean {
+  if (state.playerPartyId === 'IND') return false;
+  if (state.playerPartyId === state.stateMetrics.rulingPartyId) return false;
+  const isLeader = state.isPartyLeader || state.playerPartyRole === 'leader';
+  if (!isLeader) return false;
+  const seats = state.stateMetrics.partySeats;
+  const rulingId = state.stateMetrics.rulingPartyId;
+  const playerSeats = seats[state.playerPartyId] ?? 0;
+  let maxOppSeats = 0;
+  (Object.keys(seats) as PartyId[]).forEach((pid) => {
+    if (pid === rulingId || pid === 'IND') return;
+    if ((seats[pid] ?? 0) > maxOppSeats) {
+      maxOppSeats = seats[pid] ?? 0;
+    }
+  });
+  return playerSeats > 0 && playerSeats >= maxOppSeats;
+}
+
+export function canContestParliamentSeat(state: GameState): {
+  allowed: boolean;
+  message: string;
+} {
+  if (state.playerPartyId === 'IND') {
+    return { allowed: true, message: 'Running as an Independent (harder election penalty applies).' };
+  }
+  if (state.isPartyLeader || state.playerPartyRole !== null) {
+    return { allowed: true, message: 'Cleared to contest Parliament under your party banner.' };
+  }
+  return {
+    allowed: false,
+    message:
+      "You must hold a position in your party's structure (at least Additional Member) before contesting Parliament.",
+  };
+}
+
+function applyPartyRoleLossPenalty(
+  state: GameState,
+  role: PartyStructureRoleId,
+  roleTitle: string,
+  winnerName: string,
+  rng: StructureRng
+): {
+  nextLoyalty: number;
+  nextElders: number;
+  nextConfidence: number;
+  loyaltyDelta: number;
+  isTopTier: boolean;
+  headline: string;
+  detail: string;
+  rumor: RumorItem;
+} {
+  const isTopTier =
+    role === 'leader' || role === 'vice_president' || role === 'chairman';
+  const loyDrop = isTopTier
+    ? 25 + Math.floor(rng() * 21) // -25% to -45%
+    : 5 + Math.floor(rng() * 6); // -5% to -10%
+  const nextLoyalty = clamp(state.stats.loyalty - loyDrop);
+  const nextElders = clamp((state.eldersGoodwill ?? 35) - (isTopTier ? 18 : 4));
+  const nextConfidence = clamp((state.partyConfidence ?? 70) - (isTopTier ? 24 : 6));
+  const slots = state.partyStructures[state.playerPartyId] ?? [];
+  const sittingLeader = slots.find((s) => s.role === 'leader')?.holderName ?? 'the Party Leader';
+
+  const headline = isTopTier
+    ? `Failed Palace Coup: ${state.playerName}'s Bid for ${state.playerPartyId} ${roleTitle} Crushed!`
+    : `Lost Congress Vote for ${roleTitle}`;
+  const detail = isTopTier
+    ? `${winnerName} defeated you! ${sittingLeader} gave you the cold shoulder for challenging top leadership (-${loyDrop}% Loyalty, -18 Elders Goodwill, sidelined in caucus).`
+    : `${winnerName} edged you out for ${roleTitle} (-${loyDrop}% Loyalty, -6% Confidence). Rebuild grassroots backing before challenging again.`;
+  const rumor = mkRumor(
+    state.year,
+    isTopTier
+      ? `INSIDE NEC: ${sittingLeader} reportedly froze ${state.playerName} out of inner-circle WhatsApp chats after that crushed ${roleTitle} challenge!`
+      : `PARTY CONGRESS: ${winnerName} beat ${state.playerName} in the ${state.playerPartyId} ${roleTitle} ballot.`,
+    isTopTier ? 'scandal' : 'snark',
+    rng
+  );
+
+  return {
+    nextLoyalty,
+    nextElders,
+    nextConfidence,
+    loyaltyDelta: -loyDrop,
+    isTopTier,
+    headline,
+    detail,
+    rumor,
+  };
+}
+
+function awardPartyRoleWin(
+  state: GameState,
+  role: PartyStructureRoleId,
+  roleTitle: string,
+  order: number,
+  summaryDetail: string,
+  rng: StructureRng
+): GameState {
+  const nextStructures = { ...state.partyStructures };
+  nextStructures[state.playerPartyId] = (nextStructures[state.playerPartyId] ?? []).map((slot) => {
+    if (slot.role === role) {
+      return {
+        ...slot,
+        npcId: null,
+        holderName: state.playerName,
+        isPlayer: true,
+        loyalty: state.stats.loyalty,
+        smarts: state.stats.smarts,
+        integrity: state.stats.integrity,
+        popularity: state.stats.approval,
+      };
+    }
+    if (slot.isPlayer) {
+      return {
+        ...slot,
+        isPlayer: false,
+        holderName: `${pick(FIRST_NAMES, rng)} ${pick(LAST_NAMES, rng)}`,
+        loyalty: 62,
+      };
+    }
+    return slot;
+  });
+
+  const nextIsLeader = role === 'leader' ? true : state.isPartyLeader;
+  return {
+    ...state,
+    playerPartyRole: role,
+    isPartyLeader: nextIsLeader,
+    partyStructures: nextStructures,
+    partyConfidence: 74,
+    partyDutiesDoneThisYear: [],
+    influence: clamp(state.influence + 3 + order),
+    unreadChronicle: (state.unreadChronicle ?? 0) + 1,
+    logs: [
+      mkLog(
+        state.age,
+        state.year,
+        'victory',
+        `Elected ${state.playerPartyId} ${roleTitle}!`,
+        summaryDetail
+      ),
+      ...state.logs,
+    ].slice(0, 80),
+  };
+}
+
+export function launchPartyRolePrimary(
+  state: GameState,
+  role: PartyStructureRoleId,
+  rng: StructureRng = Math.random
+): { state: GameState; ok: boolean; message: string } {
+  if (state.inPrisonYears > 0) {
+    return { state, ok: false, message: 'Cannot contest party office while incarcerated.' };
+  }
+  if (state.playerPartyId === 'IND') {
+    return { state, ok: false, message: 'Independents have no party structure. Join a party first.' };
+  }
+
+  const req = PARTY_ROLE_REQUIREMENTS.find((r) => r.role === role);
+  if (!req) return { state, ok: false, message: 'Unknown party role.' };
+
+  const alreadyHeld =
+    state.playerPartyRole === role ||
+    (role === 'leader' && state.isPartyLeader) ||
+    (state.partyStructures[state.playerPartyId] ?? []).some((s) => s.role === role && s.isPlayer);
+  if (alreadyHeld) {
+    return { state, ok: false, message: `You already hold ${req.title}.` };
+  }
+
+  const yearsInParty = state.partyMembershipYears ?? 0;
+  const fails: string[] = [];
+  if (state.stats.loyalty < req.minLoyalty) fails.push(`${req.minLoyalty}% Loyalty (have ${state.stats.loyalty}%)`);
+  if (state.influence < req.minInfluence) fails.push(`${req.minInfluence} Influence (have ${state.influence})`);
+  if (state.office < req.minOffice) fails.push(`Office Tier ${req.minOffice}+ (have ${state.office})`);
+  if (yearsInParty < req.minPartyYears) fails.push(`${req.minPartyYears} yr(s) in party (have ${yearsInParty})`);
+  if (state.actionPoints <= 0) fails.push('1 Action Point (have 0 — advance +6 Mo first)');
+
+  if ((fails.length > 0 && !state.isPartyLeader) || (state.isPartyLeader && state.actionPoints <= 0)) {
+    const msg = `Cannot challenge for ${req.title}. Requires: ${fails.join(', ')}.`;
+    return {
+      state: {
+        ...state,
+        logs: [
+          mkLog(state.age, state.year, 'career', `Blocked From ${req.title} Congress Ballot`, msg),
+          ...state.logs,
+        ].slice(0, 80),
+      },
+      ok: false,
+      message: msg,
+    };
+  }
+
+  const slots = state.partyStructures[state.playerPartyId] ?? [];
+  const incumbentSlot = slots.find((s) => s.role === role);
+  const incumbentName = incumbentSlot?.holderName ?? `${pick(FIRST_NAMES, rng)} ${pick(LAST_NAMES, rng)}`;
+  const playerStrength = Math.round(
+    30 +
+      state.stats.loyalty * 0.25 +
+      state.influence * 0.2 +
+      state.stats.approval * 0.15 +
+      yearsInParty * 2.5 +
+      (state.eldersGoodwill ?? 0) * 0.12 +
+      (state.primaryBackingBonus ?? 0) * 0.6
+  );
+  const candidates: PrimaryCandidate[] = [
+    {
+      id: 'player',
+      name: state.playerName,
+      isPlayer: true,
+      votes: 0,
+      strength: playerStrength,
+      note: `Challenger ticket (${state.stats.loyalty}% Loyalty · ${yearsInParty}y tenure)`,
+    },
+    {
+      id: 'incumbent',
+      name: incumbentName,
+      isPlayer: false,
+      votes: 0,
+      strength: Math.round(req.rivalDifficulty * 0.85 + rng() * 14),
+      note: `Sitting ${req.title} · Incumbent NEC faction`,
+    },
+    {
+      id: 'faction_rival',
+      name: `${pick(FIRST_NAMES, rng)} ${pick(LAST_NAMES, rng)}`,
+      isPlayer: false,
+      votes: 0,
+      strength: Math.round(req.rivalDifficulty * 0.68 + rng() * 16),
+      note: role === 'leader' || role === 'vice_president'
+        ? 'Provincial heavyweight contender'
+        : 'Backed by rival branch delegates',
+    },
+  ];
+  const totalStr = candidates.reduce((s, c) => s + c.strength, 0) || 1;
+  const isTopTier = role === 'leader' || role === 'vice_president' || role === 'chairman';
+
+  const primary: PrimaryElectionState = {
+    targetOffice: state.office,
+    kind: 'party_role',
+    targetRole: role,
+    roleTitle: req.title,
+    wardLabel: `${state.playerPartyId} Elective Congress · ${req.title}`,
+    candidates,
+    playerSharePct: Math.round((playerStrength / totalStr) * 100),
+    tacticsUsed: [],
+    disqualified: false,
+    finished: false,
+    won: false,
+    summary: isTopTier
+      ? `HIGH-STAKES CONGRESS PRIMARY for ${req.title}! Defeating ${incumbentName} grants top command — losing slashes Loyalty (-25% to -45%) & risks marginalization.`
+      : `Elective Congress Ballot for ${req.title}. Lobby delegates below before casting the vote!`,
+  };
+
+  return {
+    state: {
+      ...state,
+      activeModal: { type: 'primary_election', primary },
+    },
+    ok: true,
+    message: `Launched ${req.title} Congress Primary against ${incumbentName}.`,
+  };
+}
+
+export function runForPartyRole(
+  state: GameState,
+  role: PartyStructureRoleId,
+  rng: StructureRng = Math.random
+): GameState {
+  if (state.playerPartyId === 'IND' || state.inPrisonYears > 0 || state.actionPoints <= 0) {
+    return state;
+  }
+  const req = PARTY_ROLE_REQUIREMENTS.find((r) => r.role === role);
+  if (!req) return state;
+
+  const alreadyHeld =
+    state.playerPartyRole === role ||
+    (state.partyStructures[state.playerPartyId] ?? []).some((s) => s.role === role && s.isPlayer);
+  if (alreadyHeld) return state;
+
+  const yearsInParty = state.partyMembershipYears ?? 0;
+  const fails: string[] = [];
+  if (state.stats.loyalty < req.minLoyalty) fails.push(`${req.minLoyalty}% Loyalty (have ${state.stats.loyalty}%)`);
+  if (state.influence < req.minInfluence) fails.push(`${req.minInfluence} Influence (have ${state.influence})`);
+  if (state.office < req.minOffice) fails.push(`Office Tier ${req.minOffice}+`);
+  if (yearsInParty < req.minPartyYears) fails.push(`${req.minPartyYears} yr(s) in party (have ${yearsInParty})`);
+
+  if (fails.length > 0 && !state.isPartyLeader) {
+    return {
+      ...state,
+      logs: [
+        mkLog(
+          state.age,
+          state.year,
+          'career',
+          `Blocked From ${req.title} Congress Ballot`,
+          `Party Elections Committee requires: ${fails.join(', ')}. Earn genuine loyalty via rallies, duties & time in the party.`
+        ),
+        ...state.logs,
+      ].slice(0, 80),
+    };
+  }
+
+  // Scaled delegate vote race against senior NPC insiders (Additional Member easiest, Party Leader hardest)
+  const playerScore =
+    state.stats.loyalty * 0.45 +
+    state.influence * 0.35 +
+    state.stats.approval * 0.2 +
+    yearsInParty * 3 +
+    (state.eldersGoodwill ?? 0) * 0.15 +
+    rng() * 24;
+  const npcScore = req.rivalDifficulty + rng() * 26;
+  const won = state.isPartyLeader && role !== 'leader' ? true : playerScore >= npcScore;
+
+  if (!won) {
+    const incumbentName =
+      (state.partyStructures[state.playerPartyId] ?? []).find((s) => s.role === role)?.holderName ??
+      'Incumbent Rival';
+    const pen = applyPartyRoleLossPenalty(state, role, req.title, incumbentName, rng);
+    return {
+      ...state,
+      actionPoints: state.actionPoints - 1,
+      eldersGoodwill: pen.nextElders,
+      partyConfidence: pen.nextConfidence,
+      stats: { ...state.stats, loyalty: pen.nextLoyalty },
+      unreadChronicle: (state.unreadChronicle ?? 0) + 1,
+      unreadWhatsApp: (state.unreadWhatsApp ?? 0) + (pen.isTopTier ? 1 : 0),
+      rumors: [pen.rumor, ...state.rumors].slice(0, 24),
+      logs: [
+        mkLog(state.age, state.year, pen.isTopTier ? 'scandal' : 'career', pen.headline, pen.detail),
+        ...state.logs,
+      ].slice(0, 80),
+    };
+  }
+
+  const wonState = awardPartyRoleWin(
+    { ...state, actionPoints: state.actionPoints - 1 },
+    role,
+    req.title,
+    req.order,
+    `Won the Party Congress vote (${Math.round(playerScore)} vs ${Math.round(npcScore)} delegate pts)! Fulfill your annual role duties in Party HQ to avoid being toppled.`,
+    rng
+  );
+  return wonState;
+}
+
+export function performPartyRoleDuty(
+  state: GameState,
+  dutyId: string,
+  rng: StructureRng = Math.random
+): GameState {
+  if (!state.playerPartyRole || state.playerPartyId === 'IND' || state.inPrisonYears > 0 || state.actionPoints <= 0) {
+    return state;
+  }
+  const duty = PARTY_ROLE_DUTIES.find((d) => d.id === dutyId && d.role === state.playerPartyRole);
+  if (!duty) return state;
+  const done = state.partyDutiesDoneThisYear ?? [];
+  if (done.includes(dutyId)) return state;
+
+  const nextConf = clamp((state.partyConfidence ?? 70) + duty.confidenceGain);
+  const loyDelta = duty.loyaltyGain + (rng() < 0.35 ? 1 : 0);
+  const nextLoy = clamp(state.stats.loyalty + loyDelta);
+  const nextApproval = clamp(state.stats.approval + duty.approvalGain);
+  const nextElders = clamp((state.eldersGoodwill ?? 35) + duty.eldersGain);
+  const curAssets = state.partyAssets[state.playerPartyId];
+  const nextAssets = {
+    ...curAssets,
+    partyMembersCount: (curAssets.partyMembersCount ?? 1200) + duty.membersGain,
+    partyTreasury: curAssets.partyTreasury + duty.treasuryGain,
+    partyBranchesCount: (curAssets.partyBranchesCount ?? 14) + duty.branchesGain,
+  };
+
+  // Also grow party support in the weakest or home district
+  const nextDistricts = state.districts.map((d, idx) =>
+    idx === 0
+      ? {
+          ...d,
+          support: {
+            ...d.support,
+            [state.playerPartyId]: clamp((d.support[state.playerPartyId] ?? 0) + duty.approvalGain, 0, 92),
+          },
+        }
+      : d
+  );
+
+  const gainsSummary = `+${duty.membersGain} New Members | +${fmt(duty.treasuryGain)} Treasury${
+    duty.branchesGain > 0 ? ` | +${duty.branchesGain} Branch` : ''
+  } | +${duty.approvalGain}% National Approval | +${loyDelta}% Loyalty`;
+
+  return {
+    ...state,
+    actionPoints: state.actionPoints - 1,
+    partyConfidence: nextConf,
+    partyDutiesDoneThisYear: [...done, dutyId],
+    influence: clamp(state.influence + duty.influenceGain),
+    eldersGoodwill: nextElders,
+    districts: nextDistricts,
+    partyAssets: {
+      ...state.partyAssets,
+      [state.playerPartyId]: nextAssets,
+    },
+    stats: {
+      ...state.stats,
+      loyalty: nextLoy,
+      approval: nextApproval,
+    },
+    logs: [
+      mkLog(
+        state.age,
+        state.year,
+        'career',
+        `Party Growth Duty: ${duty.label}`,
+        `${gainsSummary} (Confidence → ${nextConf}%, Elders +${duty.eldersGain}).`
+      ),
+      ...state.logs,
+    ].slice(0, 80),
+  };
+}
+
+export function claimPartyTreasurerRole(
+  state: GameState,
+  rng: StructureRng = Math.random
+): GameState {
+  return runForPartyRole(state, 'treasurer', rng);
+}
+
+export function appointNpcToPartyRole(
+  state: GameState,
+  role: PartyStructureRoleId,
+  npcId: string
+): GameState {
+  if (!state.isPartyLeader || state.playerPartyId === 'IND') return state;
+  const npc = state.personnel.find((p) => p.id === npcId && p.alive && !p.retired);
+  if (!npc) return state;
+
+  const nextStructures = { ...state.partyStructures };
+  nextStructures[state.playerPartyId] = (nextStructures[state.playerPartyId] ?? []).map(
+    (slot) =>
+      slot.role === role
+        ? {
+            ...slot,
+            npcId: npc.id,
+            holderName: npc.name,
+            isPlayer: false,
+            loyalty: npc.loyalty,
+            smarts: npc.competence,
+            integrity: npc.integrity,
+            popularity: npc.popularity,
+          }
+        : slot
+  );
+
+  return {
+    ...state,
+    playerPartyRole: role === 'treasurer' && state.playerPartyRole === 'treasurer' ? null : state.playerPartyRole,
+    partyStructures: nextStructures,
+    logs: [
+      mkLog(
+        state.age,
+        state.year,
+        'career',
+        `Appointed ${npc.name} as Party ${role.replace('_', ' ')}`,
+        `Reshuffled ${state.playerPartyId} National Executive Committee.`
+      ),
+      ...state.logs,
+    ].slice(0, 80),
+  };
+}
+
+export function requestFromPartyTreasury(
+  state: GameState,
+  kind: PartyRequestKind,
+  rng: StructureRng = Math.random
+): { state: GameState; approved: boolean; message: string } {
+  if (state.playerPartyId === 'IND' || state.inPrisonYears > 0 || state.actionPoints <= 0) {
+    return { state, approved: false, message: 'Cannot submit treasury request right now.' };
+  }
+  const spec = PARTY_REQUEST_CATALOG.find((r) => r.kind === kind)!;
+  const assets = state.partyAssets[state.playerPartyId];
+  const treasurer = (state.partyStructures[state.playerPartyId] ?? []).find(
+    (s) => s.role === 'treasurer'
+  );
+  const directControl = canPlayerControlPartyTreasury(state);
+
+  if (assets.partyTreasury < spec.cost) {
+    const msg = `Denied: ${state.playerPartyId} Treasury only holds ${fmt(assets.partyTreasury)} (needs ${fmt(spec.cost)}).`;
+    return {
+      state: {
+        ...state,
+        logs: [mkLog(state.age, state.year, 'finance', `Treasury Request Denied: ${spec.label}`, msg), ...state.logs].slice(0, 80),
+      },
+      approved: false,
+      message: msg,
+    };
+  }
+
+  let approved = directControl;
+  if (!approved) {
+    const score =
+      state.stats.loyalty * 0.55 +
+      state.influence * 0.55 +
+      (treasurer ? (treasurer.loyalty - 50) * 0.25 : 0) -
+      spec.cost / 2200;
+    approved = rng() * 100 < clamp(score, 12, 92);
+  }
+
+  if (!approved) {
+    const msg = `${treasurer?.holderName ?? 'The Treasurer'} rejected your ${spec.label} request — build higher Party Loyalty or Influence!`;
+    return {
+      state: {
+        ...state,
+        actionPoints: state.actionPoints - 1,
+        logs: [
+          mkLog(state.age, state.year, 'finance', `Treasurer Blocked: ${spec.label}`, msg),
+          ...state.logs,
+        ].slice(0, 80),
+      },
+      approved: false,
+      message: msg,
+    };
+  }
+
+  const nextAssets = { ...assets, partyTreasury: assets.partyTreasury - spec.cost };
+  let nextBalance = state.bankBalance;
+  let nextApproval = state.stats.approval;
+  let nextInfluence = state.influence;
+  let nextRec = state.nameRecognition;
+
+  if (kind === 'cash_stipend') nextBalance += spec.cost;
+  else if (kind === 'posters') {
+    nextApproval = clamp(nextApproval + 4);
+    nextRec = clamp(nextRec + 3);
+  } else if (kind === 'rally_tents') {
+    nextApproval = clamp(nextApproval + 6);
+    nextInfluence = clamp(nextInfluence + 5);
+  } else if (kind === 'campaign_bakkie') {
+    nextAssets.bakkies += 1;
+  }
+
+  const msg = `${directControl ? 'Self-approved' : `${treasurer?.holderName ?? 'Treasurer'} approved`} ${spec.label} (${fmt(spec.cost)} from Party Treasury)!`;
+
+  return {
+    state: {
+      ...state,
+      actionPoints: state.actionPoints - 1,
+      bankBalance: nextBalance,
+      influence: nextInfluence,
+      nameRecognition: nextRec,
+      stats: { ...state.stats, approval: nextApproval },
+      partyAssets: { ...state.partyAssets, [state.playerPartyId]: nextAssets },
+      logs: [
+        mkLog(state.age, state.year, 'victory', `Party Treasury Approved: ${spec.label}`, msg),
+        ...state.logs,
+      ].slice(0, 80),
+    },
+    approved: true,
+    message: msg,
+  };
+}
+
+export function decideMemberTreasuryRequest(
+  state: GameState,
+  requestId: string,
+  decision: 'approve' | 'deny'
+): GameState {
+  if (!canPlayerControlPartyTreasury(state)) return state;
+  const req = state.treasuryRequests.find((r) => r.id === requestId && r.status === 'pending');
+  if (!req) return state;
+
+  const assets = state.partyAssets[state.playerPartyId];
+  if (decision === 'approve' && assets.partyTreasury < req.cost) return state;
+
+  const nextAssets =
+    decision === 'approve'
+      ? {
+          ...assets,
+          partyTreasury: assets.partyTreasury - req.cost,
+          bakkies: req.kind === 'campaign_bakkie' ? assets.bakkies + 1 : assets.bakkies,
+        }
+      : assets;
+
+  return {
+    ...state,
+    partyAssets: { ...state.partyAssets, [state.playerPartyId]: nextAssets },
+    stats: {
+      ...state.stats,
+      loyalty: clamp(state.stats.loyalty + (decision === 'approve' ? req.loyaltyBonus : -3)),
+    },
+    treasuryRequests: state.treasuryRequests.map((r) =>
+      r.id === requestId
+        ? { ...r, status: decision === 'approve' ? 'approved' : 'denied' }
+        : r
+    ),
+    logs: [
+      mkLog(
+        state.age,
+        state.year,
+        'finance',
+        `${decision === 'approve' ? 'Approved' : 'Denied'} ${req.requesterName}'s ${req.label}`,
+        decision === 'approve'
+          ? `Paid ${fmt(req.cost)} from Party Treasury (+${req.loyaltyBonus}% Party Loyalty).`
+          : `Saved Party Treasury cash, but upset branch organizers (-3% Loyalty).`
+      ),
+      ...state.logs,
+    ].slice(0, 80),
+  };
+}
+
+export function fundDistrictFromPartyTreasury(
+  state: GameState,
+  districtId: string,
+  amount = 15000
+): GameState {
+  if (!canPlayerControlPartyTreasury(state)) return state;
+  const assets = state.partyAssets[state.playerPartyId];
+  if (assets.partyTreasury < amount) return state;
+  const district = state.districts.find((d) => d.id === districtId);
+  if (!district) return state;
+
+  return {
+    ...state,
+    partyAssets: {
+      ...state.partyAssets,
+      [state.playerPartyId]: { ...assets, partyTreasury: assets.partyTreasury - amount },
+    },
+    districts: state.districts.map((d) =>
+      d.id === districtId
+        ? {
+            ...d,
+            support: {
+              ...d.support,
+              [state.playerPartyId]: clamp((d.support[state.playerPartyId] ?? 0) + 5, 0, 92),
+            },
+            lastRalliedYear: state.year,
+          }
+        : d
+    ),
+    logs: [
+      mkLog(
+        state.age,
+        state.year,
+        'victory',
+        `Funded ${district.name} from Party Treasury (-${fmt(amount)})`,
+        `Boosted ${state.playerPartyId} support +5 pts in ${district.name}!`
+      ),
+      ...state.logs,
+    ].slice(0, 80),
+  };
+}
+
+export function buyPartyAssetFromTreasury(
+  state: GameState,
+  kind: PartyAssetKind
+): GameState {
+  if (!canPlayerControlPartyTreasury(state)) return state;
+  const spec = PARTY_ASSET_CATALOG.find((a) => a.id === kind);
+  const assets = state.partyAssets[state.playerPartyId];
+  if (!spec || assets.partyTreasury < spec.cost) return state;
+
+  const nextAssets = { ...assets, partyTreasury: assets.partyTreasury - spec.cost };
+  if (kind === 'sedan') nextAssets.sedans += 1;
+  else if (kind === 'bakkie') nextAssets.bakkies += 1;
+  else if (kind === 'sound_truck') nextAssets.soundTrucks += 1;
+  else if (kind === 'bus') nextAssets.buses += 1;
+  else if (kind === 'regional_office') nextAssets.regionalOffices += 1;
+  else if (kind === 'rally_ground') nextAssets.rallyGrounds += 1;
+
+  return {
+    ...state,
+    partyAssets: { ...state.partyAssets, [state.playerPartyId]: nextAssets },
+    stats: { ...state.stats, loyalty: clamp(state.stats.loyalty + 4) },
+    logs: [
+      mkLog(
+        state.age,
+        state.year,
+        'victory',
+        `Bought ${spec.name} with Party Treasury (-${fmt(spec.cost)})`,
+        `Expanded ${state.playerPartyId}'s campaign capacity (+4% Loyalty).`
+      ),
+      ...state.logs,
+    ].slice(0, 80),
+  };
+}
+
+export function skimPartyTreasury(
+  state: GameState,
+  amount = 10000,
+  rng: StructureRng = Math.random
+): GameState {
+  if (!isPlayerPartyTreasurer(state) || state.playerPartyId === 'IND') return state;
+  const assets = state.partyAssets[state.playerPartyId];
+  if (assets.partyTreasury < amount) return state;
+
+  const nextTreasury = assets.partyTreasury - amount;
+  const nextEmbezzled = (state.treasurerEmbezzledTotal ?? 0) + amount;
+  const caughtChance = clamp(0.18 + nextEmbezzled / 120000 + (nextTreasury < 15000 ? 0.35 : 0), 0.15, 0.92);
+  const caught = rng() < caughtChance;
+
+  if (caught) {
+    return fireAndExpelTreasurer(
+      {
+        ...state,
+        bankBalance: state.bankBalance + amount,
+        treasurerEmbezzledTotal: nextEmbezzled,
+        partyAssets: {
+          ...state.partyAssets,
+          [state.playerPartyId]: { ...assets, partyTreasury: nextTreasury },
+        },
+      },
+      `Internal audit caught ${fmt(nextEmbezzled)} missing from the party bank account!`,
+      rng
+    );
+  }
+
+  return {
+    ...state,
+    bankBalance: state.bankBalance + amount,
+    treasurerEmbezzledTotal: nextEmbezzled,
+    crimeHeat: clamp(state.crimeHeat + 10),
+    stats: { ...state.stats, integrity: clamp(state.stats.integrity - 8) },
+    partyAssets: {
+      ...state.partyAssets,
+      [state.playerPartyId]: { ...assets, partyTreasury: nextTreasury },
+    },
+    logs: [
+      mkLog(
+        state.age,
+        state.year,
+        'finance',
+        `Secretly Diverted ${fmt(amount)} from Party Treasury`,
+        `Moved funds quietly to your personal account (+10 Heat, -8% Integrity). Careful — audits can get you fired & expelled!`
+      ),
+      ...state.logs,
+    ].slice(0, 80),
+  };
+}
+
+function fireAndExpelTreasurer(
+  state: GameState,
+  reason: string,
+  rng: StructureRng = Math.random
+): GameState {
+  const oldParty = state.playerPartyId;
+  const nextStructures = { ...state.partyStructures };
+  nextStructures[oldParty] = (nextStructures[oldParty] ?? []).map((s) =>
+    s.role === 'treasurer'
+      ? {
+          ...s,
+          isPlayer: false,
+          holderName: `${pick(FIRST_NAMES, rng)} ${pick(LAST_NAMES, rng)}`,
+          loyalty: 70,
+          integrity: 72,
+        }
+      : s
+  );
+
+  return {
+    ...state,
+    playerPartyId: 'IND',
+    route: 'independent',
+    isPartyLeader: false,
+    playerPartyRole: null,
+    partyStructures: nextStructures,
+    crimeHeat: clamp(state.crimeHeat + 18),
+    stats: {
+      ...state.stats,
+      approval: clamp(state.stats.approval - 15),
+      integrity: clamp(state.stats.integrity - 18),
+      loyalty: 20,
+    },
+    unreadChronicle: (state.unreadChronicle ?? 0) + 1,
+    unreadWhatsApp: (state.unreadWhatsApp ?? 0) + 1,
+    rumors: [
+      mkRumor(
+        state.year,
+        `PARTY SCANDAL: ${oldParty} Chairman FIRED & EXPELLED Treasurer ${state.playerName} after missing treasury cash surfaced!!`,
+        'scandal',
+        rng
+      ),
+      ...state.rumors,
+    ].slice(0, 24),
+    logs: [
+      mkLog(
+        state.age,
+        state.year,
+        'scandal',
+        `FIRED & EXPELLED AS ${oldParty} TREASURER!`,
+        `${reason} Stripped of party office and forced to stand as an Independent (-15% Approval, -18% Integrity).`
+      ),
+      ...state.logs,
+    ].slice(0, 80),
+  };
+}
+
+export function runAnnualTreasurerTurn(
+  state: GameState,
+  nextYear: number,
+  rng: StructureRng = Math.random
+): {
+  statePatch: Partial<GameState>;
+  extraLogs: LifeLogEntry[];
+  extraRumors: RumorItem[];
+} {
+  const extraLogs: LifeLogEntry[] = [];
+  const extraRumors: RumorItem[] = [];
+  let updatedState = state;
+
+  // Annual membership dues flow into party treasury
+  const refreshedAssets = { ...state.partyAssets };
+  (['BDP', 'BNF', 'BCP', 'AP', 'CUSTOM'] as PartyId[]).forEach((pid) => {
+    const income = pid === state.stateMetrics.rulingPartyId ? 48000 : 18000;
+    refreshedAssets[pid] = {
+      ...refreshedAssets[pid],
+      partyTreasury: refreshedAssets[pid].partyTreasury + income,
+    };
+  });
+  updatedState = { ...updatedState, partyAssets: refreshedAssets };
+
+  if (isPlayerPartyTreasurer(updatedState) && updatedState.playerPartyId !== 'IND') {
+    const bal = updatedState.partyAssets[updatedState.playerPartyId].partyTreasury;
+    const audited =
+      updatedState.treasurerEmbezzledTotal > 0 && rng() < 0.35;
+    if (bal < 15000 || audited) {
+      const expelled = fireAndExpelTreasurer(
+        updatedState,
+        bal < 15000
+          ? `Party Treasury collapsed to ${fmt(bal)} under your watch!`
+          : `Annual congress audit exposed ${fmt(updatedState.treasurerEmbezzledTotal)} in unauthorized withdrawals!`,
+        rng
+      );
+      return {
+        statePatch: {
+          playerPartyId: expelled.playerPartyId,
+          route: expelled.route,
+          isPartyLeader: expelled.isPartyLeader,
+          playerPartyRole: expelled.playerPartyRole,
+          partyStructures: expelled.partyStructures,
+          partyAssets: expelled.partyAssets,
+          crimeHeat: expelled.crimeHeat,
+          stats: expelled.stats,
+          treasuryRequests: [],
+          primaryBlockedOffice: null,
+          primaryWonForOffice: null,
+        },
+        extraLogs: expelled.logs.slice(0, 1),
+        extraRumors: expelled.rumors.slice(0, 1),
+      };
+    }
+  }
+
+  // Annual membership tenure loyalty & role duty confidence check (toppling risk!)
+  let nextPartyYears = (state.partyMembershipYears ?? 0) + (state.playerPartyId !== 'IND' ? 1 : 0);
+  let nextPartyConf = state.partyConfidence ?? 70;
+  let nextPlayerRole = state.playerPartyRole;
+  let nextIsLeader = state.isPartyLeader;
+  let nextStructures = state.partyStructures;
+  let nextLoyalty = state.stats.loyalty;
+  if (state.playerPartyId !== 'IND') {
+    nextLoyalty = clamp(nextLoyalty + 2); // genuine time-in-party loyalty boost
+  }
+  if (state.playerPartyRole && state.playerPartyId !== 'IND') {
+    const done = state.partyDutiesDoneThisYear ?? [];
+    if (done.length === 0) {
+      nextPartyConf = clamp(nextPartyConf - 22);
+      extraLogs.push(
+        mkLog(
+          state.age,
+          nextYear,
+          'crisis',
+          `Neglected Party Duties (${state.playerPartyRole.replace('_', ' ')})`,
+          `Factions questioned your commitment! Party Confidence dropped to ${nextPartyConf}%.`
+        )
+      );
+      if (nextPartyConf < 25) {
+        const lostRole = state.playerPartyRole;
+        const replacementName = `${pick(FIRST_NAMES, rng)} ${pick(LAST_NAMES, rng)}`;
+        nextStructures = {
+          ...nextStructures,
+          [state.playerPartyId]: (nextStructures[state.playerPartyId] ?? []).map((s) =>
+            s.role === lostRole
+              ? { ...s, isPlayer: false, holderName: replacementName, npcId: null, loyalty: 68 }
+              : s
+          ),
+        };
+        nextPlayerRole = null;
+        if (lostRole === 'leader') nextIsLeader = false;
+        nextPartyConf = 50;
+        extraLogs.unshift(
+          mkLog(
+            state.age,
+            nextYear,
+            'scandal',
+            `TOPPLED BY CONGRESS COUP! Lost ${lostRole.replace('_', ' ')} Role`,
+            `Rivals passed a vote of no confidence and installed ${replacementName} after your standing collapsed!`
+          )
+        );
+        extraRumors.unshift(
+          mkRumor(
+            nextYear,
+            `PARTY COUP: ${state.playerPartyId} delegates just ousted ${state.playerName} from ${lostRole.replace('_', ' ')} after months of neglected duties!!`,
+            'scandal',
+            rng
+          )
+        );
+      }
+    }
+  }
+
+  return {
+    statePatch: {
+      partyAssets: updatedState.partyAssets,
+      partyStructures: nextStructures,
+      playerPartyRole: nextPlayerRole,
+      isPartyLeader: nextIsLeader,
+      partyConfidence: nextPartyConf,
+      partyDutiesDoneThisYear: [],
+      partyMembershipYears: nextPartyYears,
+      partyCashLoyaltyYear: nextYear,
+      partyCashLoyaltyGained: 0,
+      stats: { ...state.stats, loyalty: nextLoyalty },
+      treasuryRequests: [
+        ...updatedState.treasuryRequests.filter((r) => r.status === 'pending').slice(-2),
+        ...generateMemberTreasuryRequests(nextYear, updatedState.playerPartyId, rng),
+      ],
+      primaryBlockedOffice: null,
+      primaryWonForOffice: null,
+    },
+    extraLogs,
+    extraRumors,
+  };
+}
+
+// --- 4. PRIMARY ELECTIONS (Bhora Dza Bophirima) ---
+export function shouldTriggerPrimary(state: GameState, targetOffice: OfficeId): boolean {
+  if (state.playerPartyId === 'IND') return false;
+  if (targetOffice !== 2 && targetOffice !== 3 && targetOffice !== 5 && targetOffice !== 6) {
+    return false;
+  }
+  return state.primaryWonForOffice !== targetOffice;
+}
+
+export function createPrimaryElection(
+  state: GameState,
+  targetOffice: OfficeId,
+  rng: StructureRng = Math.random
+): PrimaryElectionState {
+  const rivalCount = 2 + (rng() < 0.5 ? 1 : 0);
+  const candidates: PrimaryCandidate[] = [
+    {
+      id: 'player',
+      name: state.playerName,
+      isPlayer: true,
+      votes: 0,
+      strength: Math.round(
+        34 +
+          state.homeWardTrust * 0.25 +
+          state.stats.loyalty * 0.2 +
+          state.influence * 0.18 +
+          (state.primaryBackingBonus ?? 0)
+      ),
+      note: 'Your grassroots campaign',
+    },
+  ];
+  const notes = [
+    'Backed by senior branch elders',
+    'Popular local youth organizer',
+    'Deep-pocketed business aspirant',
+  ];
+  for (let i = 0; i < rivalCount; i++) {
+    candidates.push({
+      id: `pr_${i}`,
+      name: `${pick(FIRST_NAMES, rng)} ${pick(LAST_NAMES, rng)}`,
+      isPlayer: false,
+      votes: 0,
+      strength: 38 + Math.floor(rng() * 24) + (targetOffice >= 5 ? 10 : 0),
+      note: notes[i % notes.length],
+    });
+  }
+
+  const totalStr = candidates.reduce((sum, c) => sum + c.strength, 0) || 1;
+  return {
+    targetOffice,
+    wardLabel: targetOffice === 2 ? state.homeWard : state.homeVillage,
+    candidates,
+    playerSharePct: Math.round((candidates[0].strength / totalStr) * 100),
+    tacticsUsed: [],
+    disqualified: false,
+    finished: false,
+    won: false,
+    summary: `Internal ${state.playerPartyId} Primary (Bhora Dza Bophirima) for ${state.homeWard}. Use tactics below before casting the delegate ballot!`,
+  };
+}
+
+export function applyPrimaryTactic(
+  state: GameState,
+  primary: PrimaryElectionState,
+  tactic: PrimaryTactic,
+  rng: StructureRng = Math.random
+): { state: GameState; primary: PrimaryElectionState } {
+  if (primary.finished || primary.disqualified || primary.tacticsUsed.includes(tactic)) {
+    return { state, primary };
+  }
+
+  let nextBalance = state.bankBalance;
+  let nextIntegrity = state.stats.integrity;
+  let nextBroken = state.brokenPromises;
+  let boost = 0;
+  let disqualified = false;
+  let note = '';
+  let nextAssets = state.partyAssets;
+
+  if (tactic === 'door_to_door') {
+    const cost = 800;
+    if (nextBalance < cost) return { state, primary: { ...primary, summary: `Need ${fmt(cost)} cash for door-to-door leaflets.` } };
+    nextBalance -= cost;
+    boost = 9 + Math.floor(rng() * 6);
+    note = `Grassroots Door-to-Door won +${boost} delegate strength!`;
+  } else if (tactic === 'promise_projects') {
+    boost = 12 + Math.floor(rng() * 5);
+    nextIntegrity = clamp(nextIntegrity - 4);
+    nextBroken += 1;
+    note = `Promised local roads/clinic projects (+${boost} strength, -4% Integrity).`;
+  } else if (tactic === 'treasurer_funding') {
+    const pAssets = state.partyAssets[state.playerPartyId];
+    if (pAssets.partyTreasury < 5000) {
+      return { state, primary: { ...primary, summary: 'Party Treasury has less than $5,000 available!' } };
+    }
+    const ok = canPlayerControlPartyTreasury(state) || rng() < clamp((state.stats.loyalty + state.influence) / 130, 0.25, 0.9);
+    if (!ok) {
+      note = 'Party Treasurer denied your primary funding request!';
+    } else {
+      nextAssets = {
+        ...nextAssets,
+        [state.playerPartyId]: { ...pAssets, partyTreasury: pAssets.partyTreasury - 5000 },
+      };
+      boost = 14;
+      note = 'Secured $5,000 from Party Treasury (+14 delegate strength)!';
+    }
+  } else if (tactic === 'bribe_delegates') {
+    const cost = 3500;
+    if (nextBalance < cost) return { state, primary: { ...primary, summary: `Need ${fmt(cost)} personal cash to bribe delegates.` } };
+    nextBalance -= cost;
+    nextIntegrity = clamp(nextIntegrity - 10);
+    if (rng() < 0.34) {
+      disqualified = true;
+      note = 'DISQUALIFIED! Party Chairman caught your delegate cash envelopes!';
+    } else {
+      boost = 22;
+      note = 'Bribed ward delegates quietly (+22 delegate strength)!';
+    }
+  } else if (tactic === 'wing_endorsement') {
+    const slots = state.partyStructures[state.playerPartyId] ?? [];
+    const youth = slots.find((s) => s.role === 'youth_president');
+    const women = slots.find((s) => s.role === 'womens_president');
+    const avgLoy = ((youth?.loyalty ?? 55) + (women?.loyalty ?? 55)) / 2;
+    boost = Math.round(7 + avgLoy * 0.14);
+    note = `Youth & Women's Wings endorsed your candidacy (+${boost} delegate strength)!`;
+  }
+
+  const nextCandidates = primary.candidates.map((c) =>
+    c.isPlayer ? { ...c, strength: c.strength + boost } : c
+  );
+  const total = nextCandidates.reduce((s, c) => s + c.strength, 0) || 1;
+  const share = Math.round((nextCandidates[0].strength / total) * 100);
+
+  const nextPrimary: PrimaryElectionState = {
+    ...primary,
+    candidates: nextCandidates,
+    playerSharePct: share,
+    tacticsUsed: [...primary.tacticsUsed, tactic],
+    disqualified,
+    finished: disqualified,
+    won: false,
+    summary: note,
+  };
+
+  let disqualifiedPenaltyState: Partial<GameState> = {};
+  let extraRumors: RumorItem[] = [];
+  let dqHeadline = `Disqualified from ${state.playerPartyId} Primaries!`;
+  let dqDetail = note;
+
+  if (disqualified && primary.kind === 'party_role' && primary.targetRole) {
+    const pen = applyPartyRoleLossPenalty(
+      state,
+      primary.targetRole,
+      primary.roleTitle ?? primary.targetRole,
+      'Congress Disciplinary Panel',
+      rng
+    );
+    disqualifiedPenaltyState = {
+      eldersGoodwill: pen.nextElders,
+      partyConfidence: pen.nextConfidence,
+      stats: { ...state.stats, integrity: nextIntegrity, loyalty: pen.nextLoyalty },
+      unreadWhatsApp: (state.unreadWhatsApp ?? 0) + (pen.isTopTier ? 1 : 0),
+    };
+    extraRumors = [pen.rumor];
+    dqHeadline = pen.headline;
+    dqDetail = `${note} ${pen.detail}`;
+  }
+
+  return {
+    state: {
+      ...state,
+      bankBalance: nextBalance,
+      brokenPromises: nextBroken,
+      partyAssets: nextAssets,
+      primaryBlockedOffice:
+        disqualified && primary.kind !== 'party_role'
+          ? primary.targetOffice
+          : state.primaryBlockedOffice,
+      stats: disqualifiedPenaltyState.stats ?? { ...state.stats, integrity: nextIntegrity },
+      ...disqualifiedPenaltyState,
+      unreadChronicle: disqualified ? (state.unreadChronicle ?? 0) + 1 : state.unreadChronicle,
+      rumors: extraRumors.length > 0 ? [...extraRumors, ...state.rumors].slice(0, 24) : state.rumors,
+      logs: disqualified
+        ? [
+            mkLog(state.age, state.year, 'scandal', dqHeadline, dqDetail),
+            ...state.logs,
+          ].slice(0, 80)
+        : state.logs,
+      activeModal: { type: 'primary_election', primary: nextPrimary },
+    },
+    primary: nextPrimary,
+  };
+}
+
+export function resolvePrimaryBallot(
+  state: GameState,
+  primary: PrimaryElectionState,
+  rng: StructureRng = Math.random
+): GameState {
+  if (primary.finished) return state;
+  const rolled = primary.candidates.map((c) => ({
+    ...c,
+    votes: Math.max(10, Math.round(c.strength * (8 + rng() * 6))),
+  }));
+  const sorted = [...rolled].sort((a, b) => b.votes - a.votes);
+  const won = sorted[0].isPlayer;
+  const totalVotes = rolled.reduce((s, c) => s + c.votes, 0) || 1;
+  const pVotes = rolled.find((c) => c.isPlayer)?.votes ?? 0;
+  const sharePct = Math.round((pVotes / totalVotes) * 100);
+
+  // Party Structure Congress Primary resolution (all 10 roles)
+  if (primary.kind === 'party_role' && primary.targetRole) {
+    const req = PARTY_ROLE_REQUIREMENTS.find((r) => r.role === primary.targetRole);
+    const roleTitle = primary.roleTitle ?? req?.title ?? primary.targetRole;
+    const spentAp = Math.max(0, state.actionPoints - 1);
+
+    if (won) {
+      const donePrimary: PrimaryElectionState = {
+        ...primary,
+        candidates: rolled,
+        playerSharePct: sharePct,
+        finished: true,
+        won: true,
+        summary: `CONGRESS VICTORY! Delegates elected you ${state.playerPartyId} ${roleTitle} with ${sharePct}% of votes!`,
+      };
+      const promoted = awardPartyRoleWin(
+        { ...state, actionPoints: spentAp },
+        primary.targetRole,
+        roleTitle,
+        req?.order ?? 5,
+        `Elected ${roleTitle} at ${state.playerPartyId} Elective Congress (${sharePct}% delegate share). Complete annual Party Growth Duties in Party HQ!`,
+        rng
+      );
+      return {
+        ...promoted,
+        activeModal: { type: 'primary_election', primary: donePrimary },
+      };
+    }
+
+    const pen = applyPartyRoleLossPenalty(
+      state,
+      primary.targetRole,
+      roleTitle,
+      sorted[0].name,
+      rng
+    );
+    const donePrimary: PrimaryElectionState = {
+      ...primary,
+      candidates: rolled,
+      playerSharePct: sharePct,
+      finished: true,
+      won: false,
+      summary: pen.isTopTier
+        ? `DEFEAT (${sharePct}%): ${sorted[0].name} crushed your ${roleTitle} challenge! Loyalty slashed ${pen.loyaltyDelta}%, Elders Goodwill -18, and top leaders froze you out.`
+        : `DEFEAT (${sharePct}%): ${sorted[0].name} won the ${roleTitle} Congress ballot (${pen.loyaltyDelta}% Loyalty).`,
+    };
+    return {
+      ...state,
+      actionPoints: spentAp,
+      eldersGoodwill: pen.nextElders,
+      partyConfidence: pen.nextConfidence,
+      stats: { ...state.stats, loyalty: pen.nextLoyalty },
+      unreadChronicle: (state.unreadChronicle ?? 0) + 1,
+      unreadWhatsApp: (state.unreadWhatsApp ?? 0) + (pen.isTopTier ? 1 : 0),
+      rumors: [pen.rumor, ...state.rumors].slice(0, 24),
+      logs: [
+        mkLog(state.age, state.year, pen.isTopTier ? 'scandal' : 'career', pen.headline, pen.detail),
+        ...state.logs,
+      ].slice(0, 80),
+      activeModal: { type: 'primary_election', primary: donePrimary },
+    };
+  }
+
+  const donePrimary: PrimaryElectionState = {
+    ...primary,
+    candidates: rolled,
+    playerSharePct: sharePct,
+    finished: true,
+    won,
+    summary: won
+      ? `VICTORY! You won the ${state.playerPartyId} Primary with ${sharePct}% of delegates! Proceed to the General Election ballot.`
+      : `DEFEAT! ${sorted[0].name} beat you for the ${state.playerPartyId} ticket. Wait until next year, run Independent, or defect to a rival party.`,
+  };
+
+  return {
+    ...state,
+    primaryWonForOffice: won ? primary.targetOffice : state.primaryWonForOffice,
+    primaryBlockedOffice: won ? state.primaryBlockedOffice : primary.targetOffice,
+    unreadChronicle: (state.unreadChronicle ?? 0) + 1,
+    logs: [
+      mkLog(
+        state.age,
+        state.year,
+        won ? 'victory' : 'career',
+        won
+          ? `Won ${state.playerPartyId} Primary (${donePrimary.playerSharePct}%)`
+          : `Lost ${state.playerPartyId} Primary to ${sorted[0].name}`,
+        donePrimary.summary
+      ),
+      ...state.logs,
+    ].slice(0, 80),
+    activeModal: { type: 'primary_election', primary: donePrimary },
+  };
+}
