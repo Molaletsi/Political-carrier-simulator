@@ -11,9 +11,17 @@ import {
   distributeCampaignFliers,
   ensureWardCampaignState,
   formatMoney,
+  getActiveContestStandings,
+  getActiveContestTier,
+  getActiveNominationOffice,
+  getEffectiveCampaignTier,
+  getOfficeTitle,
+  startCampaignForTier,
+  withdrawActiveNomination,
 } from '../game/engine';
-import type { FlierTierId, GameState, LocalPartyRival } from '../types/game';
+import type { CampaignTier, FlierTierId, GameState } from '../types/game';
 import {
+  ArrowUpRight,
   Car,
   FileText,
   MapPin,
@@ -29,30 +37,57 @@ interface CampaignConsoleProps {
   onUpdateState: (next: GameState) => void;
 }
 
-type AreaFilter = 'all' | 'ward' | 'village' | 'town';
+type TierFilter = 'all' | 'vdc' | 'councillor' | 'mp';
+
+const TIER_BADGE_LABEL: Record<CampaignTier, string> = {
+  vdc: 'VDC',
+  councillor: 'Councillor',
+  mp: 'MP',
+  national: 'National',
+};
 
 export const CampaignConsole: React.FC<CampaignConsoleProps> = ({
   state,
   onUpdateState,
 }) => {
   const [budgetDraft, setBudgetDraft] = useState<number>(5000);
-  const [areaFilter, setAreaFilter] = useState<AreaFilter>('all');
+  const [tierFilter, setTierFilter] = useState<TierFilter>('all');
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   const campaign = useMemo(
     () => state.wardCampaign ?? ensureWardCampaignState(state),
     [state]
   );
+  const activeTier = getEffectiveCampaignTier(state);
+  const activeNominationOffice = getActiveNominationOffice(state);
+  const lockedContestTier = getActiveContestTier(state);
+  const councillorUnlocked = activeTier !== 'vdc';
+  const mpUnlocked = activeTier === 'mp' || activeTier === 'national';
   const effort = computeCampaignEffortBonus(campaign);
   const locked = state.inPrisonYears > 0;
   const sabotageActive =
     Boolean(state.leadershipSabotage?.active) &&
     state.leadershipSabotage?.partyId === state.playerPartyId;
 
-  const filteredRivals: LocalPartyRival[] =
-    areaFilter === 'all'
-      ? campaign.localRivals
-      : campaign.localRivals.filter((r) => r.areaKind === areaFilter);
+  const isNominatedLocked = activeNominationOffice !== null;
+  const activeNomTitle = isNominatedLocked
+    ? getOfficeTitle(activeNominationOffice, state.route)
+    : null;
+
+  // Strict single contest-tier filter: when nominated (or active), NEVER mix tiers
+  const displayTier: Exclude<CampaignTier, 'national'> = isNominatedLocked
+    ? lockedContestTier
+    : tierFilter === 'vdc' || tierFilter === 'councillor' || tierFilter === 'mp'
+    ? (tierFilter === 'councillor' && !councillorUnlocked) ||
+      (tierFilter === 'mp' && !mpUnlocked)
+      ? lockedContestTier
+      : tierFilter
+    : lockedContestTier;
+
+  const standings = getActiveContestStandings(state, displayTier);
+  const availableFilters: TierFilter[] = isNominatedLocked
+    ? [lockedContestTier]
+    : ['vdc', ...(councillorUnlocked ? (['councillor'] as const) : []), ...(mpUnlocked ? (['mp'] as const) : [])];
 
   const townName =
     state.settlements.find((s) => s.kind === 'Town')?.name ??
@@ -77,6 +112,12 @@ export const CampaignConsole: React.FC<CampaignConsoleProps> = ({
     if (res.ok) onUpdateState(res.state);
   };
 
+  const handleUnlockTier = (targetTier: 'councillor' | 'mp') => {
+    const res = startCampaignForTier(state, targetTier);
+    setNotice({ ok: true, text: res.message });
+    onUpdateState(res.state);
+  };
+
   return (
     <section className="rounded-2xl border-2 border-[#15803D]/35 bg-white p-3.5 shadow-sm space-y-3">
       {/* Header & Effort Summary */}
@@ -89,6 +130,9 @@ export const CampaignConsole: React.FC<CampaignConsoleProps> = ({
           <h3 className="truncate text-xs font-extrabold text-[#1E293B]">
             {state.homeWard}, {state.homeVillage} · {townName}
           </h3>
+          <div className="mt-0.5 text-[9.5px] font-bold text-slate-500">
+            Active Stage: <span className="text-[#15803D] uppercase">{TIER_BADGE_LABEL[activeTier]}</span>
+          </div>
         </div>
         <div className="shrink-0 text-right">
           <div className="rounded-lg bg-emerald-100 px-2 py-0.5 font-mono-tabular text-[10px] font-extrabold text-[#15803D]">
@@ -264,74 +308,128 @@ export const CampaignConsole: React.FC<CampaignConsoleProps> = ({
         </div>
       </div>
 
-      {/* 4. Local Party Rivals */}
+      {/* 4. Strict Contest-Tier Named Local Party Rivals + Player Standings */}
       <div className="space-y-2 pt-1 border-t border-slate-200">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1 text-[11px] font-extrabold text-[#1E293B]">
             <Users className="h-3.5 w-3.5 text-[#15803D]" />
             <span>Named Local Party Rivals</span>
           </div>
-          <span className="font-mono-tabular text-[9.5px] font-bold text-slate-500">
-            {filteredRivals.length} active
+          <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-mono-tabular text-[9px] font-extrabold text-[#15803D] uppercase">
+            {TIER_BADGE_LABEL[displayTier]} Race · Sorted %
           </span>
         </div>
 
-        <div className="grid grid-cols-4 gap-1 rounded-lg bg-slate-100 p-0.5">
-          {(['all', 'ward', 'village', 'town'] as AreaFilter[]).map((f) => (
+        {isNominatedLocked && activeNomTitle && (
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[10px] font-bold text-[#92400E]">
+            <span>
+              Locked to your active <strong>{activeNomTitle}</strong> nomination (1 office at a time).
+            </span>
             <button
-              key={f}
               type="button"
-              onClick={() => setAreaFilter(f)}
-              className={`rounded-md py-1 text-[9.5px] font-extrabold capitalize transition-colors ${
-                areaFilter === f
-                  ? 'bg-white text-[#15803D] shadow-xs'
-                  : 'text-slate-600 hover:text-[#1E293B]'
-              }`}
+              disabled={locked}
+              onClick={() => {
+                const res = withdrawActiveNomination(state);
+                setNotice({ ok: res.ok, text: res.message });
+                if (res.ok) onUpdateState(res.state);
+              }}
+              className="shrink-0 rounded-md border border-amber-500 bg-white px-2 py-0.5 text-[9.5px] font-extrabold text-[#92400E] hover:bg-amber-100 disabled:opacity-45"
             >
-              {f}
+              Withdraw
             </button>
-          ))}
-        </div>
+          </div>
+        )}
+
+        <p className="text-[10px] text-slate-500">
+          {isNominatedLocked
+            ? `Showing ONLY ${TIER_BADGE_LABEL[displayTier]} contenders alongside your support % (sorted highest first).`
+            : !councillorUnlocked
+            ? 'Showing ONLY VDC-level contenders alongside your support %. Start campaigning for Ward Councillor to unlock ward rivals.'
+            : !mpUnlocked
+            ? `Showing ${TIER_BADGE_LABEL[displayTier]} contenders only (never mixed). Switch tab above or start campaigning for MP.`
+            : `Showing ${TIER_BADGE_LABEL[displayTier]} contenders only, synced with Party HQ → Primaries.`}
+        </p>
+
+        {availableFilters.length > 1 && (
+          <div
+            className={`grid gap-1 rounded-lg bg-slate-100 p-0.5 ${
+              availableFilters.length === 3 ? 'grid-cols-3' : 'grid-cols-2'
+            }`}
+          >
+            {availableFilters.map((f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => setTierFilter(f)}
+                className={`rounded-md py-1 text-[9.5px] font-extrabold transition-colors ${
+                  displayTier === f
+                    ? 'bg-white text-[#15803D] shadow-xs'
+                    : 'text-slate-600 hover:text-[#1E293B]'
+                }`}
+              >
+                {f === 'all' ? 'All' : TIER_BADGE_LABEL[f]}
+              </button>
+            ))}
+          </div>
+        )}
 
         <div className="space-y-1.5">
-          {filteredRivals.map((rival) => {
+          {standings.map((row, idx) => {
             const badgeColor =
               PARTY_BADGE_COLORS[
-                rival.partyId as keyof typeof PARTY_BADGE_COLORS
+                row.partyId as keyof typeof PARTY_BADGE_COLORS
               ] ?? '#475569';
+            const isLeader = idx === 0;
             return (
               <div
-                key={rival.id}
-                className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-[#FAFAF9] px-2.5 py-2"
+                key={row.id}
+                className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 ${
+                  row.isPlayer
+                    ? 'border-[#15803D] bg-emerald-50/80 ring-1 ring-[#15803D]/25'
+                    : 'border-slate-200 bg-[#FAFAF9]'
+                }`}
               >
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-mono-tabular text-[9.5px] font-extrabold text-slate-500">
+                      #{idx + 1}
+                    </span>
                     <span
                       className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-extrabold text-white"
                       style={{ backgroundColor: badgeColor }}
                     >
-                      {rival.partyId}
+                      {row.partyId}
                     </span>
                     <span className="truncate text-[11px] font-extrabold text-[#1E293B]">
-                      {rival.name}
+                      {row.name}
+                      {row.isPlayer ? ' (You)' : ''}
+                    </span>
+                    {isLeader && (
+                      <span className="rounded bg-[#FACC15] px-1.5 py-0.5 text-[8.5px] font-extrabold text-[#1E293B] uppercase">
+                        Leading
+                      </span>
+                    )}
+                    <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[8.5px] font-extrabold text-[#15803D] uppercase">
+                      {TIER_BADGE_LABEL[row.officeTier]}
                     </span>
                   </div>
                   <div className="mt-0.5 flex items-center gap-1 text-[9.5px] text-slate-500">
                     <MapPin className="h-2.5 w-2.5" />
-                    <span className="capitalize">{rival.areaKind}:</span>
-                    <span className="truncate font-semibold">{rival.areaName}</span>
+                    <span className="truncate font-semibold">
+                      {row.roleLabel} · {row.areaName}
+                    </span>
                   </div>
                 </div>
                 <div className="shrink-0 text-right">
                   <div className="font-mono-tabular text-[11px] font-extrabold text-[#1E293B]">
-                    {rival.supportPct}%
+                    {row.supportPct}%
                   </div>
                   <div className="h-1.5 w-14 overflow-hidden rounded-full bg-slate-200">
                     <div
                       className="h-full rounded-full transition-all duration-300"
                       style={{
-                        width: `${Math.min(100, rival.supportPct)}%`,
-                        backgroundColor: badgeColor,
+                        width: `${Math.min(100, row.supportPct)}%`,
+                        backgroundColor: row.isPlayer ? '#15803D' : badgeColor,
                       }}
                     />
                   </div>
@@ -340,6 +438,34 @@ export const CampaignConsole: React.FC<CampaignConsoleProps> = ({
             );
           })}
         </div>
+
+        {/* Progressive Campaign Tier Unlock Controls */}
+        {!isNominatedLocked && (!councillorUnlocked || !mpUnlocked) && (
+          <div className="grid gap-1.5 pt-1">
+            {!councillorUnlocked && (
+              <button
+                type="button"
+                disabled={locked}
+                onClick={() => handleUnlockTier('councillor')}
+                className="btn-civic flex items-center justify-center gap-1.5 rounded-xl border border-[#15803D] bg-emerald-50 py-2 text-[10.5px] font-extrabold text-[#15803D] hover:bg-emerald-100 disabled:opacity-45"
+              >
+                <span>Start Ward Councillor Campaign (Unlock Ward Rivals)</span>
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </button>
+            )}
+            {councillorUnlocked && !mpUnlocked && (
+              <button
+                type="button"
+                disabled={locked}
+                onClick={() => handleUnlockTier('mp')}
+                className="btn-civic flex items-center justify-center gap-1.5 rounded-xl border border-[#1E293B] bg-[#FACC15] py-2 text-[10.5px] font-extrabold text-[#1E293B] hover:brightness-105 disabled:opacity-45"
+              >
+                <span>Start MP Campaign (Unlock Constituency Rivals)</span>
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        )}
       </div>
     </section>
   );

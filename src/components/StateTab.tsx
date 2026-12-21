@@ -29,6 +29,7 @@ import {
 import { TerritoryViewCard } from './TerritoryViewCard';
 import { DistrictsPanel } from './DistrictsPanel';
 import { CampaignConsole } from './CampaignConsole';
+import { RankNeedsPanel } from './RankNeedsPanel';
 
 export type EconomyActionId =
   | 'econ_infra'
@@ -176,6 +177,7 @@ export const StateTab: React.FC<StateTabProps> = ({
         <div className="space-y-2.5">
           <TerritoryViewCard state={state} onActOnWard={onActOnWard} />
           <CampaignConsole state={state} onUpdateState={onUpdateState} />
+          <RankNeedsPanel state={state} onUpdateState={onUpdateState} />
 
           <div className="rounded-2xl border border-emerald-200 bg-white p-3 shadow-sm">
             <div className="flex items-center justify-between">

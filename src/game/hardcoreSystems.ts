@@ -313,6 +313,7 @@ export function switchParty(
         playerPartyRole: null,
         isPartyLeader: lostLeadership,
         primaryWonForOffice: null,
+        primaryNominationSeat: null,
         primaryBlockedOffice: null,
         partyMemberships: nextMemberships,
         rivals: syncRivalsForTier(

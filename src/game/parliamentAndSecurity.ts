@@ -17,6 +17,7 @@ import type {
   ProtestCrisisState,
 } from '../types/game';
 import {
+  buildGeneralElectionPerformanceBreakdown,
   clamp,
   formatMoney,
   makeLog,
@@ -24,6 +25,7 @@ import {
   pickRandom,
   type Rng,
 } from './engine';
+import { computePopulationElectionThresholds } from './wardCampaign';
 import { syncOfficialResidence } from './housingSystems';
 import {
   deriveRoute,
@@ -240,6 +242,42 @@ export function createGeneralElectionTally(
     ? `${rulingShort} led with ${rulingSeatCount}/${TOTAL_PARLIAMENT_SEATS} seats (short of ${PARLIAMENT_MAJORITY_SEATS} majority) — coalition talks ahead; ${oppShort} forms Official Opposition.`
     : `${rulingShort} won a Parliamentary majority with ${rulingSeatCount}/${TOTAL_PARLIAMENT_SEATS} seats! ${presidentName} claims the Presidency${playerIsRulingVp ? ` (with ${state.playerName} elevated as Vice President)` : ''}; ${oppShort} (${finalSeats[nextOfficialOppPartyId]}) leads the Official Opposition.`;
 
+  const playerContestedOffice =
+    state.primaryNominationSeat?.office ??
+    state.activeContestedOffice ??
+    state.primaryWonForOffice ??
+    (state.office >= 1 && state.office <= 3 ? state.office : null);
+  const showPlayerPerformance =
+    playerContestedOffice !== null &&
+    (Boolean(state.primaryNominationSeat) ||
+     Boolean(state.activeContestedOffice) ||
+     Boolean(state.primaryWonForOffice) ||
+     (state.office >= 1 && state.office <= 3));
+  const areaThresholds = computePopulationElectionThresholds(
+    state,
+    playerContestedOffice ?? 3
+  );
+  const playerWonLocalRace =
+    playerIsRulingLeader ||
+    playerIsRulingVp ||
+    playerIsOppLeader ||
+    (state.playerPartyId === nextRulingPartyId && !hungParliament);
+  const playerPerformance = showPlayerPerformance
+    ? buildGeneralElectionPerformanceBreakdown({
+        state,
+        targetOffice: playerContestedOffice,
+        areaName: areaThresholds.areaName,
+        areaPopulation: areaThresholds.areaPopulation,
+        turnoutPct: 62 + Math.floor(rng() * 16),
+        won: playerWonLocalRace,
+        feeNote:
+          state.playerPartyId === 'IND'
+            ? 'Independent nomination fee paid personally.'
+            : `Nomination fee covered by ${getPartyShort(state.playerPartyId, state.customParty)}.`,
+        rng,
+      })
+    : undefined;
+
   return {
     year: state.year,
     electedTotal: PARLIAMENT_ELECTED_SEATS,
@@ -261,6 +299,7 @@ export function createGeneralElectionTally(
     revealedDistrictCount: 1,
     finalized: false,
     summary,
+    playerPerformance,
   };
 }
 
@@ -341,6 +380,7 @@ export function finalizeGeneralElectionTally(
       lastGeneralElectionYear: state.year,
       nextGeneralElectionYear: nextScheduleYear,
       primaryWonForOffice: null,
+      primaryNominationSeat: null,
       activeModal: transferTrigger
         ? { type: 'transfer_of_power', formerPresident }
         : { type: 'none' },
@@ -409,6 +449,21 @@ export function finalizeGeneralElectionTally(
       body: `Following ${getPartyShort(newRuling, nextState.customParty)}'s General Election victory (${synced.rulingSeats}/${TOTAL_PARLIAMENT_SEATS} seats), Party Vice President ${nextState.playerName} assumed the national Vice Presidency.`,
       isPlayerStory: true,
       isLead: true,
+    });
+  } else if (tally.playerPerformance) {
+    const pp = tally.playerPerformance;
+    const marginText =
+      pp.marginPct >= 0
+        ? `+${pp.marginPct}% (+${pp.marginVotes.toLocaleString('en-US')} votes)`
+        : `${pp.marginPct}% (${pp.marginVotes.toLocaleString('en-US')} votes)`;
+    nextState = publishChronicleArticle(nextState, {
+      year: nextState.year,
+      section: 'parliament',
+      kicker: `${state.year} General Election`,
+      headline: `${nextState.playerName} Finishes ${pp.rankLabel} in ${pp.areaName} (${pp.playerVoteSharePct}%)`,
+      body: `${tally.summary} Personal ballot tally in ${pp.areaName}: ${pp.playerVoteSharePct}% (${pp.playerVotes.toLocaleString('en-US')} of ${pp.totalVotesCast.toLocaleString('en-US')} votes, margin ${marginText}).`,
+      isPlayerStory: true,
+      isLead: false,
     });
   }
 

@@ -29,6 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import { ElectionBallotArt, PartyBadge } from './GameArtwork';
+import { ElectionPerformanceCard } from './ElectionPerformanceCard';
 
 interface GameModalsProps {
   state: GameState;
@@ -156,32 +157,61 @@ export const GameModals: React.FC<GameModalsProps> = ({
       aria-modal="true"
       className="absolute inset-0 z-50 flex items-center justify-center bg-[#1E293B]/60 p-4 backdrop-blur-xs"
     >
-      {/* 1. ELECTION / PRIMARY MODAL */}
-      {modal.type === 'election' && (
+      {/* 1. GENERAL ELECTION MODAL */}
+      {modal.type === 'election' && (() => {
+        const preview = modal.preview;
+        const nomFee = preview.nominationFee ?? preview.cost;
+        const isPartyPaid = (preview.nominationFeePayer ?? (state.playerPartyId === 'IND' ? 'player' : 'party')) === 'party';
+        const buyExtra = Math.round(nomFee * 0.35);
+        const rigExtra = Math.round(nomFee * 0.25);
+        const tacticExtra = tactic === 'buy_votes' ? buyExtra : tactic === 'rig_count' ? rigExtra : 0;
+        const personalDue = isPartyPaid ? tacticExtra : nomFee + tacticExtra;
+        const cantAffordPersonal = state.bankBalance < personalDue;
+        return (
         <div className="w-full max-w-sm rounded-2xl border-2 border-[#15803D] bg-[#FAFAF9] p-4 text-[#1E293B] shadow-2xl space-y-3.5 max-h-[88dvh] overflow-y-auto thin-scroll">
           <div className="flex items-start justify-between gap-2">
             <div>
               <span className="text-[10px] font-extrabold tracking-widest text-[#15803D] uppercase">
-                {modal.preview.isPrimary ? 'Internal Party Primary' : 'General Ballot'}
+                {state.playerPartyId === 'IND' ? 'General Ballot · Independent' : 'General Ballot · Party Nominee'}
               </span>
               <h2 className="font-display text-lg font-bold text-[#1E293B]">
-                Race for {getOfficeTitle(modal.preview.targetOffice, state.route)}
+                Race for {getOfficeTitle(preview.targetOffice, state.route)}
               </h2>
+              {preview.areaName && (
+                <div className="text-[10.5px] font-semibold text-slate-500">
+                  {preview.areaName}
+                  {preview.areaPopulation
+                    ? ` · Pop ${preview.areaPopulation.toLocaleString('en-US')}`
+                    : ''}
+                </div>
+              )}
             </div>
             <ElectionBallotArt className="h-11 w-11 shrink-0" />
           </div>
 
-          {modal.preview.testTheWaters && (
+          <div
+            className={`rounded-xl border px-3 py-2 text-[11px] font-bold ${
+              isPartyPaid
+                ? 'border-[#15803D]/40 bg-emerald-50 text-[#15803D]'
+                : 'border-amber-400 bg-amber-50 text-[#92400E]'
+            }`}
+          >
+            {isPartyPaid
+              ? `Nomination Fee: ${formatMoney(nomFee)} — Paid by ${state.playerPartyId} Party Treasury`
+              : `Nomination Fee: ${formatMoney(nomFee)} — Paid Personally from Bank (Ledger)`}
+          </div>
+
+          {preview.testTheWaters && (
             <div className="rounded-xl border-2 border-amber-400 bg-amber-50 px-3 py-2 text-[11px] font-bold text-amber-900 space-y-0.5">
               <div className="uppercase text-[10px] font-extrabold text-amber-800">
-                Test the Waters — Unready Early Bid
+                Under-Qualified Bid — Heavy Penalty
               </div>
               <p>
-                Odds heavily penalized &amp; vendor debt rises if crushed. Silver lining: +6 Name Recognition!
+                Odds heavily penalized until you build sufficient followers, influence, and standing.
               </p>
-              {modal.preview.eligibilityWarnings && modal.preview.eligibilityWarnings.length > 0 && (
+              {preview.eligibilityWarnings && preview.eligibilityWarnings.length > 0 && (
                 <p className="text-[10px] font-semibold text-rose-700">
-                  Missing: {modal.preview.eligibilityWarnings.slice(0, 3).join(' · ')}
+                  Missing: {preview.eligibilityWarnings.slice(0, 3).join(' · ')}
                 </p>
               )}
             </div>
@@ -191,37 +221,56 @@ export const GameModals: React.FC<GameModalsProps> = ({
             <div className="flex justify-between">
               <span className="text-slate-500">Opponent</span>
               <span className="font-extrabold text-[#1E293B]">
-                {modal.preview.opponentName}
+                {preview.opponentName}
               </span>
             </div>
             <div className="flex items-center justify-between gap-2">
               <span className="text-slate-500">Ticket</span>
               <div className="flex items-center gap-1.5">
                 <PartyBadge
-                  partyId={modal.preview.opponentPartyId}
+                  partyId={preview.opponentPartyId}
                   customParty={state.customParty}
                 />
                 <span className="font-semibold text-slate-700 text-right">
-                  {modal.preview.opponentParty}
+                  {preview.opponentParty}
                 </span>
               </div>
             </div>
+            {preview.recommendedFollowers !== undefined && (
+              <div className="flex justify-between">
+                <span className="text-slate-500">Followers (You / Rec / Opp)</span>
+                <span className="font-mono-tabular font-bold text-slate-700 text-[11px]">
+                  {state.following.toLocaleString('en-US')} /{' '}
+                  {preview.recommendedFollowers.toLocaleString('en-US')} /{' '}
+                  {(preview.opponentFollowers ?? preview.recommendedFollowers).toLocaleString('en-US')}
+                </span>
+              </div>
+            )}
+            {preview.recommendedInfluence !== undefined && (
+              <div className="flex justify-between">
+                <span className="text-slate-500">Influence (You / Rec / Opp)</span>
+                <span className="font-mono-tabular font-bold text-slate-700 text-[11px]">
+                  {state.influence} / {preview.recommendedInfluence} /{' '}
+                  {preview.opponentInfluence ?? preview.recommendedInfluence}
+                </span>
+              </div>
+            )}
             <div className="flex justify-between">
               <span className="text-slate-500">Opponent Approval</span>
               <span className="font-mono-tabular font-bold text-rose-600">
-                {modal.preview.opponentApproval}%
+                {preview.opponentApproval}%
               </span>
             </div>
             <div className="flex justify-between">
               <span className="text-slate-500">Projected Turnout</span>
               <span className="font-mono-tabular font-bold text-slate-700">
-                {modal.preview.voterTurnout}%
+                {preview.voterTurnout}%
               </span>
             </div>
             <div className="flex justify-between border-t border-slate-100 pt-1.5">
               <span className="font-bold text-slate-700">Win Probability</span>
               <span className="font-mono-tabular font-extrabold text-[#15803D]">
-                {computeElectionWinOdds(state, modal.preview, tactic)}%
+                {computeElectionWinOdds(state, preview, tactic)}%
               </span>
             </div>
           </div>
@@ -240,7 +289,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
               }`}
             >
               <div className="font-extrabold">
-                Honest Grassroots ({formatMoney(modal.preview.cost)})
+                Honest Grassroots ({isPartyPaid ? 'P0 Personal' : `${formatMoney(nomFee)} Fee`})
               </div>
               <div className="text-[11px] text-slate-600">
                 Clean race · +3% Integrity · Zero indictment risk
@@ -249,7 +298,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
 
             <button
               type="button"
-              disabled={state.bankBalance < Math.round(modal.preview.cost * 1.35)}
+              disabled={state.bankBalance < (isPartyPaid ? buyExtra : nomFee + buyExtra)}
               onClick={() => setTactic('buy_votes')}
               className={`btn-civic w-full rounded-xl border-2 p-2.5 text-left text-xs disabled:opacity-40 ${
                 tactic === 'buy_votes'
@@ -258,7 +307,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
               }`}
             >
               <div className="font-extrabold">
-                Buy Votes ({formatMoney(Math.round(modal.preview.cost * 1.35))})
+                Buy Votes ({formatMoney(isPartyPaid ? buyExtra : nomFee + buyExtra)} Personal)
               </div>
               <div className="text-[11px] text-slate-600">
                 +14% Win Odds · -13% Integrity · Audit &amp; indictment risk
@@ -268,7 +317,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
             {state.route === 'ruling' && (
               <button
                 type="button"
-                disabled={state.bankBalance < Math.round(modal.preview.cost * 1.25)}
+                disabled={state.bankBalance < (isPartyPaid ? rigExtra : nomFee + rigExtra)}
                 onClick={() => setTactic('rig_count')}
                 className={`btn-civic w-full rounded-xl border-2 p-2.5 text-left text-xs disabled:opacity-40 ${
                   tactic === 'rig_count'
@@ -277,7 +326,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
                 }`}
               >
                 <div className="font-extrabold text-rose-700">
-                  Rig the Count ({formatMoney(Math.round(modal.preview.cost * 1.25))})
+                  Rig the Count ({formatMoney(isPartyPaid ? rigExtra : nomFee + rigExtra)} Personal)
                 </div>
                 <div className="text-[11px] text-slate-600">
                   Ruling Party only · +25% Win Odds · Huge scandal &amp; protest risk
@@ -285,6 +334,12 @@ export const GameModals: React.FC<GameModalsProps> = ({
               </button>
             )}
           </div>
+
+          {cantAffordPersonal && (
+            <div className="rounded-lg bg-rose-50 px-2.5 py-1.5 text-[10.5px] font-bold text-rose-700">
+              Need {formatMoney(personalDue)} in your personal bank balance to contest this ballot.
+            </div>
+          )}
 
           <div className="flex gap-2 pt-1">
             <button
@@ -296,15 +351,52 @@ export const GameModals: React.FC<GameModalsProps> = ({
             </button>
             <button
               type="button"
+              disabled={cantAffordPersonal}
               onClick={() => {
                 onResolveElection(tactic);
                 setTactic('honest');
               }}
-              className="btn-civic flex-1 rounded-xl border border-[#1E293B] bg-[#FACC15] py-2.5 text-xs font-extrabold text-[#1E293B] hover:brightness-105 min-h-[44px]"
+              className="btn-civic flex-1 rounded-xl border border-[#1E293B] bg-[#FACC15] py-2.5 text-xs font-extrabold text-[#1E293B] hover:brightness-105 disabled:opacity-45 min-h-[44px]"
             >
               Cast Ballots
             </button>
           </div>
+        </div>
+        );
+      })()}
+
+      {/* 1B. GENERAL ELECTION PERFORMANCE RESULT MODAL */}
+      {modal.type === 'election_result' && (
+        <div className="w-full max-w-sm rounded-2xl border-2 border-[#15803D] bg-[#FAFAF9] p-4 text-[#1E293B] shadow-2xl space-y-3 max-h-[90dvh] overflow-y-auto thin-scroll">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <span className="text-[10px] font-extrabold tracking-widest text-[#15803D] uppercase">
+                {modal.result.year} General Election Result
+              </span>
+              <h2 className="font-display text-lg font-bold text-[#1E293B]">
+                {modal.result.won
+                  ? `Victory — ${modal.result.officeTitle}!`
+                  : `Finished ${modal.result.rankLabel}`}
+              </h2>
+            </div>
+            <Vote className="h-5 w-5 text-[#15803D] shrink-0" />
+          </div>
+
+          <ElectionPerformanceCard performance={modal.result} />
+
+          {modal.result.feeNote && (
+            <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-[10.5px] font-semibold text-slate-600">
+              {modal.result.feeNote}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={onCloseModal}
+            className="btn-civic w-full rounded-xl border border-[#1E293B] bg-[#FACC15] py-2.5 text-xs font-extrabold text-[#1E293B] hover:brightness-105 min-h-[44px]"
+          >
+            Continue
+          </button>
         </div>
       )}
 

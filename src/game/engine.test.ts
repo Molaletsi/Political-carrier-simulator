@@ -77,6 +77,16 @@ import {
   deployCampaignCar,
   distributeCampaignFliers,
   generateLocalPartyRivals,
+  getEffectiveCampaignTier,
+  getVisibleLocalRivals,
+  startCampaignForTier,
+  buildRankScopedNeedsForState,
+  addressRankScopedNeed,
+  evaluateCongressRoleOdds,
+  getActiveContestStandings,
+  getActiveContestTier,
+  getActiveNominationOffice,
+  withdrawActiveNomination,
   runAnnualSabotageTick,
   resolveTenderStrike,
   takeTenderBackedLoan,
@@ -118,17 +128,24 @@ import {
   HOUSING_CATALOG,
   NO_HOME_CHILD_NOTICE,
   buyHousingProperty,
+  PARTY_MEMBERSHIP_REQUIREMENTS,
+  canEnterGeneralElectionNow,
   canHaveChildNow,
   canUpgradeHomeSecurityNow,
   getActiveOfficialResidence,
+  getCitizensPool,
   getCurrentResidenceSummary,
   getEffectivePersonalProtectionPct,
+  getGeneralElectionWindowStatus,
   getHousingBillingSummary,
+  getPoliticiansPool,
   getPrimaryOwnedHousingSpec,
   getPrivateHomeRentalIncome,
   getTenantInfoForHouse,
   getUnusedLifestyleAssetSpecs,
+  isRestrictedFromRomance,
   moveBackToFamilyYard,
+  rotatePeoplePoolsHalfYear,
   getActiveLoans,
   getLoanRiskStatus,
   paySpecificLoan,
@@ -1820,20 +1837,30 @@ test('multi-course education + Dr. prefix, rotating job vacancies, party members
   assert.equal(hiredRes.hired, true);
   assert.ok(hiredRes.state.job !== null);
 
-  // 3. Party Membership Application Gate
+  // 3. Party Membership Application Gate (strict 5-gate qualified applicant)
   assert.equal(isPartyMember(s, 'BNF'), false);
-  const baseOdds = evaluatePartyMembershipChance(s, 'BNF').chance;
+  const qualifiedApplicant = {
+    ...s,
+    actionPoints: 3,
+    influence: 30,
+    following: 450,
+    degree: 'economics' as const,
+    criminalRecord: [],
+    crimeHeat: 0,
+    sponsoredParties: { ...s.sponsoredParties, BNF: 6000 },
+  };
+  const baseOdds = evaluatePartyMembershipChance(qualifiedApplicant, 'BNF').chance;
   const sponsoredOdds = evaluatePartyMembershipChance(
-    { ...s, sponsoredParties: { ...s.sponsoredParties, BNF: 60000 } },
+    { ...qualifiedApplicant, sponsoredParties: { ...qualifiedApplicant.sponsoredParties, BNF: 60000 } },
     'BNF'
   ).chance;
   assert.ok(sponsoredOdds > baseOdds);
 
-  const deferred = applyForPartyMembership({ ...s, actionPoints: 3 }, 'BNF', fixedRng(0.99));
+  const deferred = applyForPartyMembership(qualifiedApplicant, 'BNF', fixedRng(0.99));
   assert.equal(deferred.accepted, false);
   assert.equal(deferred.state.membershipCooldownUntilYear.BNF, s.year + 1);
 
-  const approved = applyForPartyMembership({ ...s, actionPoints: 3 }, 'BNF', fixedRng(0.01));
+  const approved = applyForPartyMembership(qualifiedApplicant, 'BNF', fixedRng(0.01));
   assert.equal(approved.accepted, true);
   assert.equal(approved.state.playerPartyId, 'BNF');
   assert.equal(isPartyMember(approved.state, 'BNF'), true);
@@ -4192,6 +4219,597 @@ test('45. Independent Candidate Limits, Ward Campaign Engine & Tough Primaries w
   );
   assert.equal(switchedOut.leadershipSabotage, null);
 });
+
+test('46. Stage-Gated Rival Display & Rank-Scoped Needs (Territory + Party HQ)', () => {
+  // 1. Fresh state starts at VDC stage with ONLY VDC rivals visible
+  let s = createInitialGameState({
+    playerName: 'Lesego Stage',
+    countryId: 'kalahari',
+    route: 'ruling',
+    partyId: 'BDP',
+    rng: fixedRng(0.37),
+  });
+  assert.equal(getEffectiveCampaignTier(s), 'vdc');
+  const initialRivals = getVisibleLocalRivals(s);
+  assert.ok(initialRivals.length >= 2);
+  assert.ok(initialRivals.every((r) => r.officeTier === 'vdc'));
+  assert.equal(getVisibleLocalRivals(s, 'councillor').length, 0);
+  assert.equal(getVisibleLocalRivals(s, 'mp').length, 0);
+
+  // Even after winning VDC (office 1), Ward Councillor rivals stay hidden until campaigning starts
+  const vdcWon: typeof s = { ...s, office: 1 };
+  assert.equal(getEffectiveCampaignTier(vdcWon), 'vdc');
+  assert.equal(getVisibleLocalRivals(vdcWon, 'councillor').length, 0);
+
+  // 2. Starting Ward Councillor campaign unlocks Ward rivals while keeping VDC rivals intact
+  const wcUnlocked = startCampaignForTier(vdcWon, 'councillor', fixedRng(0.41));
+  assert.equal(wcUnlocked.unlockedNew, true);
+  s = wcUnlocked.state;
+  assert.equal(getEffectiveCampaignTier(s), 'councillor');
+  const wcRivals = getVisibleLocalRivals(s, 'councillor');
+  assert.ok(wcRivals.length >= 2);
+  assert.ok(getVisibleLocalRivals(s, 'vdc').length >= 2, 'VDC background rivals must remain visible');
+  assert.equal(getVisibleLocalRivals(s, 'mp').length, 0, 'MP rivals must stay hidden');
+
+  // Primary ballot must select strictly SAME-PARTY candidates (never opposing parties!)
+  const wcPrimaryState = launchSeatPrimary({ ...s, bankBalance: 200000 }, 2, fixedRng(0.5));
+  assert.equal(wcPrimaryState.activeModal.type, 'primary_election');
+  if (wcPrimaryState.activeModal.type === 'primary_election') {
+    const prim = wcPrimaryState.activeModal.primary;
+    assert.equal(prim.partyId, s.playerPartyId);
+    assert.equal(prim.levelLabel, 'Ward (Council)');
+    assert.ok(prim.candidates.every((c) => c.partyId === s.playerPartyId));
+    assert.ok(
+      !wcRivals.some((r) => r.name === prim.incumbentName),
+      'Opposing party rivals must NOT compete inside an internal party primary'
+    );
+  }
+
+  // 3. Starting MP campaign unlocks MP rivals in BOTH Territory & Party HQ -> Primaries
+  const mpUnlocked = startCampaignForTier(s, 'mp', fixedRng(0.47));
+  assert.equal(mpUnlocked.unlockedNew, true);
+  s = mpUnlocked.state;
+  const mpRivals = getVisibleLocalRivals(s, 'mp');
+  assert.ok(mpRivals.length >= 2);
+  const mpPrimaryState = launchSeatPrimary({ ...s, office: 2, bankBalance: 350000 }, 3, fixedRng(0.5));
+  assert.equal(mpPrimaryState.activeModal.type, 'primary_election');
+  if (mpPrimaryState.activeModal.type === 'primary_election') {
+    const prim = mpPrimaryState.activeModal.primary;
+    assert.equal(prim.partyId, s.playerPartyId);
+    assert.equal(prim.levelLabel, 'Constituency (Parliamentary)');
+    assert.ok(prim.candidates.every((c) => c.partyId === s.playerPartyId));
+    assert.ok(
+      !mpRivals.some((r) => r.name === prim.incumbentName),
+      'Opposing party MP rivals must NOT compete inside an internal party primary'
+    );
+  }
+
+  // 4. Rank-scoped needs match each political office
+  const vdcNeeds = buildRankScopedNeedsForState({ ...s, office: 1 });
+  assert.ok(vdcNeeds.length >= 4 && vdcNeeds.every((n) => n.scope === 'community'));
+  assert.ok(vdcNeeds.some((n) => n.title.toLowerCase().includes('borehole')));
+
+  const wcNeeds = buildRankScopedNeedsForState({ ...s, office: 2 });
+  assert.ok(wcNeeds.length >= 4 && wcNeeds.every((n) => n.scope === 'ward'));
+  assert.ok(wcNeeds.some((n) => n.title.toLowerCase().includes('feeder roads')));
+
+  const mpNeeds = buildRankScopedNeedsForState({ ...s, office: 3 });
+  assert.ok(mpNeeds.some((n) => n.scope === 'constituency'));
+  assert.ok(mpNeeds.some((n) => n.scope === 'national'));
+  assert.ok(mpNeeds.some((n) => n.title.toLowerCase().includes('inflation')));
+
+  const presNeeds = buildRankScopedNeedsForState({ ...s, office: 6, route: 'ruling' });
+  assert.ok(presNeeds.some((n) => n.scope === 'national' && (n.costTreasuryM ?? 0) > 0));
+  assert.ok(presNeeds.some((n) => n.scope === 'constituency'));
+
+  // 5. Addressing needs deducts AP/cash or Treasury and updates live indicators
+  const vdcFunded: typeof s = { ...s, office: 1, actionPoints: 3, bankBalance: 50000 };
+  const addVdc = addressRankScopedNeed(vdcFunded, 'need_vdc_water');
+  assert.equal(addVdc.ok, true);
+  assert.equal(addVdc.state.actionPoints, 2);
+  assert.ok(addVdc.state.homeWardTrust > vdcFunded.homeWardTrust);
+  assert.ok(addVdc.state.bankStatement?.some((entry) => entry.note.includes('Borehole')));
+
+  const presState: typeof s = {
+    ...s,
+    office: 6,
+    route: 'ruling',
+    actionPoints: 3,
+    stateMetrics: { ...s.stateMetrics, treasury: 500, inflationRate: 12.0 },
+  };
+  const addNat = addressRankScopedNeed(presState, 'need_nat_inflation');
+  assert.equal(addNat.ok, true);
+  assert.ok(addNat.state.stateMetrics.inflationRate < 12.0);
+  assert.ok(addNat.state.stateMetrics.treasury < 500);
+});
+
+test('47. True Same-Party Primaries, Nomination Fee Payers & Population-Scaled Thresholds', () => {
+  // 1. Every ward has explicit population consistent with home settlement population
+  const base = createInitialGameState({
+    playerName: 'Kabo Nominee',
+    countryId: 'kalahari',
+    homeVillageId: 's_serowe',
+    partyId: 'BDP',
+    rng: fixedRng(0.42),
+  });
+  const homeSettlement = base.settlements.find((s) => s.id === 's_serowe');
+  assert.ok(homeSettlement && homeSettlement.population > 0);
+  assert.ok(base.wards.every((w) => w.population > 0 && w.voters > 0));
+  const wardPopSum = base.wards.reduce((sum, w) => sum + w.population, 0);
+  assert.equal(wardPopSum, homeSettlement!.population);
+
+  // 2. Party Member: nomination fee paid by PARTY treasury, NOT personal bank
+  const partyBeforeBank = 50000;
+  const partyBeforeTreasury = base.partyAssets.BDP.partyTreasury;
+  const partyState = { ...base, office: 1 as const, bankBalance: partyBeforeBank };
+  const partyPreview = createElectionPreview(partyState, 2, fixedRng(0.3));
+  assert.equal(partyPreview.nominationFeePayer, 'party');
+  assert.equal(partyPreview.isPrimary, false);
+  assert.ok((partyPreview.areaPopulation ?? 0) > 0);
+  const afterPartyElection = resolveElection(partyState, partyPreview, 'honest', fixedRng(0.99));
+  assert.equal(afterPartyElection.bankBalance, partyBeforeBank, 'Party member personal bank must NOT pay nomination fee');
+  assert.ok(
+    afterPartyElection.partyAssets.BDP.partyTreasury < partyBeforeTreasury ||
+      afterPartyElection.partyAssets.BDP.partyDebt > base.partyAssets.BDP.partyDebt,
+    'Party treasury/debt must cover nomination fee'
+  );
+  assert.ok(afterPartyElection.logs.some((l) => l.detail.includes('covered by BDP party treasury')));
+
+  // 3. Independent Candidate: bypasses primaries & pays nomination fee personally (recorded in Bank Statement)
+  const indBase = createInitialGameState({
+    playerName: 'Mpho Independent',
+    countryId: 'kalahari',
+    homeVillageId: 's_maun',
+    partyId: 'IND',
+    rng: fixedRng(0.42),
+  });
+  assert.equal(shouldTriggerPrimary(indBase, 1), false);
+  assert.equal(shouldTriggerPrimary(indBase, 2), false);
+  assert.equal(shouldTriggerPrimary(indBase, 3), false);
+
+  // Blocked when personal bank cannot cover nomination fee
+  const brokeInd = { ...indBase, bankBalance: 100 };
+  const indPreview = createElectionPreview(indBase, 2, fixedRng(0.3));
+  assert.equal(indPreview.nominationFeePayer, 'player');
+  const blockedInd = resolveElection(brokeInd, indPreview, 'honest', fixedRng(0.5));
+  assert.equal(blockedInd.bankBalance, 100);
+  assert.ok(blockedInd.logs.some((l) => l.headline.includes('Insufficient Funds')));
+
+  // Succeeds when affordable and logs exact ledger debit
+  const fundedInd = { ...indBase, bankBalance: 50000 };
+  const paidInd = resolveElection(fundedInd, indPreview, 'honest', fixedRng(0.99));
+  assert.equal(paidInd.bankBalance, 50000 - (indPreview.nominationFee ?? indPreview.cost));
+  assert.ok(
+    paidInd.bankStatement?.some(
+      (entry) =>
+        entry.category === 'political' &&
+        entry.type === 'outflow' &&
+        entry.note.includes('General Election Nomination Fee')
+    )
+  );
+
+  // 4. Population-scaled follower & influence thresholds punish fresh newcomers in primaries & general elections
+  const newcomer = { ...base, following: 40, influence: 5, stats: { ...base.stats, loyalty: 30, approval: 35 } };
+  const veteran = { ...base, following: 45000, influence: 82, stats: { ...base.stats, loyalty: 88, approval: 82 } };
+  const newPrimary = createPrimaryElection(newcomer, 2, fixedRng(0.4));
+  const vetPrimary = createPrimaryElection(veteran, 2, fixedRng(0.4));
+  assert.ok(newPrimary.candidates.every((c) => c.partyId === 'BDP' && (c.intraPartyFollowers ?? 0) > 0 && (c.partyStanding ?? 0) > 0));
+  assert.ok(vetPrimary.playerSharePct > newPrimary.playerSharePct, 'Veteran with higher party followers/standing must lead primary odds');
+
+  const genPrevNew = createElectionPreview(newcomer, 2, fixedRng(0.3));
+  const genPrevVet = createElectionPreview(veteran, 2, fixedRng(0.3));
+  assert.ok(
+    computeElectionWinOdds(veteran, genPrevVet, 'honest') >
+      computeElectionWinOdds(newcomer, genPrevNew, 'honest'),
+    'Veteran with higher followers & influence must strongly outpace newcomer'
+  );
+  assert.ok(computeElectionWinOdds(newcomer, genPrevNew, 'honest') < 30, 'Fresh newcomer should not be favored');
+});
+
+test('48. Strict Citizens & Politicians Separation: Zero Overlap, Romance Block & Independent Aging/Heir Wipe', () => {
+  let state = createInitialGameState({
+    playerName: 'TwoPool Tester',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.41),
+  });
+  state = {
+    ...state,
+    bankBalance: 600000,
+    actionPoints: 10,
+    ownedAssets: ['asset_suv'],
+    ownedHousingIds: ['house_mansion'],
+    popularityScore: 88,
+    children: [{ id: 'heir_tp', name: 'Palesa TwoPool', age: 22, gender: 'Daughter' as const, smarts: 74, isHeir: true }],
+  };
+
+  // 1. Disjoint arrays, zero overlapping IDs, zero shared object references, explicit roleType flags
+  const citizens = getCitizensPool(state);
+  const politicians = getPoliticiansPool(state);
+  assert.ok(citizens.length >= 40);
+  assert.ok(politicians.length >= 18);
+  assert.ok(citizens.every((c) => c.roleType === 'citizen' && c.directoryCategory === 'citizen'));
+  assert.ok(politicians.every((p) => p.roleType === 'politician' && p.directoryCategory === 'politician'));
+
+  const polIds = new Set(politicians.map((p) => p.id));
+  const polRefs = new Set<object>(politicians);
+  assert.ok(citizens.every((c) => !polIds.has(c.id)), 'citizens[] and politicians[] must have zero overlapping IDs');
+  assert.ok(citizens.every((c) => !polRefs.has(c)), 'citizens[] and politicians[] must share zero object references');
+
+  // 2. Local rivals & primary contenders NEVER draw from citizens[]
+  const wcState = startCampaignForTier(state, 'councillor', fixedRng(0.35)).state;
+  const citizenIds = new Set(getCitizensPool(wcState).map((c) => c.id));
+  const citizenNames = new Set(getCitizensPool(wcState).map((c) => c.name.trim().toLowerCase()));
+  const rivals = wcState.wardCampaign?.localRivals ?? [];
+  assert.ok(rivals.length >= 2);
+  assert.ok(
+    rivals.every(
+      (r) => (!r.sourcePersonId || !citizenIds.has(r.sourcePersonId)) && !citizenNames.has(r.name.trim().toLowerCase())
+    ),
+    'Local rivals must NEVER come from citizens[]'
+  );
+  const primary = createPrimaryElection(wcState, 2, fixedRng(0.45));
+  assert.ok(
+    primary.candidates
+      .filter((c) => c.id !== 'player')
+      .every((c) => !citizenIds.has(c.id) && !citizenNames.has(c.name.trim().toLowerCase())),
+    'Primary contenders must NEVER come from citizens[]'
+  );
+
+  // 3. Romance/dating/proposing strictly BLOCKED for politicians, rivals, and party leadership
+  const targetPol = politicians[0];
+  assert.equal(isRestrictedFromRomance(wcState, targetPol).blocked, true);
+  assert.equal(dateSocialNpc(wcState, targetPol.id, 'ask_out', fixedRng(0.05)).accepted, false);
+  assert.equal(dateSocialNpc(wcState, targetPol.id, 'buy_gift', fixedRng(0.05)).ok, false);
+  assert.equal(dateSocialNpc(wcState, targetPol.id, 'propose', fixedRng(0.05)).ok, false);
+
+  // Even if a citizen shares a name with a named rival or party leader, romance guard blocks them
+  const spoofedRival = {
+    ...citizens[0],
+    name: rivals[0].name,
+  };
+  const spoofedState = {
+    ...wcState,
+    citizens: [spoofedRival, ...citizens.slice(1)],
+  };
+  assert.equal(isRestrictedFromRomance(spoofedState, spoofedRival).blocked, true);
+  assert.equal(dateSocialNpc(spoofedState, spoofedRival.id, 'ask_out', fixedRng(0.05)).ok, false);
+
+  // 4. Allies & political networking still work on politicians separately
+  const hiredPol = hireSocialNpc(wcState, targetPol.id, 'aide');
+  assert.equal(hiredPol.ok, true);
+  assert.ok(getPoliticiansPool(hiredPol.state).some((p) => p.id === targetPol.id && p.isAlly));
+  assert.equal(getCitizensPool(hiredPol.state).some((c) => c.id === targetPol.id), false);
+
+  // 5. Everyday citizen dating & marrySpouse stay strictly inside citizens[]
+  const married = marrySpouse(wcState, fixedRng(0.15));
+  assert.ok(married.spouse);
+  const spouseName = married.spouse!.name.trim().toLowerCase();
+  assert.equal(
+    politicians.some((p) => p.name.trim().toLowerCase() === spouseName),
+    false,
+    'marrySpouse must NEVER marry a politician'
+  );
+  assert.equal(
+    rivals.some((r) => r.name.trim().toLowerCase() === spouseName),
+    false,
+    'marrySpouse must NEVER marry a rival'
+  );
+
+  // 6. Independent rotation keeps both pools disjoint with roleType preserved
+  const rotatedPools = rotatePeoplePoolsHalfYear(hiredPol.state, fixedRng(0.55));
+  const rotPolIds = new Set(rotatedPools.politicians.map((p) => p.id));
+  assert.ok(rotatedPools.citizens.every((c) => c.roleType === 'citizen' && !rotPolIds.has(c.id)));
+  assert.ok(rotatedPools.politicians.every((p) => p.roleType === 'politician'));
+  assert.ok(rotatedPools.politicians.some((p) => p.id === targetPol.id && p.isAlly));
+
+  // 7. Death & Heir succession wipes Allies across BOTH citizens[] and politicians[]
+  const dead = triggerDeath(hiredPol.state, 'Old age', fixedRng(0.5));
+  assert.equal(getCitizensPool(dead).filter((p) => p.isAlly).length, 0);
+  assert.equal(getPoliticiansPool(dead).filter((p) => p.isAlly).length, 0);
+
+  const heir = continueAsHeir(dead, fixedRng(0.5));
+  assert.equal(getCitizensPool(heir).filter((p) => p.isAlly).length, 0);
+  assert.equal(getPoliticiansPool(heir).filter((p) => p.isAlly).length, 0);
+  assert.ok(Math.max(...getCitizensPool(heir).map((c) => c.age)) <= 72);
+  assert.ok(Math.max(...getPoliticiansPool(heir).map((p) => p.age)) <= 60);
+});
+
+test('49. Stricter 5-Gate Party HQ Membership, Open-Window Primaries vs Cycle-Gated General Elections & Nomination Forfeiture', () => {
+  const base = createInitialGameState({
+    playerName: 'Gatekeeper Tester',
+    countryId: 'kalahari',
+    partyId: 'IND',
+    rng: fixedRng(0.42),
+  });
+
+  // 1. Fresh citizen fails ALL/most of the 4 Party HQ gates and cannot join even with lucky RNG
+  const freshEval = evaluatePartyMembershipChance(base, 'BDP');
+  assert.equal(freshEval.eligible, false);
+  assert.equal(freshEval.checks.length, 4);
+  const blockedFresh = applyForPartyMembership({ ...base, actionPoints: 3 }, 'BDP', fixedRng(0.01));
+  assert.equal(blockedFresh.accepted, false);
+  assert.equal(isPartyMember(blockedFresh.state, 'BDP'), false);
+
+  // Check each prerequisite individually blocks membership
+  const qualified = {
+    ...base,
+    actionPoints: 3,
+    influence: PARTY_MEMBERSHIP_REQUIREMENTS.minInfluence + 5,
+    following: PARTY_MEMBERSHIP_REQUIREMENTS.minFollowers + 100,
+    criminalRecord: [],
+    crimeHeat: 0,
+    sealedIndictments: 0,
+    sponsoredParties: {
+      ...base.sponsoredParties,
+      BDP: PARTY_MEMBERSHIP_REQUIREMENTS.minDonationsAndSponsorships,
+    },
+  };
+  assert.equal(evaluatePartyMembershipChance(qualified, 'BDP').eligible, true);
+  assert.equal(evaluatePartyMembershipChance({ ...qualified, influence: 5 }, 'BDP').eligible, false);
+  assert.equal(
+    evaluatePartyMembershipChance(
+      { ...qualified, sponsoredParties: { ...qualified.sponsoredParties, BDP: 0 } },
+      'BDP'
+    ).eligible,
+    false
+  );
+  assert.equal(evaluatePartyMembershipChance({ ...qualified, crimeHeat: 60 }, 'BDP').eligible, false);
+  assert.equal(evaluatePartyMembershipChance({ ...qualified, following: 10 }, 'BDP').eligible, false);
+
+  // Qualifying via Bank Statement donation/sponsorship ledger entry also satisfies Donations gate
+  const ledgerQualified = {
+    ...qualified,
+    sponsoredParties: { ...qualified.sponsoredParties, BDP: 0 },
+    bankStatement: [
+      {
+        id: 'tx_don_1',
+        year: base.year,
+        halfYear: 0 as const,
+        category: 'political',
+        type: 'outflow' as const,
+        amount: 6000,
+        balanceAfter: 10000,
+        note: 'Community borehole donation (-P6,000)',
+      },
+    ],
+  };
+  assert.equal(evaluatePartyMembershipChance(ledgerQualified, 'BDP').eligible, true);
+
+  // Qualified applicant passes membership vetting
+  const joined = applyForPartyMembership(qualified, 'BDP', fixedRng(0.01));
+  assert.equal(joined.accepted, true);
+  assert.equal(isPartyMember(joined.state, 'BDP'), true);
+
+  // 2. Open-window primaries work BEFORE the General Election year, while General Elections stay locked until cycle year
+  const memberPreCycle = {
+    ...joined.state,
+    year: 2028,
+    nextGeneralElectionYear: 2034,
+    office: 1 as const,
+  };
+  assert.equal(getGeneralElectionWindowStatus(memberPreCycle).isOpen, false);
+  assert.equal(canEnterGeneralElectionNow(memberPreCycle, 2).allowed, false);
+
+  // Primary can still be contested anytime in 2028!
+  assert.equal(shouldTriggerPrimary(memberPreCycle, 2), true);
+  const primObj = createPrimaryElection(memberPreCycle, 2, fixedRng(0.4));
+  const wonPrimaryState = resolvePrimaryBallot(
+    memberPreCycle,
+    {
+      ...primObj,
+      candidates: primObj.candidates.map((c) => ({ ...c, strength: c.isPlayer ? 99 : 5 })),
+    },
+    fixedRng(0.5)
+  );
+  assert.equal(wonPrimaryState.primaryWonForOffice, 2);
+  assert.ok(wonPrimaryState.primaryNominationSeat);
+  assert.equal(wonPrimaryState.primaryNominationSeat!.office, 2);
+  assert.equal(wonPrimaryState.primaryNominationSeat!.partyId, 'BDP');
+
+  // Ticket persists across non-election year into the 2034 General Election window
+  const carriedState = { ...wonPrimaryState, year: 2034 };
+  assert.equal(getGeneralElectionWindowStatus(carriedState).isOpen, true);
+  assert.equal(canEnterGeneralElectionNow(carriedState, 2).allowed, true);
+
+  // 3. Losing the General Election FORFEITS primaryNominationSeat and forces re-contesting a fresh primary!
+  const preview = createElectionPreview(carriedState, 2, fixedRng(0.3));
+  const afterLoss = resolveElection(carriedState, preview, 'honest', fixedRng(0.99));
+  assert.equal(afterLoss.office, 1);
+  assert.equal(afterLoss.primaryWonForOffice, null, 'Lost General Election must clear primaryWonForOffice');
+  assert.equal(afterLoss.primaryNominationSeat, null, 'Lost General Election must forfeit primaryNominationSeat');
+  assert.equal(shouldTriggerPrimary(afterLoss, 2), true, 'Must re-contest primary after losing General Election');
+  assert.equal(canEnterGeneralElectionNow(afterLoss, 2).allowed, false, 'Cannot re-enter General Ballot without winning a fresh primary');
+  assert.ok(afterLoss.logs.some((l) => l.detail.includes('Nomination forfeited')));
+});
+
+test('50. Player % Standings, Strict Contest-Tier Filter, Deterministic Highest-% Wins, General Election Breakdown, Tough Congress Odds & Single Nomination Lock', () => {
+  let s = createInitialGameState({
+    playerName: 'Mpho Kgosi',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.41),
+  });
+  s = {
+    ...s,
+    year: 2034,
+    nextGeneralElectionYear: 2034,
+    enteredPolitics: true,
+    partyMemberships: { ...s.partyMemberships, BDP: 'member' },
+    actionPoints: 5,
+    bankBalance: 250000,
+    following: 3500,
+    influence: 55,
+    stats: { ...s.stats, loyalty: 85, approval: 64 },
+  };
+  // Unlock councillor & mp tiers so mixed rivals exist in wardCampaign.localRivals
+  s = startCampaignForTier(s, 'mp', fixedRng(0.35)).state;
+
+  // 1. Player % appears alongside rivals & sorted strictly highest % first
+  const mpStandings = getActiveContestStandings(s, 'mp');
+  assert.ok(mpStandings.some((r) => r.isPlayer && r.name === s.playerName));
+  assert.ok(mpStandings.every((r) => r.officeTier === 'mp'), 'Standings must strictly include only MP tier');
+  for (let i = 1; i < mpStandings.length; i++) {
+    assert.ok(mpStandings[i - 1].supportPct >= mpStandings[i].supportPct, 'Standings must be sorted highest % first');
+  }
+  assert.equal(
+    mpStandings.reduce((acc, r) => acc + r.supportPct, 0),
+    100,
+    'Normalized contest standings must sum to 100%'
+  );
+
+  // 2. Strict contest-tier filter when nominated for VDC (never mixes Councillor or MP rivals!)
+  const vdcNomState = {
+    ...s,
+    primaryWonForOffice: 1 as const,
+    primaryNominationSeat: {
+      office: 1 as const,
+      partyId: 'BDP' as const,
+      areaName: s.homeWard,
+      levelLabel: 'Ward (Council)' as const,
+      wonYear: 2034,
+    },
+  };
+  assert.equal(getActiveNominationOffice(vdcNomState), 1);
+  assert.equal(getActiveContestTier(vdcNomState), 'vdc');
+  const vdcStrict = getActiveContestStandings(vdcNomState);
+  assert.ok(vdcStrict.some((r) => r.isPlayer));
+  assert.ok(vdcStrict.every((r) => r.officeTier === 'vdc'), 'VDC nomination must show ONLY VDC rivals');
+
+  // 3. Single Active Nomination Lock blocks contesting Councillor & MP while nominated for VDC/Councillor
+  const wcNomState = {
+    ...s,
+    primaryWonForOffice: 2 as const,
+    primaryNominationSeat: {
+      office: 2 as const,
+      partyId: 'BDP' as const,
+      areaName: s.homeWard,
+      levelLabel: 'Ward (Council)' as const,
+      wonYear: 2034,
+    },
+  };
+  assert.equal(canEnterGeneralElectionNow(wcNomState, 1).allowed, false);
+  assert.equal(canEnterGeneralElectionNow(wcNomState, 3).allowed, false);
+  assert.equal(canEnterGeneralElectionNow(wcNomState, 2).allowed, true);
+  const blockedMpPrimary = launchSeatPrimary(wcNomState, 3, fixedRng(0.5));
+  assert.notEqual(blockedMpPrimary.activeModal.type, 'primary_election');
+  assert.ok(blockedMpPrimary.logs[0].headline.includes('Nomination Locked'));
+
+  // Withdrawing cleanly unlocks other offices
+  const withdrawn = withdrawActiveNomination(wcNomState);
+  assert.equal(withdrawn.ok, true);
+  assert.equal(getActiveNominationOffice(withdrawn.state), null);
+  assert.equal(canEnterGeneralElectionNow(withdrawn.state, 1).allowed, true);
+
+  // 4. Deterministic Highest-%-Wins + General Election Performance Breakdown modal & Chronicle
+  const winPreview = createElectionPreview(vdcNomState, 1, fixedRng(0.3));
+  const afterWin = resolveElection(vdcNomState, winPreview, 'honest', fixedRng(0.01));
+  assert.equal(afterWin.activeModal.type, 'election_result');
+  if (afterWin.activeModal.type === 'election_result') {
+    const res = afterWin.activeModal.result;
+    assert.equal(res.won, true);
+    assert.equal(res.rows[0].isPlayer, true, 'Highest final % row must be the player when won');
+    assert.equal(res.playerRank, 1);
+    assert.ok(res.rankLabel.includes('Winner'));
+    assert.ok(res.marginPct > 0 && res.marginVotes > 0);
+    assert.equal(
+      res.rows.reduce((sum, r) => sum + (r.votes ?? 0), 0),
+      res.totalVotesCast,
+      'Raw votes must reconcile to totalVotesCast'
+    );
+    assert.ok(res.playerVotes > (res.rows[1]?.votes ?? 0));
+  }
+  assert.ok(
+    afterWin.chronicleArticles?.some((a) => a.headline.includes('Wins VDC Member')),
+    'Chronicle must publish General Election result summary'
+  );
+
+  const lossPreview = createElectionPreview(vdcNomState, 1, fixedRng(0.3));
+  const afterLoss = resolveElection(vdcNomState, lossPreview, 'honest', fixedRng(0.99));
+  assert.equal(afterLoss.activeModal.type, 'election_result');
+  if (afterLoss.activeModal.type === 'election_result') {
+    const res = afterLoss.activeModal.result;
+    assert.equal(res.won, false);
+    assert.equal(res.rows[0].isPlayer, false, 'Highest final % row must be the winning rival when lost');
+    assert.ok(res.playerRank >= 2);
+    assert.ok(res.marginPct < 0 && res.marginVotes < 0);
+    assert.ok((res.rows[0].votes ?? 0) > res.playerVotes);
+  }
+
+  // 5. Primary ballot deterministically sorts highest votes first and aligns won === sorted[0].isPlayer
+  const prim = createPrimaryElection(s, 2, fixedRng(0.4));
+  const resolvedPrim = resolvePrimaryBallot(
+    s,
+    {
+      ...prim,
+      candidates: prim.candidates.map((c) => ({ ...c, strength: c.isPlayer ? 88 : 18 })),
+    },
+    fixedRng(0.5)
+  );
+  assert.equal(resolvedPrim.activeModal.type, 'primary_election');
+  if (resolvedPrim.activeModal.type === 'primary_election') {
+    const p = resolvedPrim.activeModal.primary;
+    assert.equal(p.won, true);
+    assert.equal(p.candidates[0].isPlayer, true);
+    assert.ok(p.candidates[0].votes >= p.candidates[1].votes);
+  }
+
+  // 6. National General Election Tally attaches playerPerformance
+  const tally = createGeneralElectionTally(wcNomState, fixedRng(0.4));
+  assert.ok(tally.playerPerformance);
+  assert.equal(tally.playerPerformance!.rows[0].isPlayer, tally.playerPerformance!.won);
+
+  // 7. Tougher Elective Party Congress odds for newcomers vs seasoned donors/veterans
+  const newcomer = {
+    ...s,
+    office: 3 as const,
+    partyMembershipYears: 1,
+    following: 600,
+    influence: 35,
+    sponsoredParties: { ...s.sponsoredParties, BDP: 0 },
+    stats: { ...s.stats, loyalty: 68 },
+  };
+  const veteran = {
+    ...s,
+    office: 3 as const,
+    partyMembershipYears: 10,
+    following: 32000,
+    influence: 90,
+    sponsoredParties: { ...s.sponsoredParties, BDP: 120000 },
+    stats: { ...s.stats, loyalty: 95 },
+  };
+  const newcomerOdds = evaluateCongressRoleOdds(newcomer, 'leader');
+  const veteranOdds = evaluateCongressRoleOdds(veteran, 'leader');
+  assert.equal(newcomerOdds.isNewcomer, true);
+  assert.ok(
+    newcomerOdds.difficulty === 'Longshot' || newcomerOdds.difficulty === 'Tough Uphill',
+    `Newcomer Party President bid should be hard, got ${newcomerOdds.difficulty}`
+  );
+  assert.ok(
+    veteranOdds.winChancePct > newcomerOdds.winChancePct + 20,
+    `Veteran (${veteranOdds.winChancePct}%) should have much better Congress odds than newcomer (${newcomerOdds.winChancePct}%)`
+  );
+  assert.ok(veteranOdds.playerStrength > newcomerOdds.playerStrength);
+
+  // Immediate trust penalty stays enforced when launching Congress primary
+  const congressLaunch = launchPartyRolePrimary(veteran, 'leader', fixedRng(0.5));
+  assert.equal(congressLaunch.ok, true);
+  assert.ok(congressLaunch.state.stats.loyalty < veteran.stats.loyalty);
+});
+
+test('51. Grassroots Fundraiser Dinner Flop & Debt Risk', () => {
+  const base = createInitialGameState({
+    playerName: 'Fundraiser Tester',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.1), // triggers flop rng (< 0.28)
+  });
+  const stateWithAP = { ...base, actionPoints: 5, bankBalance: 5000, bankDebt: 0 };
+  const afterFlop = performAction(stateWithAP, 'grassroots_fundraiser', fixedRng(0.1));
+  assert.ok((afterFlop.bankStatement ?? []).some((s) => s?.note?.includes('Fundraiser Dinner Flop')));
+  assert.ok((afterFlop.logs ?? []).some((l) => l?.headline?.includes('Fundraiser Dinner Flopped')));
+});
+
 
 
 

@@ -8,7 +8,13 @@ import {
   RUMOR_HANDLES,
 } from './constants';
 import { publishChronicleArticle } from './chronicleSystem';
-import { computeCampaignEffortBonus } from './wardCampaign';
+import {
+  computeCampaignEffortBonus,
+  computePopulationElectionThresholds,
+  getActiveNominationOffice,
+  resolveCampaignTierForOffice,
+  startCampaignForTier,
+} from './wardCampaign';
 import type {
   GameState,
   LifeLogEntry,
@@ -611,6 +617,181 @@ function awardPartyRoleWin(
   );
 }
 
+export interface CongressRoleOdds {
+  role: PartyStructureRoleId;
+  title: string;
+  difficulty: 'Longshot' | 'Tough Uphill' | 'Competitive' | 'Favored';
+  winChancePct: number;
+  playerStrength: number;
+  incumbentStrength: number;
+  incumbentName: string;
+  immediateTrustDrop: number;
+  immediateEldersDrop: number;
+  loyaltyAfterChallenge: number;
+  eldersAfterChallenge: number;
+  isNewcomer: boolean;
+  donationsTotal: number;
+  factors: { label: string; score: number; max: number; note: string }[];
+}
+
+function getPlayerPartyDonationsTotal(state: GameState): number {
+  const sponsored = Math.max(0, state.sponsoredParties?.[state.playerPartyId] ?? 0);
+  const ledgerSum = (state.bankStatement ?? []).reduce((sum, tx) => {
+    if (tx.type !== 'outflow') return sum;
+    const noteLower = (tx.note ?? '').toLowerCase();
+    const isPartyDonation =
+      noteLower.includes('donat') ||
+      noteLower.includes('sponsor') ||
+      noteLower.includes(state.playerPartyId.toLowerCase());
+    return tx.category === 'political' && isPartyDonation ? sum + tx.amount : sum;
+  }, 0);
+  return Math.max(sponsored, Math.round(ledgerSum));
+}
+
+/**
+ * Evaluates realistic Elective Party Congress odds for a given role.
+ * Heavily weights intra-party tenure/seniority, party followers, trust/loyalty,
+ * prior party donations, and entrenched incumbent backing so newcomers cannot
+ * easily sweep senior roles.
+ */
+export function evaluateCongressRoleOdds(
+  state: GameState,
+  role: PartyStructureRoleId
+): CongressRoleOdds {
+  const req = PARTY_ROLE_REQUIREMENTS.find((r) => r.role === role) ?? PARTY_ROLE_REQUIREMENTS[0];
+  const slots = state.partyStructures[state.playerPartyId] ?? [];
+  const incumbentSlot = slots.find((s) => s.role === role);
+  const incumbentName = incumbentSlot?.holderName ?? 'Incumbent Holder';
+
+  const isTopTier = role === 'leader' || role === 'vice_president' || role === 'chairman';
+  const playerRoleOrder =
+    PARTY_ROLE_REQUIREMENTS.find((r) => r.role === state.playerPartyRole)?.order ?? 0;
+  const isHigherPosition = req.order > playerRoleOrder;
+
+  const immediateTrustDrop = isTopTier ? 8 : isHigherPosition ? 5 : 3;
+  const immediateEldersDrop = isTopTier ? 6 : isHigherPosition ? 3 : 1;
+  const loyaltyAfterChallenge = clamp(state.stats.loyalty - immediateTrustDrop);
+  const eldersAfterChallenge = clamp((state.eldersGoodwill ?? 35) - immediateEldersDrop);
+
+  const yearsInParty = state.partyMembershipYears ?? 0;
+  const donationsTotal = getPlayerPartyDonationsTotal(state);
+  const followers = Math.max(0, state.following ?? 0);
+  const isNewcomer = yearsInParty < Math.max(2, req.minPartyYears + (isTopTier ? 2 : 0));
+
+  // Weighted components (heavily favors seasoned, loyal, funded party veterans)
+  const tenureScore = Math.min(28, Math.round(yearsInParty * (isTopTier ? 2.6 : 3.2)));
+  const followersTarget = isTopTier ? 20000 : req.order >= 6 ? 8000 : 2500;
+  const followersScore = Math.min(
+    22,
+    Math.round(Math.min(1.5, followers / Math.max(1, followersTarget)) * 16)
+  );
+  const trustScore = Math.min(
+    20,
+    Math.round((loyaltyAfterChallenge / 100) * 16 + (eldersAfterChallenge / 100) * 4)
+  );
+  const donationTarget = isTopTier ? 75000 : req.order >= 6 ? 30000 : 10000;
+  const donationScore = Math.min(
+    18,
+    Math.round(Math.min(1.2, donationsTotal / Math.max(1, donationTarget)) * 15)
+  );
+  const effort = computeCampaignEffortBonus(state.wardCampaign);
+  const sabPenalty =
+    state.leadershipSabotage?.active && state.leadershipSabotage.partyId === state.playerPartyId
+      ? state.leadershipSabotage.backingPenaltyPct
+      : 0;
+  const newcomerPenalty = isNewcomer ? (isTopTier ? 16 : isHigherPosition ? 9 : 4) : 0;
+
+  const rawPlayerStrength =
+    10 +
+    tenureScore +
+    followersScore +
+    trustScore +
+    donationScore +
+    Math.round(state.influence * 0.1) +
+    Math.round((state.primaryBackingBonus ?? 0) * 0.4) +
+    Math.round(effort.primaryStrengthBonus * 0.45) -
+    sabPenalty -
+    newcomerPenalty;
+
+  const playerStrength = Math.max(10, Math.round(rawPlayerStrength));
+
+  // Entrenched incumbent backing scales with role rank + holder loyalty/popularity
+  const holderLoy = incumbentSlot?.loyalty ?? 70;
+  const holderPop = incumbentSlot?.popularity ?? 65;
+  const incumbentBacking =
+    Math.round(holderLoy * 0.22 + holderPop * 0.2) + (isTopTier ? 24 : isHigherPosition ? 12 : 4);
+  const incumbentStrength = Math.max(
+    36,
+    Math.round(req.rivalDifficulty * 0.92 + incumbentBacking)
+  );
+
+  // Share vs incumbent + faction delegate pool (estimated pre-tactics)
+  const factionBaseline = Math.round(req.rivalDifficulty * 0.58 + 10);
+  const ratio = playerStrength / Math.max(1, incumbentStrength);
+  const estimatedWinPct = clamp(
+    Math.round(50 * Math.pow(ratio, 2.05) * (incumbentStrength / Math.max(1, incumbentStrength + factionBaseline * 0.15))),
+    4,
+    88
+  );
+
+  const difficulty: CongressRoleOdds['difficulty'] =
+    estimatedWinPct >= 62
+      ? 'Favored'
+      : estimatedWinPct >= 38
+      ? 'Competitive'
+      : estimatedWinPct >= 20
+      ? 'Tough Uphill'
+      : 'Longshot';
+
+  return {
+    role,
+    title: req.title,
+    difficulty,
+    winChancePct: estimatedWinPct,
+    playerStrength,
+    incumbentStrength,
+    incumbentName,
+    immediateTrustDrop,
+    immediateEldersDrop,
+    loyaltyAfterChallenge,
+    eldersAfterChallenge,
+    isNewcomer,
+    donationsTotal,
+    factors: [
+      {
+        label: 'Tenure / Seniority',
+        score: tenureScore,
+        max: 28,
+        note: `${yearsInParty} yr(s) in party`,
+      },
+      {
+        label: 'Party Followers',
+        score: followersScore,
+        max: 22,
+        note: `${followers.toLocaleString('en-US')} / ${followersTarget.toLocaleString('en-US')}`,
+      },
+      {
+        label: 'Trust & Loyalty',
+        score: trustScore,
+        max: 20,
+        note: `${loyaltyAfterChallenge}% post-challenge Loy`,
+      },
+      {
+        label: 'Prior Donations',
+        score: donationScore,
+        max: 18,
+        note: `${fmt(donationsTotal)} / ${fmt(donationTarget)}`,
+      },
+      {
+        label: 'Incumbent Backing',
+        score: incumbentBacking,
+        max: 55,
+        note: `${incumbentName} (Loy ${holderLoy}% · Pop ${holderPop})`,
+      },
+    ],
+  };
+}
+
 export function launchPartyRolePrimary(
   state: GameState,
   role: PartyStructureRoleId,
@@ -657,41 +838,25 @@ export function launchPartyRolePrimary(
     };
   }
 
-  const slots = state.partyStructures[state.playerPartyId] ?? [];
-  const incumbentSlot = slots.find((s) => s.role === role);
-  const incumbentName = incumbentSlot?.holderName ?? `${pick(FIRST_NAMES, rng)} ${pick(LAST_NAMES, rng)}`;
   const isTopTier = role === 'leader' || role === 'vice_president' || role === 'chairman';
-  const playerRoleOrder =
-    PARTY_ROLE_REQUIREMENTS.find((r) => r.role === state.playerPartyRole)?.order ?? 0;
-  const isHigherPosition = req.order > playerRoleOrder;
+  const odds = evaluateCongressRoleOdds(state, role);
+  const {
+    incumbentName,
+    immediateTrustDrop,
+    immediateEldersDrop,
+    loyaltyAfterChallenge,
+    eldersAfterChallenge,
+    playerStrength,
+    incumbentStrength: baseIncStr,
+  } = odds;
 
-  // Immediate trust/loyalty penalty the moment the player challenges an incumbent
-  const immediateTrustDrop = isTopTier ? 8 : isHigherPosition ? 5 : 3;
-  const immediateEldersDrop = isTopTier ? 6 : isHigherPosition ? 3 : 1;
-  const loyaltyAfterChallenge = clamp(state.stats.loyalty - immediateTrustDrop);
-  const eldersAfterChallenge = clamp((state.eldersGoodwill ?? 35) - immediateEldersDrop);
-
+  const incumbentStrength = Math.round(baseIncStr + Math.floor(rng() * 10));
   const effort = computeCampaignEffortBonus(state.wardCampaign);
   const sabPenalty =
     state.leadershipSabotage?.active && state.leadershipSabotage.partyId === state.playerPartyId
       ? state.leadershipSabotage.backingPenaltyPct
       : 0;
 
-  const playerStrength = Math.max(
-    18,
-    Math.round(
-      24 +
-        loyaltyAfterChallenge * 0.22 +
-        state.influence * 0.18 +
-        state.stats.approval * 0.12 +
-        yearsInParty * 2 +
-        eldersAfterChallenge * 0.1 +
-        (state.primaryBackingBonus ?? 0) * 0.55 +
-        effort.primaryStrengthBonus * 0.65 -
-        sabPenalty
-    )
-  );
-  const incumbentStrength = Math.round(req.rivalDifficulty * 0.96 + 10 + rng() * 16);
   const candidates: PrimaryCandidate[] = [
     {
       id: 'player',
@@ -699,7 +864,7 @@ export function launchPartyRolePrimary(
       isPlayer: true,
       votes: 0,
       strength: playerStrength,
-      note: `Challenger ticket (${loyaltyAfterChallenge}% Loy${effort.primaryStrengthBonus > 0 ? ` · +${Math.round(effort.primaryStrengthBonus * 0.65)} campaign` : ''}${sabPenalty > 0 ? ` · -${sabPenalty} sabotage` : ''})`,
+      note: `${odds.difficulty} (${odds.winChancePct}% est.) · ${yearsInParty}y tenure · ${fmt(odds.donationsTotal)} donated${effort.primaryStrengthBonus > 0 ? ` · +${Math.round(effort.primaryStrengthBonus * 0.45)} camp` : ''}${sabPenalty > 0 ? ` · -${sabPenalty} sab` : ''}`,
     },
     {
       id: 'incumbent',
@@ -707,20 +872,21 @@ export function launchPartyRolePrimary(
       isPlayer: false,
       votes: 0,
       strength: incumbentStrength,
-      note: `Sitting ${req.title} · Entrenched NEC incumbent`,
+      note: `Sitting ${req.title} · Heavy incumbent & NEC backing`,
     },
     {
       id: 'faction_rival',
       name: `${pick(FIRST_NAMES, rng)} ${pick(LAST_NAMES, rng)}`,
       isPlayer: false,
       votes: 0,
-      strength: Math.round(req.rivalDifficulty * 0.72 + rng() * 16),
+      strength: Math.round(req.rivalDifficulty * 0.68 + 8 + rng() * 12),
       note: role === 'leader' || role === 'vice_president'
         ? 'Provincial heavyweight contender'
         : 'Backed by rival branch delegates',
     },
-  ];
+  ].sort((a, b) => b.strength - a.strength);
   const totalStr = candidates.reduce((s, c) => s + c.strength, 0) || 1;
+  const playerShare = Math.round((playerStrength / totalStr) * 100);
 
   const primary: PrimaryElectionState = {
     targetOffice: state.office,
@@ -729,7 +895,7 @@ export function launchPartyRolePrimary(
     roleTitle: req.title,
     wardLabel: `${state.playerPartyId} Elective Congress · ${req.title}`,
     candidates,
-    playerSharePct: Math.round((playerStrength / totalStr) * 100),
+    playerSharePct: playerShare,
     tacticsUsed: [],
     disqualified: false,
     finished: false,
@@ -738,8 +904,8 @@ export function launchPartyRolePrimary(
     incumbentName,
     incumbentStrength,
     summary: isTopTier
-      ? `HIGH-STAKES CONGRESS PRIMARY for ${req.title}! Challenging ${incumbentName} immediately cost -${immediateTrustDrop}% Loyalty. Losing slashes Loyalty further & triggers Leadership Sabotage!`
-      : `Elective Congress Ballot for ${req.title}. Challenging ${incumbentName} immediately cost -${immediateTrustDrop}% Loyalty. Lobby delegates carefully — losing to a senior rival risks retaliation.`,
+      ? `HIGH-STAKES CONGRESS (${odds.difficulty} · ${odds.winChancePct}% est.) for ${req.title}! Challenging ${incumbentName} immediately cost -${immediateTrustDrop}% Loyalty. Losing slashes Loyalty further & triggers Leadership Sabotage!`
+      : `Elective Congress Ballot (${odds.difficulty} · ${odds.winChancePct}% est.) for ${req.title}. Challenging ${incumbentName} immediately cost -${immediateTrustDrop}% Loyalty. Losing to a senior rival risks retaliation.`,
   };
 
   return {
@@ -1347,6 +1513,7 @@ export function runAnnualTreasurerTurn(
           treasuryRequests: [],
           primaryBlockedOffice: null,
           primaryWonForOffice: null,
+          primaryNominationSeat: null,
         },
         extraLogs: expelled.logs.slice(0, 1),
         extraRumors: expelled.rumors.slice(0, 1),
@@ -1430,6 +1597,7 @@ export function runAnnualTreasurerTurn(
       ],
       primaryBlockedOffice: null,
       primaryWonForOffice: null,
+      primaryNominationSeat: null,
     },
     extraLogs,
     extraRumors,
@@ -1453,91 +1621,263 @@ export function createPrimaryElection(
 ): PrimaryElectionState {
   const rivalCount = 2 + (rng() < 0.5 ? 1 : 0);
   const effort = computeCampaignEffortBonus(state.wardCampaign);
+  const thresholds = computePopulationElectionThresholds(state, targetOffice);
   const sabPenalty =
     state.leadershipSabotage?.active && state.leadershipSabotage.partyId === state.playerPartyId
       ? state.leadershipSabotage.backingPenaltyPct
       : 0;
-  const playerStrength = Math.max(
-    18,
+
+  const partyId = state.playerPartyId;
+  const levelLabel: 'Ward (Council)' | 'Constituency (Parliamentary)' =
+    targetOffice >= 3 ? 'Constituency (Parliamentary)' : 'Ward (Council)';
+  const wardLabel = targetOffice >= 3 ? thresholds.areaName : state.homeWard;
+
+  // Player intra-party standing & intra-party followers scaled to party member pool
+  const playerPartyStanding = clamp(
     Math.round(
-      26 +
-        state.homeWardTrust * 0.22 +
-        state.stats.loyalty * 0.18 +
-        state.influence * 0.15 +
-        (state.primaryBackingBonus ?? 0) +
-        effort.primaryStrengthBonus -
+      state.stats.loyalty * 0.34 +
+        state.influence * 0.28 +
+        (state.eldersGoodwill ?? 35) * 0.2 +
+        Math.min(14, (state.partyMembershipYears ?? 0) * 2.5) +
+        (state.primaryBackingBonus ?? 0) * 0.8 +
+        effort.primaryStrengthBonus * 0.45 -
+        sabPenalty
+    ),
+    8,
+    95
+  );
+
+  // Convert overall followers into party-branch followers (plus campaign mobilization)
+  const rawBranchFollowers = Math.round(
+    state.following * 0.42 +
+      (state.wardCampaign?.budgetSpent ?? 0) * 0.015 +
+      (state.wardCampaign?.carsDeployed ?? 0) * 45 +
+      (state.wardCampaign?.flierSpend ?? 0) * 0.025 +
+      state.homeWardTrust * (targetOffice >= 3 ? 6 : 2.5)
+  );
+  const playerIntraPartyFollowers = Math.max(
+    25,
+    Math.min(Math.round(thresholds.partyMemberPool * 0.72), rawBranchFollowers)
+  );
+  const followerRatio =
+    playerIntraPartyFollowers / Math.max(1, thresholds.partyMemberPool * 0.28);
+  const followerScore = Math.min(28, Math.round(followerRatio * 18));
+
+  const playerStrength = Math.max(
+    14,
+    Math.round(
+      14 +
+        followerScore +
+        playerPartyStanding * 0.46 +
+        effort.primaryStrengthBonus * 0.55 -
         sabPenalty
     )
   );
-  const incumbentName = `${pick(FIRST_NAMES, rng)} ${pick(LAST_NAMES, rng)}`;
-  const incumbentStrength = Math.round(52 + targetOffice * 8 + Math.floor(rng() * 16));
+
+  // Source ONLY same-party candidates (never opposing parties inside an internal primary!)
+  const localRivals = state.wardCampaign?.localRivals ?? [];
+  const usedNames = new Set<string>([
+    state.playerName,
+    ...localRivals.map((r) => r.name),
+  ]);
+  const usedIds = new Set<string>(
+    localRivals
+      .map((r) => r.sourcePersonId)
+      .filter((id): id is string => Boolean(id))
+  );
+  const samePartyPersonnel = state.personnel.filter(
+    (p) => p.alive && !p.retired && p.partyId === partyId && !usedNames.has(p.name)
+  );
+  const citizenPool = Array.isArray(state.citizens)
+    ? state.citizens
+    : (state.people ?? []).filter((p) => (p.roleType ?? p.directoryCategory ?? 'citizen') === 'citizen');
+  const citizenIds = new Set(citizenPool.map((c) => c.id));
+  const citizenNames = new Set(citizenPool.map((c) => c.name.trim().toLowerCase()));
+  const politicianAdults = (
+    Array.isArray(state.politicians)
+      ? state.politicians
+      : (state.people ?? []).filter((p) => (p.roleType ?? p.directoryCategory) === 'politician')
+  ).filter(
+    (p) =>
+      p.age >= 24 &&
+      p.age <= 72 &&
+      !usedNames.has(p.name) &&
+      !usedIds.has(p.id) &&
+      !citizenIds.has(p.id) &&
+      !citizenNames.has(p.name.trim().toLowerCase())
+  );
+
+  const pickSamePartyPerson = (preferPersonnel: boolean): { id: string; name: string; popularity: number; loyalty: number } => {
+    if (preferPersonnel) {
+      for (const p of samePartyPersonnel) {
+        if (!usedIds.has(p.id) && !usedNames.has(p.name)) {
+          usedIds.add(p.id);
+          usedNames.add(p.name);
+          return { id: p.id, name: p.name, popularity: p.popularity, loyalty: p.loyalty };
+        }
+      }
+    }
+    for (const p of politicianAdults) {
+      if (!usedIds.has(p.id) && !usedNames.has(p.name)) {
+        usedIds.add(p.id);
+        usedNames.add(p.name);
+        return {
+          id: p.id,
+          name: p.name,
+          popularity: 48 + Math.floor(rng() * 28),
+          loyalty: 52 + Math.floor(rng() * 28),
+        };
+      }
+    }
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const candidateName = `${pick(FIRST_NAMES, rng)} ${pick(LAST_NAMES, rng)}`;
+      if (!usedNames.has(candidateName)) {
+        usedNames.add(candidateName);
+        return {
+          id: `sp_${partyId}_${attempt}_${Math.floor(rng() * 999)}`,
+          name: candidateName,
+          popularity: 46 + Math.floor(rng() * 28),
+          loyalty: 50 + Math.floor(rng() * 30),
+        };
+      }
+    }
+    const fallbackName = `${pick(FIRST_NAMES, rng)} ${pick(LAST_NAMES, rng)}`;
+    return { id: `sp_${partyId}_fb`, name: fallbackName, popularity: 52, loyalty: 58 };
+  };
+
+  const incPerson = pickSamePartyPerson(true);
+  const incStanding = clamp(
+    Math.round(54 + targetOffice * 6 + incPerson.loyalty * 0.14 + Math.floor(rng() * 10)),
+    52,
+    92
+  );
+  const incFollowers = Math.max(
+    Math.round(thresholds.partyMemberPool * (targetOffice >= 3 ? 0.3 : 0.28)),
+    Math.round(thresholds.partyMemberPool * (0.24 + rng() * 0.14))
+  );
+  const incumbentStrength = Math.max(
+    Math.round(54 + targetOffice * 8),
+    Math.round(18 + (incFollowers / Math.max(1, thresholds.partyMemberPool * 0.28)) * 18 + incStanding * 0.48)
+  );
+
   const candidates: PrimaryCandidate[] = [
     {
       id: 'player',
       name: state.playerName,
+      partyId,
       isPlayer: true,
       votes: 0,
       strength: playerStrength,
-      note: `Your campaign${effort.primaryStrengthBonus > 0 ? ` (+${effort.primaryStrengthBonus} local spend)` : ''}${sabPenalty > 0 ? ` · -${sabPenalty} sabotage` : ''}`,
+      intraPartyFollowers: playerIntraPartyFollowers,
+      partyStanding: playerPartyStanding,
+      note: `${partyId} Aspirant · ${playerIntraPartyFollowers.toLocaleString('en-US')} party followers · ${playerPartyStanding}% standing${effort.primaryStrengthBonus > 0 ? ` (+${effort.primaryStrengthBonus} campaign)` : ''}${sabPenalty > 0 ? ` · -${sabPenalty} sabotage` : ''}`,
     },
     {
       id: 'incumbent',
-      name: incumbentName,
+      name: incPerson.name,
+      partyId,
       isPlayer: false,
       votes: 0,
       strength: incumbentStrength,
-      note: 'Sitting party incumbent backed by branch elders',
+      intraPartyFollowers: incFollowers,
+      partyStanding: incStanding,
+      note: `${partyId} Sitting Incumbent · ${incFollowers.toLocaleString('en-US')} party followers · ${incStanding}% standing`,
     },
   ];
+
   const notes = [
     'Popular local youth organizer',
-    'Deep-pocketed business aspirant',
-    'Veteran ward committee secretary',
+    'Long-serving branch committee secretary',
+    'Well-funded constituency aspirant',
   ];
   for (let i = 1; i < rivalCount; i++) {
+    const ch = pickSamePartyPerson(i === 1);
+    const chStanding = clamp(Math.round(40 + targetOffice * 4 + ch.loyalty * 0.18 + Math.floor(rng() * 12)), 36, 80);
+    const chFollowers = Math.max(
+      Math.round(thresholds.partyMemberPool * 0.14),
+      Math.round(thresholds.partyMemberPool * (0.14 + rng() * 0.13))
+    );
+    const chStrength = Math.max(
+      36,
+      Math.round(14 + (chFollowers / Math.max(1, thresholds.partyMemberPool * 0.28)) * 16 + chStanding * 0.42)
+    );
     candidates.push({
-      id: `pr_${i}`,
-      name: `${pick(FIRST_NAMES, rng)} ${pick(LAST_NAMES, rng)}`,
+      id: `pr_${partyId}_${i}`,
+      name: ch.name,
+      partyId,
       isPlayer: false,
       votes: 0,
-      strength: 38 + Math.floor(rng() * 20) + (targetOffice >= 3 ? 6 : 0),
-      note: notes[i % notes.length],
+      strength: chStrength,
+      intraPartyFollowers: chFollowers,
+      partyStanding: chStanding,
+      note: `${partyId} · ${notes[i % notes.length]} · ${chFollowers.toLocaleString('en-US')} followers · ${chStanding}% standing`,
     });
   }
 
   const totalStr = candidates.reduce((sum, c) => sum + c.strength, 0) || 1;
   return {
     targetOffice,
-    wardLabel: targetOffice === 2 ? state.homeWard : state.homeVillage,
+    partyId,
+    levelLabel,
+    wardLabel,
+    areaPopulation: thresholds.areaPopulation,
+    partyMemberPool: thresholds.partyMemberPool,
+    playerIntraPartyFollowers,
+    playerPartyStanding,
     candidates,
     playerSharePct: Math.round((candidates[0].strength / totalStr) * 100),
     tacticsUsed: [],
     disqualified: false,
     finished: false,
     won: false,
-    incumbentName,
+    incumbentName: incPerson.name,
     incumbentStrength,
-    summary: `Tough ${state.playerPartyId} Primary (Bhora Dza Bophirima) vs incumbent ${incumbentName} in ${targetOffice === 2 ? state.homeWard : state.homeVillage}. Spend on local campaigning & tactics before casting the ballot!`,
+    summary: `Internal ${partyId} Primary (${levelLabel} · ${wardLabel}, Pop ${thresholds.areaPopulation.toLocaleString('en-US')}): Only ONE candidate will be nominated to represent ${partyId} in the General Election. Build intra-party followers & standing before casting the ballot!`,
   };
 }
 
 /**
- * Launches a Councillor/MP seat primary and immediately applies the party
- * trust/loyalty penalty for challenging an existing party incumbent.
+ * Launches a same-party Councillor/MP seat primary and immediately applies the
+ * party trust/loyalty penalty for challenging an existing party incumbent.
  */
 export function launchSeatPrimary(
   state: GameState,
   targetOffice: OfficeId,
   rng: StructureRng = Math.random
 ): GameState {
+  // Single Active Nomination Lock: one election office at a time
+  const activeNom = getActiveNominationOffice(state);
+  if (activeNom !== null && activeNom !== targetOffice) {
+    const activeLabel = OFFICES[activeNom]?.rulingTitle ?? 'another office';
+    const targetLabel = OFFICES[targetOffice]?.rulingTitle ?? 'this office';
+    return {
+      ...state,
+      logs: [
+        mkLog(
+          state.age,
+          state.year,
+          'career',
+          `Nomination Locked: Withdraw From ${activeLabel} First`,
+          `You already hold an active nomination for ${activeLabel}. You must withdraw from or finish that election before contesting ${targetLabel}.`
+        ),
+        ...state.logs,
+      ].slice(0, 80),
+    };
+  }
+
+  // Unlock opposing-party general-election rivals in Territory & Party HQ
+  const targetTier = resolveCampaignTierForOffice(targetOffice);
+  const unlocked = startCampaignForTier(state, targetTier, rng).state;
+
   const immediateTrustDrop = targetOffice >= 3 ? 7 : 5;
   const immediateEldersDrop = targetOffice >= 3 ? 4 : 2;
-  const nextLoyalty = clamp(state.stats.loyalty - immediateTrustDrop);
-  const nextElders = clamp((state.eldersGoodwill ?? 35) - immediateEldersDrop);
+  const nextLoyalty = clamp(unlocked.stats.loyalty - immediateTrustDrop);
+  const nextElders = clamp((unlocked.eldersGoodwill ?? 35) - immediateEldersDrop);
   const stressedState: GameState = {
-    ...state,
+    ...unlocked,
+    activeContestedOffice: targetOffice,
     eldersGoodwill: nextElders,
-    stats: { ...state.stats, loyalty: nextLoyalty },
+    stats: { ...unlocked.stats, loyalty: nextLoyalty },
   };
   const primary: PrimaryElectionState = {
     ...createPrimaryElection(stressedState, targetOffice, rng),
@@ -1547,13 +1887,13 @@ export function launchSeatPrimary(
     ...stressedState,
     logs: [
       mkLog(
-        state.age,
-        state.year,
+        unlocked.age,
+        unlocked.year,
         'career',
-        `Challenged ${state.playerPartyId} Incumbent ${primary.incumbentName ?? ''} for ${OFFICES[targetOffice].rulingTitle}`,
-        `Immediate party trust penalty: -${immediateTrustDrop}% Loyalty, -${immediateEldersDrop} Elders Goodwill before voting begins.`
+        `Challenged ${unlocked.playerPartyId} Incumbent ${primary.incumbentName ?? ''} for ${OFFICES[targetOffice].rulingTitle} Nomination`,
+        `Internal ${unlocked.playerPartyId} ballot (${primary.levelLabel ?? 'Seat Primary'}). Immediate trust penalty: -${immediateTrustDrop}% Loyalty, -${immediateEldersDrop} Elders Goodwill.`
       ),
-      ...state.logs,
+      ...unlocked.logs,
     ].slice(0, 80),
     activeModal: { type: 'primary_election', primary },
   };
@@ -1634,15 +1974,39 @@ export function applyPrimaryTactic(
     }
   }
 
+  const followerBoost = boost > 0 ? Math.round(boost * Math.max(8, (primary.partyMemberPool ?? 1200) * 0.008)) : 0;
+  const standingBoost = boost > 0 ? Math.round(boost * 0.45) : 0;
   const nextCandidates = primary.candidates.map((c) =>
-    c.isPlayer ? { ...c, strength: c.strength + boost } : c
-  );
+    c.isPlayer
+      ? {
+          ...c,
+          strength: c.strength + boost,
+          intraPartyFollowers:
+            c.intraPartyFollowers !== undefined
+              ? c.intraPartyFollowers + followerBoost
+              : undefined,
+          partyStanding:
+            c.partyStanding !== undefined
+              ? clamp(c.partyStanding + standingBoost, 0, 99)
+              : undefined,
+        }
+      : c
+  ).sort((a, b) => b.strength - a.strength || a.name.localeCompare(b.name));
   const total = nextCandidates.reduce((s, c) => s + c.strength, 0) || 1;
-  const share = Math.round((nextCandidates[0].strength / total) * 100);
+  const playerCandidate = nextCandidates.find((c) => c.isPlayer) ?? nextCandidates[0];
+  const share = Math.round((playerCandidate.strength / total) * 100);
 
   const nextPrimary: PrimaryElectionState = {
     ...primary,
     candidates: nextCandidates,
+    playerIntraPartyFollowers:
+      primary.playerIntraPartyFollowers !== undefined
+        ? primary.playerIntraPartyFollowers + followerBoost
+        : undefined,
+    playerPartyStanding:
+      primary.playerPartyStanding !== undefined
+        ? clamp(primary.playerPartyStanding + standingBoost, 0, 99)
+        : undefined,
     playerSharePct: share,
     tacticsUsed: [...primary.tacticsUsed, tactic],
     disqualified,
@@ -1711,10 +2075,12 @@ export function resolvePrimaryBallot(
     ...c,
     votes: Math.max(10, Math.round(c.strength * (8 + rng() * 6))),
   }));
-  const sorted = [...rolled].sort((a, b) => b.votes - a.votes);
+  const sorted = [...rolled].sort(
+    (a, b) => b.votes - a.votes || b.strength - a.strength || a.name.localeCompare(b.name)
+  );
   const won = sorted[0].isPlayer;
-  const totalVotes = rolled.reduce((s, c) => s + c.votes, 0) || 1;
-  const pVotes = rolled.find((c) => c.isPlayer)?.votes ?? 0;
+  const totalVotes = sorted.reduce((s, c) => s + c.votes, 0) || 1;
+  const pVotes = sorted.find((c) => c.isPlayer)?.votes ?? 0;
   const sharePct = Math.round((pVotes / totalVotes) * 100);
 
   // Party Structure Congress Primary resolution (all 10 roles)
@@ -1726,7 +2092,7 @@ export function resolvePrimaryBallot(
     if (won) {
       const donePrimary: PrimaryElectionState = {
         ...primary,
-        candidates: rolled,
+        candidates: sorted,
         playerSharePct: sharePct,
         finished: true,
         won: true,
@@ -1821,7 +2187,7 @@ export function resolvePrimaryBallot(
 
     const donePrimary: PrimaryElectionState = {
       ...primary,
-      candidates: rolled,
+      candidates: sorted,
       playerSharePct: sharePct,
       finished: true,
       won: false,
@@ -1839,18 +2205,30 @@ export function resolvePrimaryBallot(
 
   const donePrimary: PrimaryElectionState = {
     ...primary,
-    candidates: rolled,
+    candidates: sorted,
     playerSharePct: sharePct,
     finished: true,
     won,
     summary: won
-      ? `VICTORY! You won the ${state.playerPartyId} Primary with ${sharePct}% of delegates! Proceed to the General Election ballot.`
-      : `DEFEAT! ${sorted[0].name} beat you for the ${state.playerPartyId} ticket. Wait until next year, run Independent, or defect to a rival party.`,
+      ? `NOMINATED! You won the single ${state.playerPartyId} ticket for ${primary.wardLabel} (${primary.levelLabel ?? 'Seat'}) with ${sharePct}% of party delegates! Your party will cover the General Election nomination fee.`
+      : `DEFEAT! ${sorted[0].name} won the single ${state.playerPartyId} ticket for ${primary.wardLabel}. Wait until next year, run Independent (paying your own nomination fee), or defect to a rival party.`,
   };
 
   return {
     ...state,
     primaryWonForOffice: won ? primary.targetOffice : state.primaryWonForOffice,
+    primaryNominationSeat: won
+      ? {
+          office: primary.targetOffice,
+          partyId: primary.partyId ?? state.playerPartyId,
+          areaName: primary.wardLabel,
+          levelLabel:
+            primary.targetOffice >= 3
+              ? 'Constituency (Parliamentary)'
+              : 'Ward (Council)',
+          wonYear: state.year,
+        }
+      : state.primaryNominationSeat ?? null,
     primaryBlockedOffice: won ? state.primaryBlockedOffice : primary.targetOffice,
     unreadChronicle: (state.unreadChronicle ?? 0) + 1,
     logs: [

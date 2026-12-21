@@ -18,6 +18,7 @@ import {
   Users,
   Vote,
 } from 'lucide-react';
+import { ElectionPerformanceCard } from './ElectionPerformanceCard';
 
 interface CrisisAndElectionModalsProps {
   state: GameState;
@@ -198,6 +199,10 @@ export const CrisisAndElectionModals: React.FC<CrisisAndElectionModalsProps> = (
                     .join(' · ')}
                 </div>
               </div>
+
+              {tally.playerPerformance && (
+                <ElectionPerformanceCard performance={tally.playerPerformance} />
+              )}
 
               <button
                 type="button"

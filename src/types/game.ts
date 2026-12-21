@@ -384,9 +384,12 @@ export interface PartyTreasuryRequest {
 export interface PrimaryCandidate {
   id: string;
   name: string;
+  partyId?: PartyId;
   isPlayer: boolean;
   votes: number;
   strength: number;
+  intraPartyFollowers?: number;
+  partyStanding?: number;
   note: string;
 }
 
@@ -402,7 +405,13 @@ export interface PrimaryElectionState {
   targetRole?: PartyStructureRoleId;
   roleTitle?: string;
   kind?: 'office' | 'party_role';
+  partyId?: PartyId;
+  levelLabel?: 'Ward (Council)' | 'Constituency (Parliamentary)' | 'Elective Party Congress';
   wardLabel: string;
+  areaPopulation?: number;
+  partyMemberPool?: number;
+  playerIntraPartyFollowers?: number;
+  playerPartyStanding?: number;
   candidates: PrimaryCandidate[];
   playerSharePct: number;
   tacticsUsed: PrimaryTactic[];
@@ -415,6 +424,16 @@ export interface PrimaryElectionState {
   incumbentStrength?: number;
 }
 
+export interface PrimaryNominationSeat {
+  office: OfficeId;
+  partyId: PartyId;
+  areaName: string;
+  levelLabel: 'Ward (Council)' | 'Constituency (Parliamentary)';
+  wonYear: number;
+}
+
+export type CampaignTier = 'vdc' | 'councillor' | 'mp' | 'national';
+
 export interface LocalPartyRival {
   id: string;
   name: string;
@@ -423,6 +442,9 @@ export interface LocalPartyRival {
   areaName: string;
   supportPct: number;
   sourcePersonId?: string;
+  officeTier?: CampaignTier;
+  roleLabel?: string;
+  isPrimaryIncumbent?: boolean;
 }
 
 export type FlierTierId = 'none' | 'basic' | 'ward_blitz' | 'saturation';
@@ -435,6 +457,22 @@ export interface WardCampaignState {
   carSpend: number;
   lastAreaName: string;
   localRivals: LocalPartyRival[];
+  activeCampaignTier?: CampaignTier;
+}
+
+export interface RankScopedNeed {
+  id: string;
+  scope: 'community' | 'ward' | 'constituency' | 'national';
+  officeTier: CampaignTier;
+  title: string;
+  description: string;
+  urgency: 1 | 2 | 3;
+  costCash: number;
+  costTreasuryM?: number;
+  metricTag: string;
+  rewardSummary: string;
+  resolved: boolean;
+  resolvedYear?: number;
 }
 
 export interface LeadershipSabotageState {
@@ -625,6 +663,7 @@ export interface WardNode {
   id: string;
   name: string;
   loyaltyPct: number; // 0-100
+  population: number;
   voters: number;
   mood: string;
   leaderBribed: boolean;
@@ -1130,6 +1169,7 @@ export interface SocialNpc {
   workerRoleFit?: WorkerRole;
   expectedSalary: number;
   bio: string;
+  roleType?: PeopleDirectoryCategory;
   directoryCategory?: PeopleDirectoryCategory;
   isAlly?: boolean;
   officeLabel?: string;
@@ -1332,6 +1372,16 @@ export interface ElectionPreview {
   voterTurnout: number;
   baseProbability: number;
   cost: number;
+  nominationFee?: number;
+  nominationFeePayer?: 'party' | 'player';
+  areaName?: string;
+  areaPopulation?: number;
+  recommendedFollowers?: number;
+  recommendedInfluence?: number;
+  playerFollowers?: number;
+  playerInfluence?: number;
+  opponentFollowers?: number;
+  opponentInfluence?: number;
   isPrimary: boolean;
   testTheWaters?: boolean;
   eligibilityWarnings?: string[];
@@ -1471,6 +1521,41 @@ export interface ElectionNightTallyState {
   revealedDistrictCount: number;
   finalized: boolean;
   summary: string;
+  playerPerformance?: GeneralElectionPerformanceBreakdown;
+}
+
+export interface ContestStandingRow {
+  id: string;
+  name: string;
+  partyId: PartyId;
+  supportPct: number;
+  isPlayer: boolean;
+  officeTier: Exclude<CampaignTier, 'national'>;
+  roleLabel: string;
+  areaName: string;
+  votes?: number;
+  rank?: number;
+}
+
+export interface GeneralElectionPerformanceBreakdown {
+  year: number;
+  targetOffice: OfficeId;
+  officeTitle: string;
+  areaName: string;
+  areaPopulation: number;
+  turnoutPct: number;
+  totalVotesCast: number;
+  playerVoteSharePct: number;
+  playerVotes: number;
+  playerRank: number;
+  rankLabel: string;
+  won: boolean;
+  winnerName: string;
+  winnerPartyId: PartyId;
+  marginPct: number; // positive when won (ahead of 2nd), negative when lost (behind 1st)
+  marginVotes: number;
+  feeNote: string;
+  rows: ContestStandingRow[];
 }
 
 export interface ProtestCrisisState {
@@ -1531,6 +1616,7 @@ export type ActiveModal =
   | { type: 'resign_from_politics'; pendingJobId: string; officeTitle: string }
   | { type: 'muti_doctor' }
   | { type: 'primary_election'; primary: PrimaryElectionState }
+  | { type: 'election_result'; result: GeneralElectionPerformanceBreakdown }
   | { type: 'general_election_tally'; tally: ElectionNightTallyState }
   | { type: 'protest_crisis'; crisis: ProtestCrisisState }
   | { type: 'political_scandal'; scandal: PoliticalScandalState }
@@ -1693,7 +1779,9 @@ export interface GameState {
   treasuryRequests: PartyTreasuryRequest[];
   treasurerEmbezzledTotal: number;
   primaryWonForOffice: OfficeId | null;
+  primaryNominationSeat?: PrimaryNominationSeat | null;
   primaryBlockedOffice: OfficeId | null;
+  activeContestedOffice?: OfficeId | null;
   earnedQualifications: EarnedQualification[];
   activeCourse: ActiveCourse | null;
   hasDoctorate: boolean;
@@ -1734,6 +1822,8 @@ export interface GameState {
   jobContacts?: WorkNetworkContact[];
   bannedFromGovJobs?: boolean;
   health?: number;
+  citizens?: SocialNpc[];
+  politicians?: SocialNpc[];
   people?: SocialNpc[];
   popularityScore?: number; // 0-100 driven by social circle, partying, fame
   chronicleArticles?: ChronicleArticle[];
@@ -1743,6 +1833,8 @@ export interface GameState {
   teamSponsorships?: TeamSponsorshipRecord[];
   leagueSponsorship?: LeagueSponsorshipRecord | null;
   wardCampaign?: WardCampaignState;
+  activeCampaignTier?: CampaignTier;
+  rankScopedNeeds?: RankScopedNeed[];
   leadershipSabotage?: LeadershipSabotageState | null;
 }
 

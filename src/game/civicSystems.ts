@@ -1099,45 +1099,161 @@ export function isPartyMember(state: GameState, partyId: PartyId = state.playerP
   return status === 'member';
 }
 
+export const PARTY_MEMBERSHIP_REQUIREMENTS = {
+  minInfluence: 25,
+  minDonationsAndSponsorships: 5000,
+  minFollowers: 250,
+} as const;
+
+export interface PartyMembershipCheckItem {
+  id: 'influence' | 'donations' | 'clean_record' | 'followers';
+  label: string;
+  met: boolean;
+  currentLabel: string;
+  requiredLabel: string;
+  hint: string;
+}
+
+export function getQualifyingDonationsTotal(state: GameState, partyId: PartyId): number {
+  const partyDirect = state.sponsoredParties?.[partyId] ?? 0;
+  const clubAnnual = (state.teamSponsorships ?? []).reduce(
+    (sum, s) => sum + (s.annualFee ?? 0),
+    0
+  );
+  const leagueAnnual = state.leagueSponsorship?.annualFee ?? 0;
+  const stateTotal = partyDirect + clubAnnual + leagueAnnual;
+
+  const ledgerTotal = (state.bankStatement ?? []).reduce((sum, entry) => {
+    if (entry.type !== 'outflow') return sum;
+    const note = entry.note.toLowerCase();
+    if (
+      note.includes('donat') ||
+      note.includes('sponsor') ||
+      note.includes('community') ||
+      note.includes('borehole') ||
+      note.includes('food parcel') ||
+      note.includes('club treasury')
+    ) {
+      return sum + Math.abs(entry.amount);
+    }
+    return sum;
+  }, 0);
+
+  return Math.max(stateTotal, ledgerTotal);
+}
+
 export function evaluatePartyMembershipChance(
   state: GameState,
   partyId: PartyId
-): { chance: number; breakdown: string[] } {
+): {
+  chance: number;
+  eligible: boolean;
+  checks: PartyMembershipCheckItem[];
+  missingReasons: string[];
+  breakdown: string[];
+} {
   if (partyId === 'IND' || partyId === 'CUSTOM') {
-    return { chance: 100, breakdown: ['Open entry'] };
+    return {
+      chance: 100,
+      eligible: true,
+      checks: [],
+      missingReasons: [],
+      breakdown: ['Open entry'],
+    };
   }
+
+  const req = PARTY_MEMBERSHIP_REQUIREMENTS;
   const sponsorship = state.sponsoredParties?.[partyId] ?? 0;
-  const qualsCount = (state.earnedQualifications ?? []).length + (state.degree ? 1 : 0);
-  const clean = state.criminalRecord.length === 0;
+  const totalDonations = getQualifyingDonationsTotal(state, partyId);
 
-  let score = 28;
-  const breakdown: string[] = ['Base 28%'];
+  const recordIssues: string[] = [];
+  if (state.criminalRecord.length > 0) {
+    recordIssues.push(`${state.criminalRecord.length} criminal mark(s)`);
+  }
+  if ((state.sealedIndictments ?? 0) > 0) {
+    recordIssues.push(`${state.sealedIndictments} indictment(s)`);
+  }
+  if (state.bannedFromGovJobs) recordIssues.push('gov-job ban');
+  if (state.treasonWarrantActive) recordIssues.push('treason warrant');
+  if (state.crimeHeat >= 45) recordIssues.push(`scandal heat ${state.crimeHeat}`);
+  const cleanRecordMet = recordIssues.length === 0;
 
-  const infBonus = Math.min(28, Math.round(state.influence * 0.6));
+  const influenceMet = state.influence >= req.minInfluence;
+  const donationsMet = totalDonations >= req.minDonationsAndSponsorships;
+  const followersMet = state.following >= req.minFollowers;
+
+  const checks: PartyMembershipCheckItem[] = [
+    {
+      id: 'influence',
+      label: 'Influence',
+      met: influenceMet,
+      currentLabel: `${state.influence}`,
+      requiredLabel: `${req.minInfluence}+`,
+      hint: 'Build civic clout through rallies, networking, and community work.',
+    },
+    {
+      id: 'donations',
+      label: 'Prior Donations / Sponsorships',
+      met: donationsMet,
+      currentLabel: fmtPula(totalDonations),
+      requiredLabel: `${fmtPula(req.minDonationsAndSponsorships)}+`,
+      hint: `Donate to ${partyId}, sponsor a local club/league, or fund community projects.`,
+    },
+    {
+      id: 'clean_record',
+      label: 'Clean Record',
+      met: cleanRecordMet,
+      currentLabel: cleanRecordMet ? 'Clean' : recordIssues.join(', '),
+      requiredLabel: 'No scandals/marks',
+      hint: 'Avoid active scandals, indictments, criminal records, and ethics flags.',
+    },
+    {
+      id: 'followers',
+      label: 'Followers',
+      met: followersMet,
+      currentLabel: state.following.toLocaleString('en-US'),
+      requiredLabel: `${req.minFollowers.toLocaleString('en-US')}+`,
+      hint: 'Grow public support through community events, media, and social reach.',
+    },
+  ];
+
+  const missingReasons = checks
+    .filter((c) => !c.met)
+    .map((c) => `${c.label} (${c.currentLabel} / need ${c.requiredLabel})`);
+  const eligible = missingReasons.length === 0;
+
+  let score = 25;
+  const breakdown: string[] = ['Base 25%'];
+
+  const infBonus = Math.min(28, Math.round(state.influence * 0.5));
   score += infBonus;
   breakdown.push(`Influence +${infBonus}%`);
 
-  if (sponsorship > 0) {
-    const sponsorBonus = Math.min(35, Math.round(sponsorship / 2500));
+  if (totalDonations > 0) {
+    const sponsorBonus = Math.min(
+      30,
+      Math.round((sponsorship * 1.2 + (totalDonations - sponsorship)) / 2500)
+    );
     score += sponsorBonus;
-    breakdown.push(`Sponsorships (${fmtPula(sponsorship)}) +${sponsorBonus}%`);
+    breakdown.push(`Donations/Sponsors (${fmtPula(totalDonations)}) +${sponsorBonus}%`);
   }
 
-  if (clean) {
-    score += 12;
-    breakdown.push('Clean Record +12%');
+  if (cleanRecordMet) {
+    score += 15;
+    breakdown.push('Clean Record +15%');
   } else {
-    score -= 22;
-    breakdown.push('Criminal Record -22%');
+    score -= 28;
+    breakdown.push(`Record Penalty (${recordIssues.join(', ')}) -28%`);
   }
 
-  if (qualsCount > 0 || state.hasDoctorate) {
-    const qualBonus = Math.min(18, qualsCount * 6 + (state.hasDoctorate ? 6 : 0));
-    score += qualBonus;
-    breakdown.push(`Qualifications +${qualBonus}%`);
+  const folBonus = Math.min(18, Math.round(state.following / 160));
+  if (folBonus > 0) {
+    score += folBonus;
+    breakdown.push(`Followers +${folBonus}%`);
   }
 
-  return { chance: clamp(score, 8, 96), breakdown };
+  const chance = eligible ? clamp(score, 40, 96) : clamp(score, 5, 45);
+  return { chance, eligible, checks, missingReasons, breakdown };
 }
 
 export function applyForPartyMembership(
@@ -1153,15 +1269,30 @@ export function applyForPartyMembership(
     const msg = `Application deferred — re-apply in ${cooldownUntil} (cooldown active).`;
     return { state, accepted: false, message: msg };
   }
+  const evaluation = evaluatePartyMembershipChance(state, partyId);
+  if (!evaluation.eligible) {
+    const msg = `${partyId} vetting blocked — unmet requirements: ${evaluation.missingReasons.join('; ')}.`;
+    return {
+      state: {
+        ...state,
+        logs: [
+          mkLog(state.age, state.year, 'career', `${partyId} Membership Requirements Unmet`, msg),
+          ...state.logs,
+        ].slice(0, 80),
+      },
+      accepted: false,
+      message: msg,
+    };
+  }
   if (state.actionPoints <= 0) {
     return { state, accepted: false, message: 'Need 1 AP to submit your membership form.' };
   }
 
-  const { chance } = evaluatePartyMembershipChance(state, partyId);
+  const { chance } = evaluation;
   const accepted = rng() * 100 < chance;
 
   if (!accepted) {
-    const msg = `Application deferred (${chance}% approval odds) — build more local influence, clear your record, or support ${partyId} activities first. Re-apply in ${state.year + 1}.`;
+    const msg = `Application deferred (${chance}% approval odds) — strengthen your influence, donations, or community standing for ${partyId}. Re-apply in ${state.year + 1}.`;
     return {
       state: {
         ...state,

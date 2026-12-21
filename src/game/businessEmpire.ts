@@ -1148,6 +1148,16 @@ export function fireNamedEmployee(
               employees: (c.employees ?? []).filter((e) => e.id !== employeeId),
             }
       ),
+      citizens: emp.sourceNpcId
+        ? state.citizens?.map((p) =>
+            p.id === emp.sourceNpcId ? { ...p, hiredCompanyId: undefined, trust: clamp(p.trust - 18) } : p
+          )
+        : state.citizens,
+      politicians: emp.sourceNpcId
+        ? state.politicians?.map((p) =>
+            p.id === emp.sourceNpcId ? { ...p, hiredCompanyId: undefined, trust: clamp(p.trust - 18) } : p
+          )
+        : state.politicians,
       people: emp.sourceNpcId
         ? (state.people ?? []).map((p) =>
             p.id === emp.sourceNpcId ? { ...p, hiredCompanyId: undefined, trust: clamp(p.trust - 18) } : p

@@ -14,11 +14,14 @@ import {
   canRegisterBreakawayParty,
   checkOfficeEligibility,
   computeCoupRiskPct,
+  computePopulationElectionThresholds,
   createProtestCrisis,
   evaluateCabinetLobby,
   formatMoney,
   getDraftTeamCost,
   getDutiesForOffice,
+  getGeneralElectionNominationFee,
+  getGeneralElectionWindowStatus,
   getOfficeTitle,
   getParliamentLeadershipInfo,
   getPartyColorHex,
@@ -57,7 +60,6 @@ import {
   ShieldAlert,
   Siren,
   Sparkles,
-  Swords,
   TrendingUp,
   Users,
   Vote,
@@ -108,7 +110,6 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
   onAllocatePartyFunds,
   onOrderMilitaryEscort,
   onPerformDuty,
-  onCounterRival,
   onOpenPersonnelModal,
   onDraftTeamMember,
   onPoachMp,
@@ -141,8 +142,6 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
     .slice(0, 4);
   const dutiesTarget = getRequiredDutiesTarget(state.office);
   const dutiesDoneCount = state.dutiesDoneThisYear.length;
-  const digCost = 900 + state.office * 2800;
-  const truceCost = 1200 + state.office * 3600;
   const coupRiskPct = computeCoupRiskPct(state);
   const m = state.stateMetrics;
   const armyChief = state.personnel.find(
@@ -219,7 +218,11 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
       )}
 
       {activeSubTab === 'party_hq' && inPolitics && (
-        <PartyHQPanel state={state} onUpdateState={onUpdateState} />
+        <PartyHQPanel
+          state={state}
+          onUpdateState={onUpdateState}
+          onRunForOffice={onRunForOffice}
+        />
       )}
 
       {/* SUBTAB 1: POLITICAL CAREER LADDER, TERM, PRIMARY STATUS & RESIGN */}
@@ -288,16 +291,22 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
             </div>
             <div className="flex flex-wrap gap-1.5 text-[10px] font-bold">
               <span className="rounded-md bg-slate-100 px-2 py-0.5 text-slate-700">
-                Primary Won:{' '}
-                {state.primaryWonForOffice
+                Primary Ticket:{' '}
+                {state.primaryNominationSeat
+                  ? `${getOfficeTitle(state.primaryNominationSeat.office, state.route)} · ${state.primaryNominationSeat.areaName}`
+                  : state.primaryWonForOffice
                   ? getOfficeTitle(state.primaryWonForOffice, state.route)
                   : 'None'}
               </span>
               <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[#15803D]">
-                4-Yr Primary: {state.nextPrimaryYear ?? 2030}
+                Primaries: Open Anytime
               </span>
-              <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[#2563EB]">
-                8-Yr Gen Election: {state.nextGeneralElectionYear ?? 2034}
+              <span className={`rounded-md px-2 py-0.5 ${
+                getGeneralElectionWindowStatus(state).isOpen
+                  ? 'bg-[#15803D] text-white'
+                  : 'bg-blue-50 text-[#2563EB]'
+              }`}>
+                {getGeneralElectionWindowStatus(state).label}
               </span>
               {state.primaryBlockedOffice && (
                 <span className="rounded-md bg-rose-100 px-2 py-0.5 text-rose-700">
@@ -526,93 +535,6 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
             </section>
           )}
 
-          {/* Inner & Outer Party Rivals */}
-          <section className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm space-y-2">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5">
-                <Swords className="h-4 w-4 text-rose-600" />
-                <h2 className="text-xs font-extrabold tracking-wider text-[#1E293B] uppercase">
-                  Inner &amp; Outer Party Rivals
-                </h2>
-              </div>
-              <span className="text-[10px] font-bold text-slate-500">
-                Active Year-Round
-              </span>
-            </div>
-
-            <div className="space-y-2">
-              {state.rivals.map((rival) => (
-                <div
-                  key={rival.id}
-                  className={`rounded-xl border p-2.5 space-y-1.5 ${
-                    rival.alignment === 'inner'
-                      ? 'border-amber-300 bg-amber-50/55'
-                      : 'border-blue-200 bg-blue-50/40'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span
-                        className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${
-                          rival.alignment === 'inner'
-                            ? 'bg-[#FACC15] text-[#1E293B]'
-                            : 'bg-[#2563EB] text-white'
-                        }`}
-                      >
-                        {rival.alignment === 'inner' ? 'Inner' : rival.partyId}
-                      </span>
-                      <span className="truncate text-xs font-extrabold text-[#1E293B]">
-                        {rival.name}
-                      </span>
-                    </div>
-                    <span className="shrink-0 font-mono-tabular text-[10px] font-extrabold text-slate-700">
-                      Pwr {rival.power} · Host {rival.hostility}
-                    </span>
-                  </div>
-
-                  <div className="text-[10px] font-semibold text-slate-600">
-                    {rival.roleTitle} · {rival.lastAttackSummary}
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-1.5">
-                    <button
-                      type="button"
-                      disabled={apLeft <= 0 || state.inPrisonYears > 0}
-                      onClick={() => onCounterRival(rival.id, 'debate')}
-                      className="btn-civic rounded-lg border border-slate-300 bg-white px-2 py-1 text-[10px] font-extrabold text-[#15803D] hover:border-[#15803D] disabled:opacity-45 min-h-[32px]"
-                    >
-                      Debate (Free)
-                    </button>
-                    <button
-                      type="button"
-                      disabled={
-                        apLeft <= 0 ||
-                        state.inPrisonYears > 0 ||
-                        state.bankBalance < digCost
-                      }
-                      onClick={() => onCounterRival(rival.id, 'dig_dirt')}
-                      className="btn-civic rounded-lg border border-rose-300 bg-rose-50 px-2 py-1 text-[10px] font-extrabold text-rose-700 hover:border-rose-500 disabled:opacity-45 min-h-[32px]"
-                    >
-                      Dirt ({formatMoney(digCost)})
-                    </button>
-                    <button
-                      type="button"
-                      disabled={
-                        apLeft <= 0 ||
-                        state.inPrisonYears > 0 ||
-                        state.bankBalance < truceCost
-                      }
-                      onClick={() => onCounterRival(rival.id, 'truce')}
-                      className="btn-civic rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-[10px] font-extrabold text-[#92400E] hover:border-amber-500 disabled:opacity-45 min-h-[32px]"
-                    >
-                      Truce ({formatMoney(truceCost)})
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-
           {/* Career Ladder with Cel-Shaded Badges */}
           <section className="space-y-2">
             <div className="flex items-center justify-between">
@@ -641,6 +563,13 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
                 const isPassed = state.office > officeId;
                 const isNext = state.office + 1 === officeId;
                 const isDirectBallotTier = officeId <= 3;
+                const isInd = state.playerPartyId === 'IND';
+                const thresholds = isDirectBallotTier
+                  ? computePopulationElectionThresholds(state, officeId)
+                  : null;
+                const nomFee = isDirectBallotTier
+                  ? getGeneralElectionNominationFee(officeId)
+                  : 0;
 
                 return (
                   <div
@@ -677,16 +606,16 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
                             <span>Salary {formatMoney(spec.salary)}/yr</span>
                             <span>· Age {spec.minAge}+</span>
                             <span>· Term {spec.minTermYears}y</span>
-                            {isDirectBallotTier && (
+                            {isDirectBallotTier && thresholds && (
                               <>
+                                <span>· Pop {thresholds.areaPopulation.toLocaleString('en-US')}</span>
+                                <span>· Rec Fol {thresholds.recommendedFollowers.toLocaleString('en-US')}</span>
+                                <span>· Rec Infl {thresholds.recommendedInfluence}</span>
                                 <span>· Appr {spec.minApproval}%</span>
                                 <span>· Ward {spec.minWardTrust}%</span>
-                                <span>· Back {spec.minBacking}%</span>
-                                <span>· Infl {spec.minInfluence}</span>
-                                <span>· Fol {spec.minFollowing.toLocaleString('en-US')}</span>
                                 <span>· Deliv {spec.minDeliveries}</span>
                                 <span className="font-bold text-[#1E293B]">
-                                  · Cost {formatMoney(spec.minCost)}
+                                  · Fee {formatMoney(nomFee)} ({isInd ? 'Self' : 'Party'})
                                 </span>
                               </>
                             )}
@@ -695,24 +624,39 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
                       </div>
 
                       {officeId > state.office && isDirectBallotTier && (
-                        <button
-                          type="button"
-                          disabled={state.inPrisonYears > 0 || state.treasonWarrantActive}
-                          onClick={() => onRunForOffice(officeId)}
-                          className={`btn-civic inline-flex shrink-0 items-center gap-1 rounded-xl border px-2.5 py-2 text-[11px] font-extrabold shadow-xs min-h-[40px] disabled:opacity-40 ${
-                            isNext && eligibility.eligible
-                              ? 'border-[#1E293B] bg-[#FACC15] text-[#1E293B] hover:brightness-105'
-                              : 'border-amber-500 bg-amber-50 text-amber-900 hover:bg-amber-100'
-                          }`}
-                        >
-                          <span>{isNext && eligibility.eligible ? 'Run' : 'Test Waters'}</span>
-                          <ArrowUpRight className="h-3.5 w-3.5" />
-                        </button>
+                        isInd ? (
+                          <button
+                            type="button"
+                            disabled={
+                              state.inPrisonYears > 0 ||
+                              state.treasonWarrantActive ||
+                              !getGeneralElectionWindowStatus(state).isOpen
+                            }
+                            onClick={() => onRunForOffice(officeId)}
+                            className="btn-civic inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#1E293B] bg-[#FACC15] px-2.5 py-2 text-[10.5px] font-extrabold text-[#1E293B] shadow-xs min-h-[40px] hover:brightness-105 disabled:opacity-40"
+                          >
+                            <span>
+                              {getGeneralElectionWindowStatus(state).isOpen
+                                ? 'Run (General)'
+                                : `Awaiting ${getGeneralElectionWindowStatus(state).nextYear}`}
+                            </span>
+                            <ArrowUpRight className="h-3.5 w-3.5" />
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setSubTab('party_hq')}
+                            className="btn-civic inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#15803D] bg-emerald-50 px-2.5 py-2 text-[10.5px] font-extrabold text-[#15803D] shadow-xs min-h-[40px] hover:bg-emerald-100"
+                          >
+                            <span>Party HQ</span>
+                            <ArrowUpRight className="h-3.5 w-3.5" />
+                          </button>
+                        )
                       )}
 
                       {officeId > state.office && !isDirectBallotTier && (
                         <span className="shrink-0 rounded-xl border border-slate-300 bg-slate-100 px-2 py-1 text-right text-[9.5px] font-extrabold text-slate-700">
-                          {state.playerPartyId === 'IND'
+                          {isInd
                             ? 'Requires Party'
                             : officeId === 4
                             ? state.route === 'ruling'
@@ -737,12 +681,16 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
 
                     {isNext && isDirectBallotTier && !eligibility.eligible && (
                       <p className="mt-2 rounded-lg bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700">
-                        Needs (or Test Waters at brutal odds): {eligibility.reasons.join(' · ')}
+                        Needs: {eligibility.reasons.join(' · ')}
                       </p>
                     )}
-                    {isDirectBallotTier && officeId > state.office + 1 && (
-                      <p className="mt-1.5 text-[10px] font-semibold text-amber-800">
-                        Skipping ahead risks massive cash loss &amp; debt — grants +6 Name Recognition on defeat.
+                    {isDirectBallotTier && officeId > state.office && (
+                      <p className="mt-1.5 text-[10px] font-semibold text-slate-600">
+                        {isInd
+                          ? `Independent ballot: bypasses party primaries. Personal nomination fee: ${formatMoney(nomFee)} (recorded in Bank Statement).`
+                          : officeId === 1
+                          ? `Enter via Party HQ → Nominations. ${getPartyShort(state.playerPartyId, state.customParty)} covers the ${formatMoney(nomFee)} nomination fee.`
+                          : `Win the internal ${getPartyShort(state.playerPartyId, state.customParty)} nominee primary in Party HQ first. ${getPartyShort(state.playerPartyId, state.customParty)} covers the ${formatMoney(nomFee)} general election fee.`}
                       </p>
                     )}
                     {officeId === 4 && officeId > state.office && (

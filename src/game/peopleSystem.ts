@@ -198,12 +198,166 @@ export function shouldPromoteToAlly(npc: SocialNpc): boolean {
   );
 }
 
-export function generateInitialPeople(
+export interface PeoplePools {
+  citizens: SocialNpc[];
+  politicians: SocialNpc[];
+  people: SocialNpc[];
+}
+
+function normalizeCitizenNpc(npc: SocialNpc): SocialNpc {
+  return {
+    ...npc,
+    roleType: 'citizen',
+    directoryCategory: 'citizen',
+  };
+}
+
+function normalizePoliticianNpc(npc: SocialNpc): SocialNpc {
+  return {
+    ...npc,
+    roleType: 'politician',
+    directoryCategory: 'politician',
+  };
+}
+
+/**
+ * Ensures citizens[] and politicians[] are completely disjoint arrays with
+ * zero shared object references, zero overlapping IDs, and guaranteed roleType flags.
+ */
+export function syncPeoplePools(
+  rawCitizens: SocialNpc[],
+  rawPoliticians: SocialNpc[]
+): PeoplePools {
+  const polIds = new Set<string>();
+  const politicians: SocialNpc[] = [];
+  for (const raw of rawPoliticians) {
+    if (polIds.has(raw.id)) continue;
+    polIds.add(raw.id);
+    politicians.push(normalizePoliticianNpc(raw));
+  }
+  const citIds = new Set<string>();
+  const citizens: SocialNpc[] = [];
+  for (const raw of rawCitizens) {
+    if (polIds.has(raw.id) || citIds.has(raw.id)) continue;
+    citIds.add(raw.id);
+    citizens.push(normalizeCitizenNpc(raw));
+  }
+  return {
+    citizens,
+    politicians,
+    people: [...citizens, ...politicians],
+  };
+}
+
+export function getCitizensPool(state: GameState): SocialNpc[] {
+  if (Array.isArray(state.citizens)) {
+    return state.citizens.filter(
+      (p) => (p.roleType ?? p.directoryCategory ?? 'citizen') === 'citizen'
+    );
+  }
+  return (state.people ?? []).filter(
+    (p) => (p.roleType ?? p.directoryCategory ?? 'citizen') === 'citizen'
+  );
+}
+
+export function getPoliticiansPool(state: GameState): SocialNpc[] {
+  if (Array.isArray(state.politicians)) {
+    return state.politicians.filter(
+      (p) => (p.roleType ?? p.directoryCategory) === 'politician'
+    );
+  }
+  return (state.people ?? []).filter(
+    (p) => (p.roleType ?? p.directoryCategory) === 'politician'
+  );
+}
+
+/**
+ * Runtime safety guard: blocks dating, proposing, or marrying any politician,
+ * named local/ward/MP rival, active primary contender, or party leadership figure.
+ */
+export function isRestrictedFromRomance(
+  state: GameState,
+  npc: SocialNpc
+): { blocked: boolean; reason?: string } {
+  if (npc.roleType === 'politician' || npc.directoryCategory === 'politician') {
+    return {
+      blocked: true,
+      reason: `${npc.name} is a political figure — politicians cannot be dated or married.`,
+    };
+  }
+  const politicians = getPoliticiansPool(state);
+  if (politicians.some((p) => p.id === npc.id)) {
+    return {
+      blocked: true,
+      reason: `${npc.name} is listed in the Politicians directory — dating/marriage is blocked.`,
+    };
+  }
+  const normName = npc.name.trim().toLowerCase();
+  const localRivals = state.wardCampaign?.localRivals ?? [];
+  if (
+    localRivals.some(
+      (r) =>
+        r.sourcePersonId === npc.id ||
+        r.id === npc.id ||
+        r.name.trim().toLowerCase() === normName
+    )
+  ) {
+    return {
+      blocked: true,
+      reason: `${npc.name} is a named political rival — you cannot date or marry a rival.`,
+    };
+  }
+  if (
+    state.activeModal?.type === 'primary_election' &&
+    state.activeModal.primary.candidates.some(
+      (c) =>
+        c.id !== 'player' &&
+        (c.id === npc.id || c.name.trim().toLowerCase() === normName)
+    )
+  ) {
+    return {
+      blocked: true,
+      reason: `${npc.name} is a party primary contender — romance is disabled.`,
+    };
+  }
+  if (
+    (state.personnel ?? []).some(
+      (p) => p.id === npc.id || p.name.trim().toLowerCase() === normName
+    )
+  ) {
+    return {
+      blocked: true,
+      reason: `${npc.name} is an active/retired state or party figure — romance is disabled.`,
+    };
+  }
+  const partyStructures = state.partyStructures;
+  if (partyStructures) {
+    const leadershipNames = new Set<string>();
+    const leadershipIds = new Set<string>();
+    Object.values(partyStructures).forEach((slots) => {
+      if (!Array.isArray(slots)) return;
+      slots.forEach((slot) => {
+        if (!slot || slot.isPlayer) return;
+        if (slot.npcId) leadershipIds.add(slot.npcId);
+        if (slot.holderName) leadershipNames.add(slot.holderName.trim().toLowerCase());
+      });
+    });
+    if (leadershipIds.has(npc.id) || leadershipNames.has(normName)) {
+      return {
+        blocked: true,
+        reason: `${npc.name} sits in party leadership — romance is disabled.`,
+      };
+    }
+  }
+  return { blocked: false };
+}
+
+export function generateInitialPools(
   homeTown = 'Gaborone',
   rng: PeopleRng = Math.random,
   baseYear = 2026,
   freshCohortOnly = false
-): SocialNpc[] {
+): PeoplePools {
   const signatureCast: SocialNpc[] = freshCohortOnly
     ? []
     : [
@@ -444,26 +598,40 @@ export function generateInitialPeople(
   ];
 
   const existingNames = new Set(signatureCast.map((p) => p.name));
-  const citizenTarget = TARGET_CITIZEN_POOL;
-  const politicianTarget = TARGET_POLITICIAN_POOL;
-  const existingCitizens = signatureCast.filter((p) => p.directoryCategory !== 'politician').length;
-  const existingPoliticians = signatureCast.filter((p) => p.directoryCategory === 'politician').length;
+  const signatureCitizens = signatureCast
+    .filter((p) => p.directoryCategory !== 'politician')
+    .map(normalizeCitizenNpc);
+  const signaturePoliticians = signatureCast
+    .filter((p) => p.directoryCategory === 'politician')
+    .map(normalizePoliticianNpc);
 
   const extraCitizens: SocialNpc[] = [];
-  for (let i = 0; i < Math.max(0, citizenTarget - existingCitizens); i++) {
+  for (let i = 0; i < Math.max(0, TARGET_CITIZEN_POOL - signatureCitizens.length); i++) {
     const npc = generateFreshSocialNpc('citizen', baseYear, i + 1, rng, existingNames);
     existingNames.add(npc.name);
     extraCitizens.push(npc);
   }
 
   const extraPoliticians: SocialNpc[] = [];
-  for (let i = 0; i < Math.max(0, politicianTarget - existingPoliticians); i++) {
+  for (let i = 0; i < Math.max(0, TARGET_POLITICIAN_POOL - signaturePoliticians.length); i++) {
     const npc = generateFreshSocialNpc('politician', baseYear, i + 1, rng, existingNames);
     existingNames.add(npc.name);
     extraPoliticians.push(npc);
   }
 
-  return [...signatureCast, ...extraCitizens, ...extraPoliticians];
+  return syncPeoplePools(
+    [...signatureCitizens, ...extraCitizens],
+    [...signaturePoliticians, ...extraPoliticians]
+  );
+}
+
+export function generateInitialPeople(
+  homeTown = 'Gaborone',
+  rng: PeopleRng = Math.random,
+  baseYear = 2026,
+  freshCohortOnly = false
+): SocialNpc[] {
+  return generateInitialPools(homeTown, rng, baseYear, freshCohortOnly).people;
 }
 
 function generateFreshSocialNpc(
@@ -506,6 +674,7 @@ function generateFreshSocialNpc(
       age: 25 + Math.floor(rng() * 27),
       town,
       relationshipType: 'acquaintance',
+      roleType: 'politician',
       directoryCategory: 'politician',
       isAlly: false,
       affection: 20 + Math.floor(rng() * 22),
@@ -518,46 +687,59 @@ function generateFreshSocialNpc(
     };
   }
 
-  const arches: SocialNpcArchetype[] = ['Artist', 'Businessperson', 'Professional', 'Socialite', 'Influencer'];
-  const arch = arches[Math.floor(rng() * arches.length)] ?? 'Professional';
-  const roleMap: Record<SocialNpcArchetype, string> = {
-    Artist: 'Musician & Event Host',
-    Businessperson: 'SME Entrepreneur',
-    Professional: 'Civil Engineer',
-    Socialite: 'VIP Lounge Curator',
-    Influencer: 'Digital Creator',
-    'Party Activist': 'Local Organizer',
-  };
-  const sectorFits: Array<{ sector: BusinessSectorId; role: WorkerRole }> = [
-    { sector: 'construction', role: 'site_foremen' },
-    { sector: 'transport', role: 'fleet_managers' },
-    { sector: 'security', role: 'ops_director' },
-    { sector: 'warehouse', role: 'warehouse_managers' },
-    { sector: 'farming', role: 'farm_managers' },
+  const citizenProfiles: Array<{
+    archetype: SocialNpcArchetype;
+    roleTitle: string;
+    minAge: number;
+    ageSpan: number;
+    sectorFit?: BusinessSectorId;
+    workerRoleFit?: WorkerRole;
+  }> = [
+    { archetype: 'Professional', roleTitle: 'Primary School Teacher', minAge: 23, ageSpan: 26 },
+    { archetype: 'Professional', roleTitle: 'Registered Nurse', minAge: 23, ageSpan: 25 },
+    { archetype: 'Professional', roleTitle: 'Diamond Mine Technician', minAge: 24, ageSpan: 24, sectorFit: 'construction', workerRoleFit: 'site_foremen' },
+    { archetype: 'Businessperson', roleTitle: 'Small Business Owner', minAge: 26, ageSpan: 28, sectorFit: 'warehouse', workerRoleFit: 'warehouse_managers' },
+    { archetype: 'Professional', roleTitle: 'University Student', minAge: 19, ageSpan: 7 },
+    { archetype: 'Businessperson', roleTitle: 'Cattle & Crop Farmer', minAge: 27, ageSpan: 34, sectorFit: 'farming', workerRoleFit: 'farm_managers' },
+    { archetype: 'Professional', roleTitle: 'Retired Civil Servant', minAge: 56, ageSpan: 9 },
+    { archetype: 'Artist', roleTitle: 'Musician & Event Host', minAge: 21, ageSpan: 18 },
+    { archetype: 'Socialite', roleTitle: 'Boutique & Events Host', minAge: 22, ageSpan: 16 },
+    { archetype: 'Influencer', roleTitle: 'Digital Creator', minAge: 20, ageSpan: 14 },
+    { archetype: 'Professional', roleTitle: 'Civil Engineer', minAge: 26, ageSpan: 22, sectorFit: 'construction', workerRoleFit: 'site_foremen' },
+    { archetype: 'Businessperson', roleTitle: 'Transport Fleet Owner', minAge: 28, ageSpan: 24, sectorFit: 'transport', workerRoleFit: 'fleet_managers' },
+    { archetype: 'Businessperson', roleTitle: 'Private Security Manager', minAge: 28, ageSpan: 22, sectorFit: 'security', workerRoleFit: 'ops_director' },
   ];
-  const fit = arch === 'Professional' || arch === 'Businessperson'
-    ? sectorFits[Math.floor(rng() * sectorFits.length)]
-    : undefined;
+  const prof = citizenProfiles[Math.floor(rng() * citizenProfiles.length)] ?? citizenProfiles[0];
+  const arch = prof.archetype;
 
   return {
     id: `npc_cit_${year}_${idx}_${Math.floor(rng() * 99999)}`,
     name: `${fn} ${ln}`,
     archetype: arch,
-    roleTitle: roleMap[arch],
-    age: 20 + Math.floor(rng() * 25),
+    roleTitle: prof.roleTitle,
+    age: prof.minAge + Math.floor(rng() * prof.ageSpan),
     town,
     relationshipType: 'acquaintance',
+    roleType: 'citizen',
     directoryCategory: 'citizen',
     isAlly: false,
     affection: 22 + Math.floor(rng() * 26),
     trust: 24 + Math.floor(rng() * 24),
     popularity: 35 + Math.floor(rng() * 52),
     looks: 58 + Math.floor(rng() * 35),
-    wealthStandards: arch === 'Socialite' || arch === 'Influencer' ? 72 + Math.floor(rng() * 22) : 34 + Math.floor(rng() * 38),
-    sectorFit: fit?.sector,
-    workerRoleFit: fit?.role,
-    expectedSalary: 18000 + Math.floor(rng() * 30000),
-    bio: `Working in ${town} and building fresh civic and business networks.`,
+    wealthStandards:
+      arch === 'Socialite' || arch === 'Influencer'
+        ? 72 + Math.floor(rng() * 22)
+        : prof.roleTitle === 'University Student'
+        ? 22 + Math.floor(rng() * 22)
+        : 34 + Math.floor(rng() * 38),
+    sectorFit: prof.sectorFit,
+    workerRoleFit: prof.workerRoleFit,
+    expectedSalary:
+      prof.roleTitle === 'University Student'
+        ? 10000 + Math.floor(rng() * 10000)
+        : 18000 + Math.floor(rng() * 30000),
+    bio: `${prof.roleTitle} living in ${town} with strong local community roots.`,
   };
 }
 
@@ -650,8 +832,8 @@ export function evaluateSocialAttraction(
 
 export function computePopularityScore(state: GameState): number {
   const existing = state.popularityScore ?? Math.round((state.nameRecognition ?? 10) * 0.75 + 6);
-  const people = state.people ?? [];
-  const connected = people.filter(
+  const pools = syncPeoplePools(getCitizensPool(state), getPoliticiansPool(state));
+  const connected = pools.people.filter(
     (p) =>
       p.isAlly ||
       p.relationshipType === 'friend' ||
@@ -680,8 +862,9 @@ export function partyWithSocialNpc(
     return { state, ok: false, message: 'No action points left or currently detained.' };
   }
   const venue = PARTY_VENUES.find((v) => v.id === venueId);
-  const people = state.people ?? [];
-  const npc = people.find((p) => p.id === npcId);
+  const curCitizens = getCitizensPool(state);
+  const curPoliticians = getPoliticiansPool(state);
+  const npc = curCitizens.find((p) => p.id === npcId) ?? curPoliticians.find((p) => p.id === npcId);
   if (!venue || !npc) {
     return { state, ok: false, message: 'Person or venue not found.' };
   }
@@ -697,7 +880,7 @@ export function partyWithSocialNpc(
   const nextRel =
     npc.relationshipType === 'acquaintance' && nextAff >= 45 ? 'friend' : npc.relationshipType;
 
-  const updatedPeople = people.map((p) => {
+  const patchNpc = (p: SocialNpc): SocialNpc => {
     if (p.id !== npcId) return p;
     const updated: SocialNpc = {
       ...p,
@@ -707,7 +890,11 @@ export function partyWithSocialNpc(
       lastInteractionYear: state.year,
     };
     return { ...updated, isAlly: shouldPromoteToAlly(updated) };
-  });
+  };
+  const syncedPools = syncPeoplePools(
+    curCitizens.map(patchNpc),
+    curPoliticians.map(patchNpc)
+  );
 
   let nextState: GameState = {
     ...state,
@@ -716,7 +903,9 @@ export function partyWithSocialNpc(
     popularityScore: nextPop,
     nameRecognition: nextRec,
     health: nextHealth,
-    people: updatedPeople,
+    citizens: syncedPools.citizens,
+    politicians: syncedPools.politicians,
+    people: syncedPools.people,
     logs: [
       mkLog(
         state.age,
@@ -782,9 +971,31 @@ export function dateSocialNpc(
   if (state.inPrisonYears > 0 || state.actionPoints <= 0) {
     return { state, ok: false, accepted: false, message: 'No action points left or in prison.' };
   }
-  const people = state.people ?? [];
-  const npc = people.find((p) => p.id === npcId);
-  if (!npc) return { state, ok: false, accepted: false, message: 'Person not found.' };
+  const curCitizens = getCitizensPool(state);
+  const curPoliticians = getPoliticiansPool(state);
+  const npcInCitizens = curCitizens.find((p) => p.id === npcId);
+  if (!npcInCitizens) {
+    const npcInPoliticians = curPoliticians.find((p) => p.id === npcId);
+    if (npcInPoliticians) {
+      return {
+        state,
+        ok: false,
+        accepted: false,
+        message: `${npcInPoliticians.name} is a political figure — you can only date or marry everyday citizens.`,
+      };
+    }
+    return { state, ok: false, accepted: false, message: 'Citizen not found in the Citizens directory.' };
+  }
+  const restriction = isRestrictedFromRomance(state, npcInCitizens);
+  if (restriction.blocked) {
+    return {
+      state,
+      ok: false,
+      accepted: false,
+      message: restriction.reason ?? 'Political figures and rivals cannot be dated or married.',
+    };
+  }
+  const npc = npcInCitizens;
 
   // STRICT RULE: Can ONLY marry someone you have actively asked out & dated!
   if (action === 'propose' && npc.relationshipType !== 'dating' && npc.relationshipType !== 'partner') {
@@ -882,15 +1093,8 @@ export function dateSocialNpc(
     }
   }
 
-  let nextState: GameState = {
-    ...state,
-    actionPoints: state.actionPoints - 1,
-    bankBalance: state.bankBalance - (action === 'propose' && !accepted ? Math.round(cost * 0.08) : cost),
-    spouse: nextSpouse,
-    popularityScore: nextPop,
-    hasAffair: nextHasAffair,
-    affairPartner: nextAffairPartner,
-    people: people.map((p) => {
+  const updatedPools = syncPeoplePools(
+    curCitizens.map((p) => {
       if (p.id !== npcId) return p;
       const updated: SocialNpc = {
         ...p,
@@ -901,6 +1105,20 @@ export function dateSocialNpc(
       };
       return { ...updated, isAlly: shouldPromoteToAlly(updated) };
     }),
+    curPoliticians
+  );
+
+  let nextState: GameState = {
+    ...state,
+    actionPoints: state.actionPoints - 1,
+    bankBalance: state.bankBalance - (action === 'propose' && !accepted ? Math.round(cost * 0.08) : cost),
+    spouse: nextSpouse,
+    popularityScore: nextPop,
+    hasAffair: nextHasAffair,
+    affairPartner: nextAffairPartner,
+    citizens: updatedPools.citizens,
+    politicians: updatedPools.politicians,
+    people: updatedPools.people,
     logs: [
       mkLog(
         state.age,
@@ -974,8 +1192,9 @@ export function hireSocialNpc(
   if (state.inPrisonYears > 0 || state.actionPoints <= 0) {
     return { state, ok: false, message: 'No action points left or currently in prison.' };
   }
-  const people = state.people ?? [];
-  const npc = people.find((p) => p.id === npcId);
+  const curCitizens = getCitizensPool(state);
+  const curPoliticians = getPoliticiansPool(state);
+  const npc = curCitizens.find((p) => p.id === npcId) ?? curPoliticians.find((p) => p.id === npcId);
   if (!npc) return { state, ok: false, message: 'Person not found.' };
 
   const hireCost = Math.round(npc.expectedSalary * 0.2);
@@ -989,6 +1208,21 @@ export function hireSocialNpc(
     }
     const nextPop = clamp((state.popularityScore ?? 15) + Math.round(npc.popularity * 0.08));
     const nextRec = clamp((state.nameRecognition ?? 10) + 4);
+    const patchAide = (p: SocialNpc): SocialNpc => {
+      if (p.id !== npcId) return p;
+      const updated: SocialNpc = {
+        ...p,
+        hiredAsAide: true,
+        trust: clamp(p.trust + 10),
+        affection: clamp(p.affection + 8),
+        relationshipType: p.relationshipType === 'acquaintance' ? 'aide' : p.relationshipType,
+      };
+      return { ...updated, isAlly: shouldPromoteToAlly(updated) };
+    };
+    const aidePools = syncPeoplePools(
+      curCitizens.map(patchAide),
+      curPoliticians.map(patchAide)
+    );
     return {
       state: {
         ...state,
@@ -997,17 +1231,9 @@ export function hireSocialNpc(
         popularityScore: nextPop,
         nameRecognition: nextRec,
         stats: { ...state.stats, approval: clamp(state.stats.approval + 2) },
-        people: people.map((p) => {
-          if (p.id !== npcId) return p;
-          const updated: SocialNpc = {
-            ...p,
-            hiredAsAide: true,
-            trust: clamp(p.trust + 10),
-            affection: clamp(p.affection + 8),
-            relationshipType: p.relationshipType === 'acquaintance' ? 'aide' : p.relationshipType,
-          };
-          return { ...updated, isAlly: shouldPromoteToAlly(updated) };
-        }),
+        citizens: aidePools.citizens,
+        politicians: aidePools.politicians,
+        people: aidePools.people,
         logs: [
           mkLog(
             state.age,
@@ -1075,16 +1301,27 @@ export function hireSocialNpc(
               employees: [...(c.employees ?? []), newEmp],
             }
       ),
-      people: people.map((p) => {
-        if (p.id !== npcId) return p;
-        const updated: SocialNpc = {
-          ...p,
-          hiredCompanyId: targetComp.id,
-          trust: clamp(p.trust + 12),
-          relationshipType: p.relationshipType === 'acquaintance' ? 'employee' : p.relationshipType,
+      ...(() => {
+        const patchCompany = (p: SocialNpc): SocialNpc => {
+          if (p.id !== npcId) return p;
+          const updated: SocialNpc = {
+            ...p,
+            hiredCompanyId: targetComp.id,
+            trust: clamp(p.trust + 12),
+            relationshipType: p.relationshipType === 'acquaintance' ? 'employee' : p.relationshipType,
+          };
+          return { ...updated, isAlly: shouldPromoteToAlly(updated) };
         };
-        return { ...updated, isAlly: shouldPromoteToAlly(updated) };
-      }),
+        const compPools = syncPeoplePools(
+          curCitizens.map(patchCompany),
+          curPoliticians.map(patchCompany)
+        );
+        return {
+          citizens: compPools.citizens,
+          politicians: compPools.politicians,
+          people: compPools.people,
+        };
+      })(),
       logs: [
         mkLog(
           state.age,
@@ -1102,30 +1339,38 @@ export function hireSocialNpc(
 }
 
 /**
- * 6-month (half-year) dynamic directory rotation over months:
+ * 6-month (half-year) independent rotation for citizens[] and politicians[]:
  * keeps Allies intact during the player's lifetime, retires elders past max lifespan,
- * and rotates out oldest casual faces for fresh young/working adults.
+ * and rotates out oldest casual faces for fresh young/working adults in each respective pool.
  */
-export function rotateSocialPeopleHalfYear(
+export function rotatePeoplePoolsHalfYear(
   state: GameState,
   rng: PeopleRng = Math.random
-): SocialNpc[] {
-  const existing = state.people ?? [];
-  const savedPermanent = existing.filter((p) => p.isAlly);
-  const casualCitizens = existing.filter(
-    (p) => !p.isAlly && p.directoryCategory !== 'politician' && p.age < MAX_CASUAL_CITIZEN_AGE
+): PeoplePools {
+  const existingCitizens = getCitizensPool(state);
+  const existingPoliticians = getPoliticiansPool(state);
+
+  const savedCitizenAllies = existingCitizens.filter((p) => p.isAlly);
+  const savedPoliticianAllies = existingPoliticians.filter((p) => p.isAlly);
+
+  const casualCitizens = existingCitizens.filter(
+    (p) => !p.isAlly && p.age < MAX_CASUAL_CITIZEN_AGE
   );
-  const casualPoliticians = existing.filter(
-    (p) => !p.isAlly && p.directoryCategory === 'politician' && p.age < MAX_CASUAL_POLITICIAN_AGE
+  const casualPoliticians = existingPoliticians.filter(
+    (p) => !p.isAlly && p.age < MAX_CASUAL_POLITICIAN_AGE
   );
 
-  // Rotate oldest casual faces from the front of the list
+  // Rotate oldest casual faces from the front of each independent list
   const dropCit = Math.min(3, Math.max(0, casualCitizens.length - 10));
   const dropPol = Math.min(2, Math.max(0, casualPoliticians.length - 5));
   const keptCitizens = casualCitizens.slice(dropCit);
   const keptPoliticians = casualPoliticians.slice(dropPol);
 
-  const usedNames = new Set(existing.map((p) => p.name));
+  const usedNames = new Set([
+    ...existingCitizens.map((p) => p.name),
+    ...existingPoliticians.map((p) => p.name),
+  ]);
+
   const newCitizens: SocialNpc[] = [];
   const neededCit = Math.max(2, TARGET_CITIZEN_POOL - keptCitizens.length);
   for (let i = 0; i < Math.min(6, neededCit); i++) {
@@ -1142,23 +1387,30 @@ export function rotateSocialPeopleHalfYear(
     newPoliticians.push(npc);
   }
 
-  return [
-    ...savedPermanent,
-    ...keptCitizens,
-    ...newCitizens,
-    ...keptPoliticians,
-    ...newPoliticians,
-  ];
+  return syncPeoplePools(
+    [...savedCitizenAllies, ...keptCitizens, ...newCitizens],
+    [...savedPoliticianAllies, ...keptPoliticians, ...newPoliticians]
+  );
+}
+
+export function rotateSocialPeopleHalfYear(
+  state: GameState,
+  rng: PeopleRng = Math.random
+): SocialNpc[] {
+  return rotatePeoplePoolsHalfYear(state, rng).people;
 }
 
 /**
- * Dynamic annual aging, elder retirement/removal, directory rotation
- * (preserving Allies/Dates/Spouse during lifetime!), and marriage/divorce collapse checks.
+ * Dynamic annual aging, elder retirement/removal, independent pool rotation
+ * for citizens[] and politicians[] (preserving Allies/Dates/Spouse during lifetime!),
+ * and marriage/divorce collapse checks.
  */
 export function ageSocialPeopleYear(
   state: GameState,
   rng: PeopleRng = Math.random
 ): {
+  citizens: SocialNpc[];
+  politicians: SocialNpc[];
   people: SocialNpc[];
   popularityScore: number;
   spouse: GameState['spouse'];
@@ -1168,7 +1420,8 @@ export function ageSocialPeopleYear(
   extraLogs: LifeLogEntry[];
   divorced: boolean;
 } {
-  const existing = state.people ?? [];
+  const existingCitizens = getCitizensPool(state);
+  const existingPoliticians = getPoliticiansPool(state);
   const extraLogs: LifeLogEntry[] = [];
   let bankBalanceDelta = 0;
   let healthDelta = 0;
@@ -1176,71 +1429,84 @@ export function ageSocialPeopleYear(
   let divorced = false;
   let nextSpouse = state.spouse;
 
-  const aged = existing.map((p) => {
+  const ageEntry = (p: SocialNpc): SocialNpc => {
     const nextAge = p.age + 1;
     const nextAff =
       p.lastInteractionYear === state.year - 1
         ? p.affection
-        : clamp(p.affection - (p.relationshipType === 'dating' || p.relationshipType === 'partner' ? 2 : 0));
+        : clamp(
+            p.affection -
+              (p.relationshipType === 'dating' || p.relationshipType === 'partner' ? 2 : 0)
+          );
     const updated = { ...p, age: nextAge, affection: nextAff };
     return { ...updated, isAlly: shouldPromoteToAlly(updated) };
-  });
+  };
 
-  // Allies remain persistent during the character's lifetime, retiring naturally only at extreme old age
-  const savedPermanent: SocialNpc[] = [];
-  for (const p of aged) {
-    if (!p.isAlly) continue;
-    if (p.age >= MAX_ALLY_LIFESPAN + 2 || (p.age >= MAX_ALLY_LIFESPAN - 2 && rng() < 0.35)) {
-      if (nextSpouse && (nextSpouse.spouseNpcId === p.id || nextSpouse.name === p.name)) {
-        nextSpouse = null;
-        extraLogs.push(
-          mkLog(
-            state.age + 1,
-            state.year + 1,
-            'family',
-            `${p.name} Passed Away of Old Age`,
-            `Your longtime spouse ${p.name} died peacefully at age ${p.age}.`
-          )
-        );
-      } else {
-        extraLogs.push(
-          mkLog(
-            state.age + 1,
-            state.year + 1,
-            'career',
-            `Longtime Ally ${p.name} Passed Away`,
-            `Your ally ${p.name} passed away of old age at ${p.age}.`
-          )
-        );
+  const agedCitizens = existingCitizens.map(ageEntry);
+  const agedPoliticians = existingPoliticians.map(ageEntry);
+
+  const filterAlliesByLifespan = (list: SocialNpc[]): SocialNpc[] => {
+    const kept: SocialNpc[] = [];
+    for (const p of list) {
+      if (!p.isAlly) continue;
+      if (p.age >= MAX_ALLY_LIFESPAN + 2 || (p.age >= MAX_ALLY_LIFESPAN - 2 && rng() < 0.35)) {
+        if (nextSpouse && (nextSpouse.spouseNpcId === p.id || nextSpouse.name === p.name)) {
+          nextSpouse = null;
+          extraLogs.push(
+            mkLog(
+              state.age + 1,
+              state.year + 1,
+              'family',
+              `${p.name} Passed Away of Old Age`,
+              `Your longtime spouse ${p.name} died peacefully at age ${p.age}.`
+            )
+          );
+        } else {
+          extraLogs.push(
+            mkLog(
+              state.age + 1,
+              state.year + 1,
+              'career',
+              `Longtime Ally ${p.name} Passed Away`,
+              `Your ally ${p.name} passed away of old age at ${p.age}.`
+            )
+          );
+        }
+        continue;
       }
-      continue;
+      kept.push(p);
     }
-    savedPermanent.push(p);
-  }
+    return kept;
+  };
 
-  // Retire/remove casual elders past max lifespan
-  const casualCitizens = aged.filter(
+  const savedCitizenAllies = filterAlliesByLifespan(agedCitizens);
+  const savedPoliticianAllies = filterAlliesByLifespan(agedPoliticians);
+
+  // Independently retire/remove casual elders past max lifespan in each pool
+  const casualCitizens = agedCitizens.filter(
     (p) =>
       !p.isAlly &&
-      p.directoryCategory !== 'politician' &&
       p.age < MAX_CASUAL_CITIZEN_AGE &&
       !(p.age >= MAX_CASUAL_CITIZEN_AGE - 4 && rng() < 0.35)
   );
-  const casualPoliticians = aged.filter(
+  const casualPoliticians = agedPoliticians.filter(
     (p) =>
       !p.isAlly &&
-      p.directoryCategory === 'politician' &&
       p.age < MAX_CASUAL_POLITICIAN_AGE &&
       !(p.age >= MAX_CASUAL_POLITICIAN_AGE - 4 && rng() < 0.4)
   );
 
-  // Rotate oldest casual faces out from the front and spawn fresh young/working adults
+  // Rotate oldest casual faces out from the front and spawn fresh young/working adults per pool
   const dropCit = Math.min(4, Math.max(0, casualCitizens.length - 12));
   const dropPol = Math.min(2, Math.max(0, casualPoliticians.length - 6));
   const keptCitizens = casualCitizens.slice(dropCit);
   const keptPoliticians = casualPoliticians.slice(dropPol);
 
-  const usedNames = new Set(aged.map((p) => p.name));
+  const usedNames = new Set([
+    ...agedCitizens.map((p) => p.name),
+    ...agedPoliticians.map((p) => p.name),
+  ]);
+
   const neededCitizens = Math.max(2, TARGET_CITIZEN_POOL - keptCitizens.length);
   const newCitizens: SocialNpc[] = [];
   for (let i = 0; i < neededCitizens; i++) {
@@ -1257,7 +1523,8 @@ export function ageSocialPeopleYear(
     newPoliticians.push(npc);
   }
 
-  let finalPeople = [...savedPermanent, ...keptCitizens, ...newCitizens, ...keptPoliticians, ...newPoliticians];
+  let nextCitizens = [...savedCitizenAllies, ...keptCitizens, ...newCitizens];
+  let nextPoliticians = [...savedPoliticianAllies, ...keptPoliticians, ...newPoliticians];
 
   // Marriage happiness decay & DIVORCE filing check
   if (nextSpouse) {
@@ -1290,7 +1557,7 @@ export function ageSocialPeopleYear(
       const spouseNpcId = nextSpouse.spouseNpcId;
       nextSpouse = null;
       if (spouseNpcId) {
-        finalPeople = finalPeople.map((p) =>
+        nextCitizens = nextCitizens.map((p) =>
           p.id === spouseNpcId
             ? { ...p, relationshipType: 'acquaintance', affection: 12, trust: 15, isAlly: false }
             : p
@@ -1317,11 +1584,14 @@ export function ageSocialPeopleYear(
     }
   }
 
+  const finalPools = syncPeoplePools(nextCitizens, nextPoliticians);
   const basePop = state.popularityScore ?? computePopularityScore(state);
   const nextPop = clamp(basePop - 1);
 
   return {
-    people: finalPeople,
+    citizens: finalPools.citizens,
+    politicians: finalPools.politicians,
+    people: finalPools.people,
     popularityScore: nextPop,
     spouse: nextSpouse,
     bankBalanceDelta,

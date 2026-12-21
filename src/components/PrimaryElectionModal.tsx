@@ -9,7 +9,7 @@ import {
   applyPrimaryTactic,
   resolvePrimaryBallot,
 } from '../game/partyStructures';
-import { getOfficeTitle } from '../game/engine';
+import { getGeneralElectionWindowStatus, getOfficeTitle } from '../game/engine';
 import { CheckCircle2, Flame, Vote, X, XCircle } from 'lucide-react';
 
 interface PrimaryElectionModalProps {
@@ -84,13 +84,21 @@ export const PrimaryElectionModal: React.FC<PrimaryElectionModalProps> = ({
               <span>
                 {isPartyRole
                   ? 'Elective Party Congress · Internal Ballot'
-                  : 'Bhora Dza Bophirima · Primary Ballot'}
+                  : `${primary.levelLabel ?? 'Seat'} · Single Nominee Selection`}
               </span>
             </div>
             <h2 className="text-base font-extrabold leading-tight mt-0.5">
-              {state.playerPartyId} {isPartyRole ? 'Congress' : 'Primary'}: {targetTitle}
+              {primary.partyId ?? state.playerPartyId} {isPartyRole ? 'Congress' : 'Primary'}: {targetTitle}
             </h2>
-            <p className="text-[10.5px] text-emerald-100">{primary.wardLabel}</p>
+            <p className="text-[10.5px] text-emerald-100">
+              {primary.wardLabel}
+              {primary.areaPopulation
+                ? ` · Pop ${primary.areaPopulation.toLocaleString('en-US')}`
+                : ''}
+              {primary.partyMemberPool
+                ? ` · Party Voters ~${primary.partyMemberPool.toLocaleString('en-US')}`
+                : ''}
+            </p>
           </div>
           <button
             type="button"
@@ -115,49 +123,92 @@ export const PrimaryElectionModal: React.FC<PrimaryElectionModalProps> = ({
             {primary.summary}
           </div>
 
-          {/* Candidate Share Bars */}
+          {!isPartyRole && (
+            <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-1.5 text-[10px] font-bold text-[#15803D]">
+              <span>All contenders are {primary.partyId ?? state.playerPartyId} members</span>
+              <span className="uppercase">1 Nominee Advances</span>
+            </div>
+          )}
+
+          {/* Candidate Share Bars (Sorted Highest % First) */}
           <div className="space-y-2">
-            {primary.candidates.map((c) => {
-              const pct =
+            {[...primary.candidates]
+              .sort((a, b) =>
                 primary.finished && !primary.disqualified
-                  ? Math.round(
-                      (c.votes /
-                        Math.max(
-                          1,
-                          primary.candidates.reduce((s, x) => s + x.votes, 0)
-                        )) *
-                        100
-                    )
-                  : Math.round((c.strength / totalStr) * 100);
-              return (
-                <div
-                  key={c.id}
-                  className={`rounded-xl border p-2.5 ${
-                    c.isPlayer
-                      ? 'border-[#15803D] bg-emerald-50/60'
-                      : 'border-slate-200 bg-white'
-                  }`}
-                >
-                  <div className="flex items-center justify-between text-xs font-extrabold text-[#1E293B]">
-                    <span>
-                      {c.name} {c.isPlayer && '(You)'}
-                    </span>
-                    <span className="font-mono-tabular text-[#15803D]">
-                      {pct}%{primary.finished && !primary.disqualified ? ` (${c.votes} v)` : ''}
-                    </span>
+                  ? b.votes - a.votes || b.strength - a.strength
+                  : b.strength - a.strength
+              )
+              .map((c, idx) => {
+                const totalVotes = Math.max(
+                  1,
+                  primary.candidates.reduce((s, x) => s + x.votes, 0)
+                );
+                const pct =
+                  primary.finished && !primary.disqualified
+                    ? Math.round((c.votes / totalVotes) * 100)
+                    : Math.round((c.strength / totalStr) * 100);
+                const cParty = c.partyId ?? primary.partyId ?? state.playerPartyId;
+                const isWinnerRow = primary.finished && !primary.disqualified && idx === 0;
+                return (
+                  <div
+                    key={c.id}
+                    className={`rounded-xl border p-2.5 ${
+                      c.isPlayer
+                        ? 'border-[#15803D] bg-emerald-50/60'
+                        : 'border-slate-200 bg-white'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-[#1E293B]">
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-mono-tabular text-[10px] text-slate-500">
+                          #{idx + 1}
+                        </span>
+                        <span className="shrink-0 rounded bg-[#15803D] px-1.5 py-0.5 text-[8.5px] font-extrabold text-white">
+                          {cParty}
+                        </span>
+                        <span className="truncate">
+                          {c.name} {c.isPlayer && '(You)'}
+                        </span>
+                        {isWinnerRow && (
+                          <span className="shrink-0 rounded bg-[#FACC15] px-1.5 py-0.5 text-[8px] font-extrabold text-[#1E293B] uppercase">
+                            Winner
+                          </span>
+                        )}
+                      </span>
+                      <span className="shrink-0 font-mono-tabular text-[#15803D]">
+                        {pct}%{primary.finished && !primary.disqualified ? ` (${c.votes} v)` : ''}
+                      </span>
+                    </div>
+                    {(c.intraPartyFollowers !== undefined || c.partyStanding !== undefined) && (
+                      <div className="mt-1 flex flex-wrap gap-2 text-[9.5px] font-bold text-slate-600 tabular-nums">
+                        {c.intraPartyFollowers !== undefined && (
+                          <span>
+                            Party Followers:{' '}
+                            <strong className="text-[#1E293B]">
+                              {c.intraPartyFollowers.toLocaleString('en-US')}
+                            </strong>
+                          </span>
+                        )}
+                        {c.partyStanding !== undefined && (
+                          <span>
+                            Standing:{' '}
+                            <strong className="text-[#15803D]">{c.partyStanding}%</strong>
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          c.isPlayer ? 'bg-[#15803D]' : 'bg-[#2563EB]'
+                        }`}
+                        style={{ width: `${Math.min(100, pct)}%` }}
+                      />
+                    </div>
+                    <div className="mt-0.5 text-[9.5px] text-slate-500">{c.note}</div>
                   </div>
-                  <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-200">
-                    <div
-                      className={`h-full rounded-full transition-all duration-300 ${
-                        c.isPlayer ? 'bg-[#15803D]' : 'bg-[#2563EB]'
-                      }`}
-                      style={{ width: `${Math.min(100, pct)}%` }}
-                    />
-                  </div>
-                  <div className="mt-0.5 text-[9.5px] text-slate-500">{c.note}</div>
-                </div>
-              );
-            })}
+                );
+              })}
           </div>
 
           {/* Tactics before ballot */}
@@ -219,16 +270,28 @@ export const PrimaryElectionModal: React.FC<PrimaryElectionModalProps> = ({
             </button>
           )}
 
-          {primary.finished && !isPartyRole && primary.won && (
-            <button
-              type="button"
-              onClick={onProceedGeneral}
-              className="btn-civic flex w-full items-center justify-center gap-2 rounded-xl border-2 border-[#1E293B] bg-[#15803D] py-2.5 text-xs font-extrabold text-white hover:brightness-110"
-            >
-              <CheckCircle2 className="h-4 w-4" />
-              Proceed to General Election Ballot
-            </button>
-          )}
+          {primary.finished && !isPartyRole && primary.won && (() => {
+            const genWin = getGeneralElectionWindowStatus(state);
+            return genWin.isOpen ? (
+              <button
+                type="button"
+                onClick={onProceedGeneral}
+                className="btn-civic flex w-full items-center justify-center gap-2 rounded-xl border-2 border-[#1E293B] bg-[#15803D] py-2.5 text-xs font-extrabold text-white hover:brightness-110"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                Proceed to General Ballot ({primary.partyId ?? state.playerPartyId} Pays Fee)
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onClose}
+                className="btn-civic flex w-full items-center justify-center gap-2 rounded-xl border-2 border-[#1E293B] bg-emerald-50 py-2.5 text-xs font-extrabold text-[#15803D] hover:bg-emerald-100"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                Ticket Saved — Awaiting {genWin.nextYear} General Election ({genWin.yearsRemaining}y left)
+              </button>
+            );
+          })()}
 
           {primary.finished && !isPartyRole && !primary.won && (
             <div className="space-y-2">
@@ -249,7 +312,7 @@ export const PrimaryElectionModal: React.FC<PrimaryElectionModalProps> = ({
                 className="btn-civic flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#1E293B] bg-[#FACC15] py-2 text-xs font-extrabold text-[#1E293B] hover:brightness-105"
               >
                 <Flame className="h-3.5 w-3.5" />
-                Run as Independent on General Ballot
+                Run as Independent (Pay Own Fee)
               </button>
               <div className="grid grid-cols-3 gap-1.5">
                 {rivalParties.map((rp) => (

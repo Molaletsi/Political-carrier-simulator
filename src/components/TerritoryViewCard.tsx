@@ -442,7 +442,10 @@ export const TerritoryViewCard: React.FC<TerritoryViewCardProps> = ({
               <div className="flex items-center justify-between">
                 <div>
                   <div className="text-xs font-extrabold text-[#1E293B]">
-                    {selectedWard.name} ({selectedWard.voters.toLocaleString('en-US')} voters)
+                    {selectedWard.name}
+                  </div>
+                  <div className="text-[10.5px] font-bold text-slate-600 tabular-nums">
+                    Pop {(selectedWard.population || Math.round(selectedWard.voters / 0.65)).toLocaleString('en-US')} · {selectedWard.voters.toLocaleString('en-US')} voters
                   </div>
                   <div className="text-[11px] text-slate-600">
                     Mood: {selectedWard.mood}

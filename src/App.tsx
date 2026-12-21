@@ -37,6 +37,7 @@ import {
   buyOrUpgradeBusiness,
   campaignInSettlement,
   canContestParliamentSeat,
+  canEnterGeneralElectionNow,
   commitCrimeAction,
   continueAsHeir,
   counterRival,
@@ -50,8 +51,10 @@ import {
   ensureWardCampaignState,
   generateCandidatesForCompany,
   generateInitialChronicle,
-  generateInitialPeople,
+  generateInitialPools,
+  syncPeoplePools,
   generateMemberTreasuryRequests,
+  getActiveNominationOffice,
   getActiveTenders,
   launchSeatPrimary,
   shouldTriggerPrimary,
@@ -95,6 +98,7 @@ import {
   resolveBlackmail,
   resolveBudgetVote,
   resolveByElection,
+  resolveCampaignTierForOffice,
   resolveCoalitionDeal,
   resolveCrackdown,
   resolveCoup,
@@ -116,6 +120,7 @@ import {
   setMinimumWagePolicy,
   setSchoolAllowancePolicy,
   startAffair,
+  startCampaignForTier,
   stepDownAndRetire,
   submitNationalBudget,
   switchParty,
@@ -282,6 +287,7 @@ function loadSavedState(): GameState | null {
             ? parsed.treasurerEmbezzledTotal
             : 0,
         primaryWonForOffice: parsed.primaryWonForOffice ?? null,
+        primaryNominationSeat: parsed.primaryNominationSeat ?? null,
         primaryBlockedOffice: parsed.primaryBlockedOffice ?? null,
         unreadChronicle: typeof parsed.unreadChronicle === 'number' ? parsed.unreadChronicle : 0,
         unreadWhatsApp: typeof parsed.unreadWhatsApp === 'number' ? parsed.unreadWhatsApp : 0,
@@ -304,10 +310,49 @@ function loadSavedState(): GameState | null {
               };
             })
           : [],
-        people:
-          Array.isArray(parsed.people) && parsed.people.length > 0
-            ? parsed.people
-            : generateInitialPeople(parsed.homeVillage ?? 'Gaborone'),
+        ...(() => {
+          const hasSplitPools =
+            (Array.isArray(parsed.citizens) && parsed.citizens.length > 0) ||
+            (Array.isArray(parsed.politicians) && parsed.politicians.length > 0);
+          if (hasSplitPools) {
+            const rawCitizens = Array.isArray(parsed.citizens)
+              ? parsed.citizens.filter((p) => (p.roleType ?? p.directoryCategory ?? 'citizen') === 'citizen')
+              : [];
+            const rawPoliticians = Array.isArray(parsed.politicians)
+              ? parsed.politicians.filter((p) => (p.roleType ?? p.directoryCategory) === 'politician')
+              : [];
+            const synced = syncPeoplePools(rawCitizens, rawPoliticians);
+            if (synced.citizens.length > 0 && synced.politicians.length > 0) {
+              return {
+                citizens: synced.citizens,
+                politicians: synced.politicians,
+                people: synced.people,
+              };
+            }
+          }
+          if (Array.isArray(parsed.people) && parsed.people.length > 0) {
+            const legacyCitizens = parsed.people.filter(
+              (p) => (p.roleType ?? p.directoryCategory ?? 'citizen') === 'citizen'
+            );
+            const legacyPoliticians = parsed.people.filter(
+              (p) => (p.roleType ?? p.directoryCategory) === 'politician'
+            );
+            const synced = syncPeoplePools(legacyCitizens, legacyPoliticians);
+            if (synced.citizens.length > 0 && synced.politicians.length > 0) {
+              return {
+                citizens: synced.citizens,
+                politicians: synced.politicians,
+                people: synced.people,
+              };
+            }
+          }
+          const fresh = generateInitialPools(parsed.homeVillage ?? 'Gaborone');
+          return {
+            citizens: fresh.citizens,
+            politicians: fresh.politicians,
+            people: fresh.people,
+          };
+        })(),
         popularityScore:
           typeof parsed.popularityScore === 'number' ? parsed.popularityScore : 14,
         pressTies: typeof parsed.pressTies === 'number' ? parsed.pressTies : 22,
@@ -395,7 +440,16 @@ function loadSavedState(): GameState | null {
       };
       const hydratedWithCampaign: GameState = {
         ...hydrated,
+        wards: (hydrated.wards ?? []).map((w) => ({
+          ...w,
+          population:
+            typeof w.population === 'number' && w.population > 0
+              ? w.population
+              : Math.max(1200, Math.round((w.voters || 4000) / 0.65)),
+        })),
         wardCampaign: parsed.wardCampaign,
+        activeCampaignTier: parsed.activeCampaignTier ?? parsed.wardCampaign?.activeCampaignTier ?? resolveCampaignTierForOffice(parsed.office),
+        rankScopedNeeds: Array.isArray(parsed.rankScopedNeeds) ? parsed.rankScopedNeeds : undefined,
         leadershipSabotage: parsed.leadershipSabotage ?? null,
       };
       const syncedHydrated = syncPoliticalRolesAndTitles(hydratedWithCampaign);
@@ -512,6 +566,15 @@ export default function App() {
       });
       return;
     }
+    const activeNom = getActiveNominationOffice(gameState);
+    if (activeNom !== null && activeNom !== targetOffice) {
+      const activeTitle = getOfficeTitle(activeNom, gameState.route);
+      setBlockedRunAlert({
+        title: `Already Nominated for ${activeTitle}`,
+        message: `You can only contest one election office at a time. Withdraw from or finish your ${activeTitle} election before contesting ${officeTitle}.`,
+      });
+      return;
+    }
     if (gameState.job === null && targetOffice >= 3) {
       const mpGate = canContestParliamentSeat(gameState);
       if (!mpGate.allowed) {
@@ -590,13 +653,34 @@ export default function App() {
         const refreshed = { ...prev, enteredPolitics: true, rivals: syncedRivals };
         return launchSeatPrimary(refreshed, targetOffice);
       }
+      const genGate = canEnterGeneralElectionNow(prev, targetOffice);
+      if (!genGate.allowed) {
+        return {
+          ...prev,
+          logs: [
+            {
+              id: `log_gegate_${Date.now()}`,
+              age: prev.age,
+              year: prev.year,
+              category: 'career' as const,
+              headline: `Awaiting General Election (${genGate.status.nextYear})`,
+              detail: genGate.reason ?? genGate.status.label,
+            },
+            ...prev.logs,
+          ].slice(0, 80),
+        };
+      }
       const syncedRivals = syncRivalsForTier(prev.rivals, prev.playerPartyId, targetOffice, Math.random, {
         homeWard: prev.homeWard,
         homeVillage: prev.homeVillage,
         ministry: prev.ministry,
         playerPartyRole: prev.playerPartyRole,
       });
-      const refreshed = { ...prev, enteredPolitics: true, rivals: syncedRivals };
+      const tierToUnlock = resolveCampaignTierForOffice(targetOffice);
+      const refreshed = startCampaignForTier(
+        { ...prev, enteredPolitics: true, rivals: syncedRivals, activeContestedOffice: targetOffice },
+        tierToUnlock
+      ).state;
       const preview = createElectionPreview(refreshed, targetOffice);
       return { ...refreshed, activeModal: { type: 'election', preview } };
     });
@@ -1340,6 +1424,24 @@ export default function App() {
                           if (shouldTriggerPrimary(resigned, targetOffice)) {
                             return launchSeatPrimary(resigned, targetOffice);
                           }
+                          const genGate = canEnterGeneralElectionNow(resigned, targetOffice);
+                          if (!genGate.allowed) {
+                            return {
+                              ...resigned,
+                              activeModal: { type: 'none' },
+                              logs: [
+                                {
+                                  id: `log_gegate_${Date.now()}`,
+                                  age: resigned.age,
+                                  year: resigned.year,
+                                  category: 'career' as const,
+                                  headline: `Awaiting General Election (${genGate.status.nextYear})`,
+                                  detail: genGate.reason ?? genGate.status.label,
+                                },
+                                ...resigned.logs,
+                              ].slice(0, 80),
+                            };
+                          }
                           const preview = createElectionPreview(resigned, targetOffice);
                           return {
                             ...resigned,
@@ -1449,6 +1551,24 @@ export default function App() {
                   setGameState((prev) => {
                     if (!prev || prev.activeModal.type !== 'primary_election') return prev;
                     const targetOffice = prev.activeModal.primary.targetOffice;
+                    const genGate = canEnterGeneralElectionNow(prev, targetOffice);
+                    if (!genGate.allowed) {
+                      return {
+                        ...prev,
+                        activeModal: { type: 'none' },
+                        logs: [
+                          {
+                            id: `log_gegate_${Date.now()}`,
+                            age: prev.age,
+                            year: prev.year,
+                            category: 'career' as const,
+                            headline: `Nomination Ticket Saved — Awaiting ${genGate.status.nextYear}`,
+                            detail: genGate.reason ?? genGate.status.label,
+                          },
+                          ...prev.logs,
+                        ].slice(0, 80),
+                      };
+                    }
                     const preview = createElectionPreview(prev, targetOffice);
                     return {
                       ...prev,
@@ -1460,11 +1580,33 @@ export default function App() {
                   setGameState((prev) => {
                     if (!prev || prev.activeModal.type !== 'primary_election') return prev;
                     const targetOffice = prev.activeModal.primary.targetOffice;
-                    const switched = switchParty(prev, 'IND');
+                    const switched = {
+                      ...switchParty(prev, 'IND'),
+                      primaryBlockedOffice: null,
+                      primaryWonForOffice: null,
+                      primaryNominationSeat: null,
+                    };
+                    const genGate = canEnterGeneralElectionNow(switched, targetOffice);
+                    if (!genGate.allowed) {
+                      return {
+                        ...switched,
+                        activeModal: { type: 'none' },
+                        logs: [
+                          {
+                            id: `log_gegate_${Date.now()}`,
+                            age: switched.age,
+                            year: switched.year,
+                            category: 'career' as const,
+                            headline: `Switched to Independent — Awaiting ${genGate.status.nextYear}`,
+                            detail: genGate.reason ?? genGate.status.label,
+                          },
+                          ...switched.logs,
+                        ].slice(0, 80),
+                      };
+                    }
                     const preview = createElectionPreview(switched, targetOffice);
                     return {
                       ...switched,
-                      primaryBlockedOffice: null,
                       activeModal: { type: 'election', preview },
                     };
                   })
@@ -1476,6 +1618,7 @@ export default function App() {
                     return {
                       ...switched,
                       primaryWonForOffice: null,
+                      primaryNominationSeat: null,
                       primaryBlockedOffice: null,
                       activeModal: { type: 'none' },
                     };

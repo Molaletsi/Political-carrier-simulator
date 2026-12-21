@@ -41,13 +41,19 @@ import {
   generateAnnualChronicleEdition,
   generateInitialChronicle,
   isChronicleWorthyHeadline,
+  publishChronicleArticle,
   rollPlayerLeak,
 } from './chronicleSystem';
 import {
   ageSocialPeopleYear,
   generateInitialPeople,
+  generateInitialPools,
+  getCitizensPool,
+  getPoliticiansPool,
   getPopularityElectionBonusPct,
-  rotateSocialPeopleHalfYear,
+  isRestrictedFromRomance,
+  rotatePeoplePoolsHalfYear,
+  syncPeoplePools,
 } from './peopleSystem';
 import { processAnnualPrivateClientsTick } from './privateClients';
 import {
@@ -107,9 +113,17 @@ import {
   syncPoliticalRolesAndTitles,
 } from './partyStructures';
 import {
+  buildRankScopedNeedsForState,
   computeCampaignEffortBonus,
+  computePopulationElectionThresholds,
   ensureWardCampaignState,
+  formatRankLabel,
+  getActiveContestStandings,
+  getActiveNominationOffice,
+  getEffectiveCampaignTier,
+  getGeneralElectionNominationFee,
   runAnnualSabotageTick,
+  updateLocalRivalsSupportTick,
 } from './wardCampaign';
 import {
   advanceMultiCourseStudyYear,
@@ -142,6 +156,7 @@ import type {
   BlackmailDemand,
   Child,
   CitizenPath,
+  ContestStandingRow,
   CountrySpec,
   CreditRating,
   DeathSummary,
@@ -150,6 +165,7 @@ import type {
   ElectionTactic,
   ForeignLeakState,
   GameState,
+  GeneralElectionPerformanceBreakdown,
   InvestorOffer,
   LifeLogEntry,
   LogCategory,
@@ -263,16 +279,41 @@ export function computeCreditRating(
   return { rating: 'Junk', interestRate: 14.5 };
 }
 
-export function createInitialWards(homeWard: string, route: RouteType): WardNode[] {
+export function createInitialWards(
+  homeWard: string,
+  route: RouteType,
+  constituencyPopulation?: number
+): WardNode[] {
   const baseLoyal = route === 'opposition' ? 56 : 58;
-  return [
-    { id: 'w_home', name: homeWard, loyaltyPct: baseLoyal, voters: 6400, mood: 'Expectant & vocal', leaderBribed: false },
-    { id: 'w_central', name: 'Central Kgotla', loyaltyPct: 51, voters: 8200, mood: 'Swing elders & traders', leaderBribed: false },
-    { id: 'w_river', name: 'Riverside North', loyaltyPct: 64, voters: 5100, mood: 'Wants tarred roads', leaderBribed: false },
-    { id: 'w_market', name: 'Transit Market', loyaltyPct: 44, voters: 9300, mood: 'Angry over fuel prices', leaderBribed: false },
-    { id: 'w_ind', name: 'Industrial Block', loyaltyPct: 37, voters: 7600, mood: 'Unions demanding wages', leaderBribed: false },
-    { id: 'w_barrack', name: 'Garrison Edge', loyaltyPct: 59, voters: 4800, mood: 'Security families', leaderBribed: false },
+  const templates = [
+    { id: 'w_home', name: homeWard, loyaltyPct: baseLoyal, share: 0.16, defaultPop: 9800, mood: 'Expectant & vocal' },
+    { id: 'w_central', name: 'Central Kgotla', loyaltyPct: 51, share: 0.2, defaultPop: 12600, mood: 'Swing elders & traders' },
+    { id: 'w_river', name: 'Riverside North', loyaltyPct: 64, share: 0.13, defaultPop: 7900, mood: 'Wants tarred roads' },
+    { id: 'w_market', name: 'Transit Market', loyaltyPct: 44, share: 0.22, defaultPop: 14300, mood: 'Angry over fuel prices' },
+    { id: 'w_ind', name: 'Industrial Block', loyaltyPct: 37, share: 0.17, defaultPop: 11700, mood: 'Unions demanding wages' },
+    { id: 'w_barrack', name: 'Garrison Edge', loyaltyPct: 59, share: 0.12, defaultPop: 7400, mood: 'Security families' },
   ];
+  const totalPop = constituencyPopulation && constituencyPopulation > 0 ? Math.round(constituencyPopulation) : 0;
+  let remaining = totalPop;
+  return templates.map((t, idx) => {
+    const population =
+      totalPop > 0
+        ? idx === templates.length - 1
+          ? Math.max(1200, remaining)
+          : Math.max(1200, Math.round(totalPop * t.share))
+        : t.defaultPop;
+    if (totalPop > 0) remaining -= population;
+    const voters = Math.round(population * 0.65);
+    return {
+      id: t.id,
+      name: t.name,
+      loyaltyPct: t.loyaltyPct,
+      population,
+      voters,
+      mood: t.mood,
+      leaderBribed: false,
+    };
+  });
 }
 
 export function createInitialPersonnelPool(): NpcCharacter[] {
@@ -447,7 +488,11 @@ export function createInitialGameState(params: {
       resourceDealGdpPenalty: 0,
     },
     settlements: INITIAL_SETTLEMENTS.map((s) => ({ ...s })),
-    wards: createInitialWards(cleanWard, route),
+    wards: createInitialWards(
+      cleanWard,
+      route,
+      INITIAL_SETTLEMENTS.find((s) => s.id === origin.id)?.population
+    ),
     personnel: initialPersonnel,
     ownedAssets: [],
     militaryEscortActive: false,
@@ -600,7 +645,9 @@ export function createInitialGameState(params: {
     treasuryRequests: initialTreasuryRequests,
     treasurerEmbezzledTotal: 0,
     primaryWonForOffice: null,
+    primaryNominationSeat: null,
     primaryBlockedOffice: null,
+    activeContestedOffice: null,
     earnedQualifications: [],
     activeCourse: null,
     hasDoctorate: false,
@@ -637,7 +684,14 @@ export function createInitialGameState(params: {
     jobContacts: [],
     bannedFromGovJobs: false,
     health: 88,
-    people: generateInitialPeople(origin.name, rng, 2026, false),
+    ...(() => {
+      const pools = generateInitialPools(origin.name, rng, 2026, false);
+      return {
+        citizens: pools.citizens,
+        politicians: pools.politicians,
+        people: pools.people,
+      };
+    })(),
     popularityScore: 14,
     pressTies: 22,
     editorBribedYears: 0,
@@ -646,10 +700,15 @@ export function createInitialGameState(params: {
     teamSponsorships: [],
     leagueSponsorship: null,
   };
-  const seededCampaign = ensureWardCampaignState(state, rng);
+  const seededCampaign = ensureWardCampaignState(
+    { ...state, activeCampaignTier: 'vdc' },
+    rng
+  );
   const stateWithCampaign: GameState = {
     ...state,
+    activeCampaignTier: 'vdc',
     wardCampaign: seededCampaign,
+    rankScopedNeeds: buildRankScopedNeedsForState(state),
     leadershipSabotage: null,
   };
   const withNews = {
@@ -1093,16 +1152,15 @@ export function createElectionPreview(
   rng: Rng = Math.random
 ): ElectionPreview {
   const spec = OFFICES[targetOffice];
-  const isPrimary =
-    state.playerPartyId !== 'IND' &&
-    state.playerPartyId !== 'CUSTOM' &&
-    targetOffice <= 3 &&
-    state.route === 'ruling';
+  const isInd = state.playerPartyId === 'IND';
+  // True internal primaries run via createPrimaryElection; general election previews always pit opposing parties (or Independents).
+  const isPrimary = false;
+  const thresholds = computePopulationElectionThresholds(state, targetOffice);
+  const nominationFee = getGeneralElectionNominationFee(targetOffice);
+  const nominationFeePayer: 'party' | 'player' = isInd ? 'player' : 'party';
 
-  const rivalPool = state.personnel.filter((p) =>
-    isPrimary
-      ? p.alive && !p.retired && p.partyId === state.playerPartyId
-      : p.alive && !p.retired && p.partyId !== state.playerPartyId
+  const rivalPool = state.personnel.filter(
+    (p) => p.alive && !p.retired && p.partyId !== state.playerPartyId
   );
   const rival = rivalPool.length > 0 ? pickRandom(rivalPool, rng) : null;
   const oppName =
@@ -1112,15 +1170,12 @@ export function createElectionPreview(
   const fallbackParties: PartyId[] = (['BDP', 'BNF', 'BCP', 'AP'] as PartyId[]).filter(
     (p) => p !== state.playerPartyId
   );
-  const opponentPartyId: PartyId = isPrimary
-    ? state.playerPartyId
-    : rival?.partyId && rival.partyId !== state.playerPartyId
-    ? rival.partyId
-    : pickRandom(fallbackParties, rng);
+  const opponentPartyId: PartyId =
+    rival?.partyId && rival.partyId !== state.playerPartyId
+      ? rival.partyId
+      : pickRandom(fallbackParties, rng);
 
-  const opponentParty = isPrimary
-    ? `${getPartyShort(state.playerPartyId, state.customParty)} Primary Challenger`
-    : `${getPartyShort(opponentPartyId, state.customParty)} (${getPartyName(opponentPartyId, state.customParty)})`;
+  const opponentParty = `${getPartyShort(opponentPartyId, state.customParty)} (${getPartyName(opponentPartyId, state.customParty)})`;
 
   const hostileRivals = state.rivals.filter((r) => r.hostility >= 45);
   const rivalBoost = Math.min(
@@ -1138,6 +1193,15 @@ export function createElectionPreview(
       (rival ? Math.round((70 - rival.popularity) * 0.15) : 0),
     42,
     94
+  );
+  const opponentFollowers = Math.max(
+    Math.round(thresholds.recommendedFollowers * (0.95 + rng() * 0.4)),
+    Math.round(thresholds.areaPopulation * (targetOffice >= 3 ? 0.08 : 0.14))
+  );
+  const opponentInfluence = clamp(
+    Math.round(thresholds.recommendedInfluence + 4 + rng() * 14),
+    20,
+    92
   );
   const popTurnoutBonus = Math.round(getPopularityElectionBonusPct(state));
   const turnout = clamp(46 + targetOffice * 5 + popTurnoutBonus + Math.floor(rng() * 20), 40, 95);
@@ -1159,6 +1223,14 @@ export function createElectionPreview(
     if (!eligibility.eligible && targetOffice === state.office + 1) {
       eligibilityWarnings.push(...eligibility.reasons);
     }
+    if (state.following < thresholds.recommendedFollowers) {
+      eligibilityWarnings.push(
+        `Low followers (${state.following.toLocaleString('en-US')}/${thresholds.recommendedFollowers.toLocaleString('en-US')} for ${thresholds.areaName} pop ${thresholds.areaPopulation.toLocaleString('en-US')})`
+      );
+    }
+    if (state.influence < thresholds.recommendedInfluence) {
+      eligibilityWarnings.push(`Low influence (${state.influence}/${thresholds.recommendedInfluence})`);
+    }
   }
   const testTheWaters =
     !isDirectPopularRace || isJumpingAhead || (!eligibility.eligible && targetOffice > state.office);
@@ -1171,7 +1243,17 @@ export function createElectionPreview(
     opponentApproval: oppApproval,
     voterTurnout: turnout,
     baseProbability: 50,
-    cost: spec.minCost,
+    cost: nominationFee,
+    nominationFee,
+    nominationFeePayer,
+    areaName: thresholds.areaName,
+    areaPopulation: thresholds.areaPopulation,
+    recommendedFollowers: thresholds.recommendedFollowers,
+    recommendedInfluence: thresholds.recommendedInfluence,
+    playerFollowers: state.following,
+    playerInfluence: state.influence,
+    opponentFollowers,
+    opponentInfluence,
     isPrimary,
     testTheWaters,
     eligibilityWarnings,
@@ -1210,13 +1292,38 @@ export function computeElectionWinOdds(
 
   let prob =
     41 +
-    (state.stats.approval - preview.opponentApproval) * 0.72 +
-    (state.homeWardTrust - 50) * 0.2 +
-    (state.stats.smarts - 50) * 0.2 +
-    (state.stats.loyalty - 50) * 0.18 +
+    (state.stats.approval - preview.opponentApproval) * 0.65 +
+    (state.homeWardTrust - 50) * 0.18 +
+    (state.stats.smarts - 50) * 0.18 +
+    (state.stats.loyalty - 50) * 0.16 +
     groundBonus +
     friendBonus +
     loyalShadowCount * 3;
+
+  // Population-scaled follower & influence comparison vs ward/constituency size and rival
+  const thresholds = computePopulationElectionThresholds(state, preview.targetOffice);
+  const targetFollowers = Math.max(
+    preview.recommendedFollowers ?? thresholds.recommendedFollowers,
+    Math.round((preview.opponentFollowers ?? thresholds.recommendedFollowers) * 0.9)
+  );
+  const targetInfluence = Math.max(
+    preview.recommendedInfluence ?? thresholds.recommendedInfluence,
+    Math.round((preview.opponentInfluence ?? thresholds.recommendedInfluence) * 0.85)
+  );
+  const followerRatio = state.following / Math.max(1, targetFollowers);
+  const influenceRatio = state.influence / Math.max(1, targetInfluence);
+
+  // Newcomers below follower/influence thresholds face sharp penalties; strong leads earn capped bonuses
+  if (followerRatio < 1) {
+    prob -= Math.round((1 - followerRatio) * 20);
+  } else {
+    prob += Math.min(12, Math.round((followerRatio - 1) * 9));
+  }
+  if (influenceRatio < 1) {
+    prob -= Math.round((1 - influenceRatio) * 14);
+  } else {
+    prob += Math.min(8, Math.round((influenceRatio - 1) * 7));
+  }
 
   if (state.route === 'opposition') {
     prob -= 10;
@@ -1276,14 +1383,289 @@ export function computeElectionWinOdds(
     prob += Math.min(8, Math.round(workNet.backingBonus * 0.4 + workNet.influenceBonus * 0.35));
   }
 
-  // Test the Waters brutal penalty for unready early bids
+  // Unready early bid penalty
   if (preview.testTheWaters) {
     const gap = Math.max(0, preview.targetOffice - state.office - 1);
     const missingCount = preview.eligibilityWarnings?.length ?? 1;
-    prob -= 22 + gap * 14 + missingCount * 3;
+    prob -= 18 + gap * 12 + Math.min(12, missingCount * 2);
   }
 
   return clamp(prob, 4, 94);
+}
+
+export interface GeneralElectionWindowStatus {
+  isOpen: boolean;
+  nextYear: number;
+  yearsRemaining: number;
+  label: string;
+}
+
+export function getGeneralElectionWindowStatus(
+  state: GameState
+): GeneralElectionWindowStatus {
+  const nextYear = state.nextGeneralElectionYear ?? 2034;
+  const yearsRemaining = Math.max(0, nextYear - state.year);
+  const isOpen = state.year >= nextYear;
+  return {
+    isOpen,
+    nextYear,
+    yearsRemaining,
+    label: isOpen
+      ? `General Election Window OPEN (${state.year})`
+      : `Awaiting General Election (${nextYear} · ${yearsRemaining}y left)`,
+  };
+}
+
+export function canEnterGeneralElectionNow(
+  state: GameState,
+  targetOffice: OfficeId
+): { allowed: boolean; reason?: string; status: GeneralElectionWindowStatus } {
+  const status = getGeneralElectionWindowStatus(state);
+  if (targetOffice > 3) {
+    return {
+      allowed: false,
+      status,
+      reason: 'Only VDC Member, Councillor, and MP are contested via General Election ballots.',
+    };
+  }
+  if (!status.isOpen) {
+    return {
+      allowed: false,
+      status,
+      reason: `General Election voting is closed until ${status.nextYear} (${status.yearsRemaining} year${status.yearsRemaining === 1 ? '' : 's'} remaining). Party members may still contest open-window primaries anytime in Party HQ.`,
+    };
+  }
+  // Single Active Nomination Lock: one election office at a time
+  const activeNom = getActiveNominationOffice(state);
+  if (activeNom !== null && activeNom !== targetOffice) {
+    const activeTitle = getOfficeTitle(activeNom, state.route);
+    const targetTitle = getOfficeTitle(targetOffice, state.route);
+    return {
+      allowed: false,
+      status,
+      reason: `You already hold an active nomination for ${activeTitle}. Withdraw from or finish that election before contesting ${targetTitle}.`,
+    };
+  }
+  if (state.playerPartyId !== 'IND' && targetOffice >= 2) {
+    const hasSeatTicket =
+      state.primaryWonForOffice === targetOffice ||
+      (state.primaryNominationSeat?.office === targetOffice &&
+        state.primaryNominationSeat?.partyId === state.playerPartyId);
+    if (!hasSeatTicket) {
+      return {
+        allowed: false,
+        status,
+        reason: `You must win the ${getPartyShort(state.playerPartyId, state.customParty)} internal primary first before entering the General Election.`,
+      };
+    }
+  }
+  return { allowed: true, status };
+}
+
+/**
+ * Builds a deterministic, population-scaled General Election performance breakdown
+ * whose #1 row ALWAYS matches `won === (rows[0].isPlayer)`.
+ */
+export function buildGeneralElectionPerformanceBreakdown(params: {
+  state: GameState;
+  targetOffice: OfficeId;
+  areaName: string;
+  areaPopulation: number;
+  turnoutPct: number;
+  won: boolean;
+  feeNote: string;
+  opponentName?: string;
+  opponentPartyId?: PartyId;
+  marginHintPct?: number;
+  rng?: Rng;
+}): GeneralElectionPerformanceBreakdown {
+  const {
+    state,
+    targetOffice,
+    areaName,
+    areaPopulation,
+    turnoutPct,
+    won,
+    feeNote,
+    opponentName,
+    opponentPartyId,
+    marginHintPct,
+    rng = Math.random,
+  } = params;
+
+  const tier: 'vdc' | 'councillor' | 'mp' =
+    targetOffice <= 1 ? 'vdc' : targetOffice === 2 ? 'councillor' : 'mp';
+  const officeTitle = getOfficeTitle(targetOffice, state.route);
+  const safePop = Math.max(400, Math.round(areaPopulation || 1200));
+  const safeTurnout = clamp(turnoutPct || 62, 28, 92);
+  const totalVotesCast = Math.max(120, Math.round(safePop * (safeTurnout / 100)));
+
+  const baseStandings = getActiveContestStandings(state, tier);
+  const candidates: ContestStandingRow[] = baseStandings.map((r) => ({ ...r }));
+
+  // Ensure the exact preview opponent is represented in comparison rows
+  if (
+    opponentName &&
+    !candidates.some(
+      (c) => !c.isPlayer && c.name.trim().toLowerCase() === opponentName.trim().toLowerCase()
+    )
+  ) {
+    const oppRow: ContestStandingRow = {
+      id: 'preview_opp',
+      name: opponentName,
+      partyId: opponentPartyId ?? (state.playerPartyId === 'BDP' ? 'BNF' : 'BDP'),
+      supportPct: 24,
+      isPlayer: false,
+      officeTier: tier,
+      roleLabel: tier === 'vdc' ? 'VDC Rival' : tier === 'councillor' ? 'Ward Rival' : 'MP Rival',
+      areaName,
+    };
+    const rivalRows = candidates.filter((c) => !c.isPlayer);
+    if (rivalRows.length >= 3) {
+      const weakest = rivalRows[rivalRows.length - 1];
+      const idx = candidates.findIndex((c) => c.id === weakest.id);
+      if (idx >= 0) candidates.splice(idx, 1, oppRow);
+    } else {
+      candidates.push(oppRow);
+    }
+  }
+
+  // Fallback rival if none exist yet
+  if (!candidates.some((c) => !c.isPlayer)) {
+    candidates.push({
+      id: 'fallback_opp',
+      name: opponentName || 'Opposition Candidate',
+      partyId: opponentPartyId ?? (state.playerPartyId === 'BDP' ? 'BNF' : 'BDP'),
+      supportPct: 45,
+      isPlayer: false,
+      officeTier: tier,
+      roleLabel: tier === 'vdc' ? 'VDC Rival' : tier === 'councillor' ? 'Ward Rival' : 'MP Rival',
+      areaName,
+    });
+  }
+
+  // Anchor shares deterministically so highest final % ALWAYS equals the ballot outcome
+  const playerIdx = candidates.findIndex((c) => c.isPlayer);
+  const targetWinnerIdx = won
+    ? playerIdx
+    : (() => {
+        if (opponentName) {
+          const matchIdx = candidates.findIndex(
+            (c) => !c.isPlayer && c.name.trim().toLowerCase() === opponentName.trim().toLowerCase()
+          );
+          if (matchIdx >= 0) return matchIdx;
+        }
+        let bestIdx = candidates.findIndex((c) => !c.isPlayer);
+        candidates.forEach((c, i) => {
+          if (!c.isPlayer && c.supportPct > (candidates[bestIdx]?.supportPct ?? 0)) {
+            bestIdx = i;
+          }
+        });
+        return bestIdx;
+      })();
+
+  const desiredMargin = Math.max(
+    2,
+    Math.min(18, Math.round(marginHintPct ?? 3 + rng() * 9))
+  );
+
+  // Convert baseline shares into mutable float weights with light variance
+  const weights = candidates.map((c, idx) => {
+    const jitter = (rng() - 0.5) * 4;
+    const base = Math.max(8, c.supportPct + jitter);
+    return { idx, weight: base };
+  });
+  const totalW = weights.reduce((s, w) => s + w.weight, 0) || 1;
+  let pcts = weights.map((w) => Math.max(4, Math.round((w.weight / totalW) * 100)));
+
+  // Guarantee strict #1 separation for targetWinnerIdx
+  let highestOtherPct = 0;
+  pcts.forEach((p, i) => {
+    if (i !== targetWinnerIdx && p > highestOtherPct) highestOtherPct = p;
+  });
+  if (pcts[targetWinnerIdx] <= highestOtherPct) {
+    pcts[targetWinnerIdx] = highestOtherPct + desiredMargin;
+  }
+
+  // Normalize percentages to sum to 100% while preserving strict #1 lead
+  const rawPctSum = pcts.reduce((a, b) => a + b, 0) || 1;
+  pcts = pcts.map((p) => Math.max(3, Math.round((p / rawPctSum) * 100)));
+  let diff = 100 - pcts.reduce((a, b) => a + b, 0);
+  if (diff !== 0) {
+    pcts[targetWinnerIdx] = Math.max(5, pcts[targetWinnerIdx] + diff);
+  }
+  highestOtherPct = 0;
+  let runnerUpIdx = -1;
+  pcts.forEach((p, i) => {
+    if (i !== targetWinnerIdx && p > highestOtherPct) {
+      highestOtherPct = p;
+      runnerUpIdx = i;
+    }
+  });
+  if (pcts[targetWinnerIdx] <= highestOtherPct && runnerUpIdx >= 0) {
+    const bump = Math.min(highestOtherPct - 3, highestOtherPct - pcts[targetWinnerIdx] + 2);
+    if (bump > 0) {
+      pcts[targetWinnerIdx] += bump;
+      pcts[runnerUpIdx] -= bump;
+    }
+  }
+
+  // Scale raw votes accurately to totalVotesCast
+  const withVotes = candidates.map((c, i) => ({
+    ...c,
+    supportPct: pcts[i],
+    votes: Math.max(1, Math.round((totalVotesCast * pcts[i]) / 100)),
+  }));
+  const voteSum = withVotes.reduce((s, r) => s + (r.votes ?? 0), 0);
+  const voteDiff = totalVotesCast - voteSum;
+  if (voteDiff !== 0) {
+    const winnerRow = withVotes[targetWinnerIdx];
+    winnerRow.votes = Math.max(1, (winnerRow.votes ?? 0) + voteDiff);
+  }
+
+  // Sort strictly descending by votes, then supportPct
+  const sortedRows = [...withVotes]
+    .sort(
+      (a, b) =>
+        (b.votes ?? 0) - (a.votes ?? 0) ||
+        b.supportPct - a.supportPct ||
+        (a.isPlayer ? -1 : 1)
+    )
+    .map((row, idx) => ({ ...row, rank: idx + 1 }));
+
+  const winnerRow = sortedRows[0];
+  const secondRow = sortedRows[1] ?? sortedRows[0];
+  const playerRow = sortedRows.find((r) => r.isPlayer) ?? sortedRows[0];
+  const playerRank = playerRow.rank ?? 1;
+  const didPlayerWin = winnerRow.isPlayer;
+
+  const marginPct = didPlayerWin
+    ? winnerRow.supportPct - secondRow.supportPct
+    : playerRow.supportPct - winnerRow.supportPct;
+  const marginVotes = didPlayerWin
+    ? (winnerRow.votes ?? 0) - (secondRow.votes ?? 0)
+    : (playerRow.votes ?? 0) - (winnerRow.votes ?? 0);
+
+  return {
+    year: state.year,
+    targetOffice,
+    officeTitle,
+    areaName,
+    areaPopulation: safePop,
+    turnoutPct: safeTurnout,
+    totalVotesCast,
+    playerVoteSharePct: playerRow.supportPct,
+    playerVotes: playerRow.votes ?? 0,
+    playerRank,
+    rankLabel: formatRankLabel(playerRank, didPlayerWin),
+    won: didPlayerWin,
+    winnerName: winnerRow.name,
+    winnerPartyId: winnerRow.partyId,
+    marginPct,
+    marginVotes,
+    feeNote,
+    rows: sortedRows,
+  };
 }
 
 export function resolveElection(
@@ -1312,16 +1694,91 @@ export function resolveElection(
     return state;
   }
 
+  const nominationFee =
+    preview.nominationFee ?? getGeneralElectionNominationFee(preview.targetOffice) ?? preview.cost;
+  const feePayer: 'party' | 'player' =
+    preview.nominationFeePayer ?? (state.playerPartyId === 'IND' ? 'player' : 'party');
   const extraCost =
     tactic === 'buy_votes'
-      ? Math.round(preview.cost * 0.35)
+      ? Math.round(nominationFee * 0.35)
       : tactic === 'rig_count'
-      ? Math.round(preview.cost * 0.25)
+      ? Math.round(nominationFee * 0.25)
       : 0;
-  const totalCost = preview.cost + extraCost;
+  const personalCashCost = feePayer === 'player' ? nominationFee + extraCost : extraCost;
+  const totalCost = nominationFee + extraCost;
+
+  // Independents must be able to pay their own nomination fee personally.
+  if (feePayer === 'player' && state.bankBalance < personalCashCost) {
+    return {
+      ...state,
+      logs: [
+        makeLog(
+          state.age,
+          state.year,
+          'career',
+          'Insufficient Funds for Nomination Fee',
+          `As an Independent candidate, you must pay the ${formatMoney(personalCashCost)} nomination fee from your personal bank balance (have ${formatMoney(state.bankBalance)}).`
+        ),
+        ...state.logs,
+      ],
+    };
+  }
+
   const odds = computeElectionWinOdds(state, preview, tactic);
   const roll = rng() * 100;
   let won = roll <= odds;
+
+  // Bill payer: Party pays nomination fee for party members; Independent pays personally (logged to ledger!)
+  let billedState: GameState = { ...state };
+  const areaLabel = preview.areaName || (preview.targetOffice >= 3 ? state.homeVillage : state.homeWard);
+  const partyShort = getPartyShort(state.playerPartyId, state.customParty);
+  let feeNote = '';
+  if (feePayer === 'party') {
+    const pAssets = billedState.partyAssets[billedState.playerPartyId];
+    if (pAssets) {
+      const treasuryAfter = pAssets.partyTreasury - nominationFee;
+      const shortfall = treasuryAfter < 0 ? Math.abs(treasuryAfter) : 0;
+      billedState = {
+        ...billedState,
+        partyAssets: {
+          ...billedState.partyAssets,
+          [billedState.playerPartyId]: {
+            ...pAssets,
+            partyTreasury: Math.max(0, treasuryAfter),
+            partyDebt: pAssets.partyDebt + shortfall,
+          },
+        },
+      };
+    }
+    feeNote = `Nomination fee (${formatMoney(nominationFee)}) covered by ${partyShort} party treasury.`;
+    if (extraCost > 0) {
+      billedState = logBankTransaction(
+        billedState,
+        extraCost,
+        'outflow',
+        'political',
+        `Campaign Tactic (${tactic === 'buy_votes' ? 'Vote Buying' : 'Ballot Rigging'}, ${areaLabel}): -${formatMoney(extraCost)}`
+      );
+    }
+  } else {
+    billedState = logBankTransaction(
+      billedState,
+      nominationFee,
+      'outflow',
+      'political',
+      `General Election Nomination Fee (Independent · ${getOfficeTitle(preview.targetOffice, state.route)}, ${areaLabel}): -${formatMoney(nominationFee)}`
+    );
+    if (extraCost > 0) {
+      billedState = logBankTransaction(
+        billedState,
+        extraCost,
+        'outflow',
+        'political',
+        `Campaign Tactic (${tactic === 'buy_votes' ? 'Vote Buying' : 'Ballot Rigging'}, ${areaLabel}): -${formatMoney(extraCost)}`
+      );
+    }
+    feeNote = `Paid ${formatMoney(nominationFee)} nomination fee personally (recorded in Bank Statement).`;
+  }
 
   // Opposition route: Ruling party can attempt election rigging on contested races (office >= 2)
   if (
@@ -1343,15 +1800,13 @@ export function resolveElection(
       marginPoints: 4 + Math.floor(rng() * 7),
     };
     return {
-      ...state,
-      bankBalance: state.bankBalance - totalCost,
+      ...billedState,
       activeModal: { type: 'election_rigging', challenge },
     };
   }
 
   let next: GameState = {
-    ...state,
-    bankBalance: state.bankBalance - totalCost,
+    ...billedState,
     activeModal: { type: 'none' },
     enteredPolitics: true,
     job: null,
@@ -1429,6 +1884,8 @@ export function resolveElection(
       highestOffice: Math.max(newHighest, nextOffice) as OfficeId,
       yearsInCurrentOffice: 0,
       dutiesDoneThisYear: [],
+      primaryWonForOffice: null,
+      primaryNominationSeat: null,
       ministry: assignedMinistry,
       ministerQualified: nextMinisterQualified,
       ministryWorkDoneThisYear: false,
@@ -1461,8 +1918,8 @@ export function resolveElection(
           ministerRejectNote && nextOffice === 3 ? 'scandal' : 'victory',
           ministerRejectNote && nextOffice === 3
             ? `Cabinet Appointment Blocked — Remaining MP`
-            : `Won ${preview.isPrimary ? 'Primary & ' : ''}Election for ${getOfficeTitle(nextOffice, state.route)}!`,
-          `Defeated ${preview.opponentName} (${preview.opponentParty}) at ${preview.voterTurnout}% turnout (${odds}% odds).${
+            : `Won Election for ${getOfficeTitle(nextOffice, state.route)}!`,
+          `Defeated ${preview.opponentName} (${preview.opponentParty}) at ${preview.voterTurnout}% turnout (${odds}% odds). ${feeNote}${
             assignedMinistry && nextOffice === 4 && !ministerRejectNote
               ? ` Assigned to ${MINISTRY_LABELS[assignedMinistry].name} (Qualified).`
               : ministerRejectNote
@@ -1502,18 +1959,28 @@ export function resolveElection(
       next = { ...next, route: 'ruling', isPartyLeader: true };
     }
   } else {
+    const hadNomination =
+      Boolean(state.primaryNominationSeat) ||
+      state.primaryWonForOffice === preview.targetOffice;
+    const forfeitArea = state.primaryNominationSeat?.areaName || areaLabel;
+    const forfeitNote = hadNomination
+      ? ` Nomination forfeited: your ${partyShort} primary ticket for ${forfeitArea} has been revoked — you must win a fresh primary before the next General Election.`
+      : state.playerPartyId === 'IND'
+      ? ` To run in the next General Election cycle, you must re-enter as an Independent and pay the nomination fee again.`
+      : '';
     const campaignLossDebt = Math.round(totalCost * (preview.testTheWaters ? 0.65 : 0.45));
     const recognitionBump = preview.testTheWaters ? 6 : 3;
     const approvalHit = preview.testTheWaters ? 16 : 12;
     const loyaltyHit = preview.testTheWaters ? 14 : 10;
     next = {
       ...next,
-      bankBalance: Math.max(0, state.bankBalance - totalCost),
       bankDebt: state.bankDebt + campaignLossDebt,
       sealedIndictments: state.sealedIndictments + indictmentAdd,
       crimeHeat: clamp(state.crimeHeat + heatAdd),
       nameRecognition: clamp((state.nameRecognition ?? 0) + recognitionBump),
       following: state.following + (preview.testTheWaters ? 180 * Math.max(1, preview.targetOffice) : 80),
+      primaryWonForOffice: null,
+      primaryNominationSeat: null,
       stats: {
         ...state.stats,
         approval: clamp(state.stats.approval - approvalHit),
@@ -1526,17 +1993,58 @@ export function resolveElection(
           state.year,
           'news',
           preview.testTheWaters
-            ? `Crushed in Early "Test the Waters" Bid for ${newTitle}`
+            ? `Defeated in Early Bid for ${newTitle}`
             : `Defeated in race for ${targetSpec.rulingTitle}`,
-          `${preview.opponentName} (${preview.opponentParty}) won! Burned cash & added ${formatMoney(campaignLossDebt)} debt (-${approvalHit}% Approval, -${loyaltyHit}% Backing). Silver lining: +${recognitionBump} Name Recognition.`
+          `${preview.opponentName} (${preview.opponentParty}) won! ${feeNote}${forfeitNote} Vendor debt added ${formatMoney(campaignLossDebt)} (-${approvalHit}% Approval, -${loyaltyHit}% Backing). Silver lining: +${recognitionBump} Name Recognition.`
         ),
         ...next.logs,
       ],
     };
   }
 
+  const thresholdsForArea = computePopulationElectionThresholds(state, preview.targetOffice);
+  const perfPop = preview.areaPopulation ?? thresholdsForArea.areaPopulation;
+  const performance = buildGeneralElectionPerformanceBreakdown({
+    state,
+    targetOffice: preview.targetOffice,
+    areaName: areaLabel,
+    areaPopulation: perfPop,
+    turnoutPct: preview.voterTurnout,
+    won,
+    feeNote,
+    opponentName: preview.opponentName,
+    opponentPartyId: preview.opponentPartyId,
+    marginHintPct: Math.max(2, Math.min(18, Math.round(Math.abs(odds - roll) * 0.25 + 2))),
+    rng,
+  });
+  // Enforce 100% deterministic alignment: highest final % in standings ALWAYS wins
+  won = performance.won;
+
   const synced = syncPoliticalRolesAndTitles(next, rng);
-  return syncOfficialResidence(state, synced);
+  const resSynced = syncOfficialResidence(state, synced);
+  const marginText =
+    performance.marginPct >= 0
+      ? `+${performance.marginPct}% (+${performance.marginVotes.toLocaleString('en-US')} votes)`
+      : `${performance.marginPct}% (${performance.marginVotes.toLocaleString('en-US')} votes)`;
+  const withChronicle = publishChronicleArticle(resSynced, {
+    year: state.year,
+    section: 'parliament',
+    kicker: won ? 'General Election Victory' : 'General Election Result',
+    headline: won
+      ? `${state.playerName} Wins ${performance.officeTitle} (${performance.playerVoteSharePct}%)`
+      : `${performance.winnerName} Wins ${performance.officeTitle} Over ${state.playerName}`,
+    body: `${areaLabel} (Pop ${perfPop.toLocaleString('en-US')}, ${performance.turnoutPct}% turnout, ${performance.totalVotesCast.toLocaleString('en-US')} ballots cast): ${state.playerName} finished ${performance.rankLabel} with ${performance.playerVoteSharePct}% (${performance.playerVotes.toLocaleString('en-US')} votes, margin ${marginText}).`,
+    isPlayerStory: true,
+    isLead: true,
+  });
+
+  const keepTransferModal = withChronicle.activeModal.type === 'transfer_of_power';
+  return {
+    ...withChronicle,
+    activeModal: keepTransferModal
+      ? withChronicle.activeModal
+      : { type: 'election_result', result: performance },
+  };
 }
 
 export function resolveTransferOfPower(
@@ -2947,6 +3455,39 @@ export function performAction(
 
   switch (actionId) {
     case 'grassroots_fundraiser': {
+      const isFlop = rng() < 0.28 || state.stats.approval < 30;
+      if (isFlop) {
+        const deficitCost = 1500 + Math.round(rng() * 2500);
+        const billed = logBankTransaction(
+          state,
+          deficitCost,
+          'outflow',
+          'political',
+          `Fundraiser Dinner Flop: Catering/Venue Overrun (-${formatMoney(deficitCost)})`
+        );
+        const nextDebt = billed.bankBalance === 0 ? billed.bankDebt + (deficitCost - state.bankBalance) : billed.bankDebt;
+        return spendAP({
+          ...billed,
+          bankDebt: nextDebt,
+          following: Math.max(0, billed.following - 12),
+          stats: {
+            ...billed.stats,
+            approval: clamp(billed.stats.approval - 3),
+            integrity: clamp(billed.stats.integrity - 1),
+          },
+          logs: [
+            makeLog(
+              state.age,
+              state.year,
+              'scandal',
+              `Fundraiser Dinner Flopped! (${formatMoney(deficitCost)} Deficit)`,
+              'Low turnout, no-show sponsors, and catering cost overruns left your grassroots fundraiser deeply in the red.'
+            ),
+            ...billed.logs,
+          ],
+        });
+      }
+
       const cap = getTierEarningCap(state.office, state.influence);
       const rawRaised =
         380 + state.office * 1650 + Math.round(state.stats.approval * 18);
@@ -3720,16 +4261,57 @@ export function resolveCrackdown(
 
 export function marrySpouse(state: GameState, rng: Rng = Math.random): GameState {
   if (state.spouse || state.bankBalance < 2500) return state;
-  const name = `${pickRandom(FIRST_NAMES, rng)} ${pickRandom(LAST_NAMES, rng)}`;
-  const occupation = pickRandom(SPOUSE_OCCUPATIONS, rng);
+  const citizens = getCitizensPool(state);
+  const politicians = getPoliticiansPool(state);
+  const eligible = citizens.filter(
+    (c) =>
+      c.relationshipType !== 'spouse' &&
+      !isRestrictedFromRomance(state, c).blocked
+  );
+  const picked =
+    eligible.length > 0
+      ? eligible[Math.floor(rng() * eligible.length)]
+      : null;
+  let name = picked?.name ?? `${pickRandom(FIRST_NAMES, rng)} ${pickRandom(LAST_NAMES, rng)}`;
+  const occupation = picked?.roleTitle ?? pickRandom(SPOUSE_OCCUPATIONS, rng);
+  if (!picked) {
+    const blockedNames = new Set([
+      ...politicians.map((p) => p.name.trim().toLowerCase()),
+      ...(state.wardCampaign?.localRivals ?? []).map((r) => r.name.trim().toLowerCase()),
+      ...(state.personnel ?? []).map((p) => p.name.trim().toLowerCase()),
+    ]);
+    for (let i = 0; i < 8 && blockedNames.has(name.trim().toLowerCase()); i++) {
+      name = `${pickRandom(FIRST_NAMES, rng)} ${pickRandom(LAST_NAMES, rng)}`;
+    }
+  }
+  const updatedPools = picked
+    ? syncPeoplePools(
+        citizens.map((c) =>
+          c.id === picked.id
+            ? {
+                ...c,
+                relationshipType: 'spouse',
+                affection: Math.max(c.affection, 75),
+                trust: Math.max(c.trust, 70),
+                isAlly: true,
+              }
+            : c
+        ),
+        politicians
+      )
+    : syncPeoplePools(citizens, politicians);
   return {
     ...state,
     bankBalance: state.bankBalance - 2500,
+    citizens: updatedPools.citizens,
+    politicians: updatedPools.politicians,
+    people: updatedPools.people,
     spouse: {
       name,
       occupation,
       loyalty: 75 + Math.floor(rng() * 20),
       marriedYear: state.year,
+      spouseNpcId: picked?.id,
     },
     stats: { ...state.stats, approval: clamp(state.stats.approval + 4) },
     logs: [
@@ -4287,7 +4869,17 @@ export function triggerDeath(
     screen: 'gameover',
     deathSummary: summary,
     activeModal: { type: 'legacy', summary },
-    people: (state.people ?? []).filter((p) => !p.isAlly),
+    ...(() => {
+      const wiped = syncPeoplePools(
+        getCitizensPool(state).filter((p) => !p.isAlly),
+        getPoliticiansPool(state).filter((p) => !p.isAlly)
+      );
+      return {
+        citizens: wiped.citizens,
+        politicians: wiped.politicians,
+        people: wiped.people,
+      };
+    })(),
     personnel: state.personnel.map((p) => ({ ...p, isFriend: false })),
     logs: [
       makeLog(state.age, state.year, 'crisis', `Died at age ${state.age}`, cause),
@@ -4345,7 +4937,7 @@ export function continueAsHeir(
 
   const inheritedHomes = getOwnedHousingIds(state);
   const inheritedAssets = [...state.ownedAssets];
-  const freshPeopleCohort = generateInitialPeople(state.homeVillage, rng, state.year, true);
+  const freshPools = generateInitialPools(state.homeVillage, rng, state.year, true);
   const freshPartyStructures = createInitialPartyStructures(freshPersonnel, rng);
 
   const heirTenders = getActiveTenders(TENDER_POOL, rng, {
@@ -4409,7 +5001,9 @@ export function continueAsHeir(
     crimeHeat: 0,
     treasonWarrantActive: false,
     personnel: freshPersonnel,
-    people: freshPeopleCohort,
+    citizens: freshPools.citizens,
+    politicians: freshPools.politicians,
+    people: freshPools.people,
     stats: {
       approval: inheritedPresidency ? 32 : 24,
       integrity: inheritedPresidency ? 40 : 62,
@@ -4450,6 +5044,7 @@ export function continueAsHeir(
     treasuryRequests: generateMemberTreasuryRequests(state.year, inheritedPresidency ? 'BDP' : state.playerPartyId, rng),
     treasurerEmbezzledTotal: 0,
     primaryWonForOffice: null,
+    primaryNominationSeat: null,
     primaryBlockedOffice: null,
     earnedQualifications: [],
     activeCourse: null,
@@ -4514,6 +5109,7 @@ export function ageUpYear(
   rng: Rng = Math.random
 ): GameState {
   if (state.screen !== 'playing') return state;
+  state = updateLocalRivalsSupportTick(state, rng);
 
   const nextAge = state.age + 1;
   const nextYear = state.year + 1;
@@ -5534,14 +6130,47 @@ export function ageUpYear(
     partyCashLoyaltyYear: treasurerTurn.statePatch.partyCashLoyaltyYear ?? nextYear,
     partyCashLoyaltyGained: treasurerTurn.statePatch.partyCashLoyaltyGained ?? 0,
     treasuryRequests: finalTreasuryRequests,
-    primaryWonForOffice: null,
+    primaryWonForOffice:
+      state.primaryNominationSeat &&
+      state.primaryNominationSeat.partyId === finalPlayerParty
+        ? state.primaryNominationSeat.office
+        : state.primaryWonForOffice && finalPlayerParty === state.playerPartyId
+        ? state.primaryWonForOffice
+        : null,
+    primaryNominationSeat:
+      state.primaryNominationSeat &&
+      state.primaryNominationSeat.partyId === finalPlayerParty
+        ? state.primaryNominationSeat
+        : null,
     primaryBlockedOffice: sabotageTurn.primaryBlockedOffice,
     eldersGoodwill: clamp((state.eldersGoodwill ?? 35) + sabotageTurn.eldersDelta),
     leadershipSabotage: sabotageTurn.leadershipSabotage,
+    activeCampaignTier: getEffectiveCampaignTier({
+      ...state,
+      office: nextOffice,
+      year: nextYear,
+      age: nextAge,
+    }),
     wardCampaign: ensureWardCampaignState(
-      { ...state, year: nextYear, age: nextAge },
+      { ...state, office: nextOffice, year: nextYear, age: nextAge },
       rng
     ),
+    rankScopedNeeds: buildRankScopedNeedsForState({
+      ...state,
+      office: nextOffice,
+      route: finalRoute,
+      year: nextYear,
+      age: nextAge,
+      rankScopedNeeds: [],
+      stateMetrics: {
+        ...m,
+        gdp: nextGdp,
+        gdpGrowthRate: Number((gdpGrowth * 100).toFixed(1)),
+        treasury: nextTreasury,
+        inflationRate: nextInflation,
+        ...syncedSeats,
+      },
+    }),
     ...(() => {
       const nextEditionArticles = generateAnnualChronicleEdition(
         {
@@ -5594,6 +6223,8 @@ export function ageUpYear(
           (state.unreadChronicle ?? 0) +
           (leakedPlayerArticles.length > 0 || sabotageTurn.newArticles.length > 0 ? 1 : 0),
         editorBribedYears: Math.max(0, (state.editorBribedYears ?? 0) - 1),
+        citizens: socialAge.citizens,
+        politicians: socialAge.politicians,
         people: socialAge.people,
         popularityScore: clamp(socialAge.popularityScore + soccerTurn.popularityDelta),
         soccerLeague: soccerTurn.soccerLeague,
@@ -7445,7 +8076,14 @@ export function advanceHalfYear(
       halfYear: 1,
       actionPoints: state.maxActionPoints,
       partyAssets: refreshedAssets,
-      people: rotateSocialPeopleHalfYear(state, rng),
+      ...(() => {
+        const rotated = rotatePeoplePoolsHalfYear(state, rng);
+        return {
+          citizens: rotated.citizens,
+          politicians: rotated.politicians,
+          people: rotated.people,
+        };
+      })(),
       unreadChronicle: (state.unreadChronicle ?? 0) + 1,
       logs: [
         makeLog(state.age, state.year, activePol ? 'career' : 'news', headline, detail),
@@ -7609,6 +8247,7 @@ export {
   isPlayerLeaderOfOpposition,
   isPlayerPartyTreasurer,
   launchPartyRolePrimary,
+  evaluateCongressRoleOdds,
   launchSeatPrimary,
   performPartyRoleDuty,
   requestFromPartyTreasury,
@@ -7627,19 +8266,39 @@ export {
   FLIER_TIERS,
   MAX_CAMPAIGN_CARS,
   PARTY_BADGE_COLORS,
+  addressRankScopedNeed,
+  buildRankScopedNeedsForState,
   commitWardCampaignBudget,
   computeCampaignEffortBonus,
+  computePlayerSupportScore,
+  computePopulationElectionThresholds,
   deployCampaignCar,
   distributeCampaignFliers,
   ensureWardCampaignState,
+  formatRankLabel,
   generateLocalPartyRivals,
+  generateTierRivals,
+  getActiveContestStandings,
+  getActiveContestTier,
+  getActiveNominationOffice,
+  getEffectiveCampaignTier,
+  getGeneralElectionNominationFee,
+  getHomeConstituencyPopulation,
+  getHomeSettlement,
+  getHomeWardPopulation,
+  getTierOfficeId,
+  getVisibleLocalRivals,
+  resolveCampaignTierForOffice,
   runAnnualSabotageTick,
+  startCampaignForTier,
+  withdrawActiveNomination,
 } from './wardCampaign';
 
 export {
   COURSE_CATALOG,
   EDUCATION_FIELDS,
   EDUCATION_LEVELS,
+  PARTY_MEMBERSHIP_REQUIREMENTS,
   advanceMultiCourseStudyYear,
   applyForPartyMembership,
   applyForVacancy,
@@ -7650,6 +8309,7 @@ export {
   formatPlayerTitleName,
   generateJobVacancies,
   getCourseSpec,
+  getQualifyingDonationsTotal,
   isPartyMember,
   performCommunityDevelopment,
   requestPartyPropertyAsset,
@@ -7735,14 +8395,20 @@ export {
   dateSocialNpc,
   evaluateSocialAttraction,
   generateInitialPeople,
+  generateInitialPools,
+  getCitizensPool,
   getDisplayedWealthAndStatus,
+  getPoliticiansPool,
   getPopularityElectionBonusPct,
   getWeddingCost,
   hireSocialNpc,
+  isRestrictedFromRomance,
   partyWithSocialNpc,
+  rotatePeoplePoolsHalfYear,
   rotateSocialPeopleHalfYear,
   shouldPromoteToAlly,
   spendTimeWithSpouse,
+  syncPeoplePools,
 } from './peopleSystem';
 
 export {

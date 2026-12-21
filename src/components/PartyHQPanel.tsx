@@ -5,6 +5,7 @@ import {
   PARTY_REQUEST_CATALOG,
 } from '../game/constants';
 import {
+  PARTY_BADGE_COLORS,
   PARTY_ROLE_DUTIES,
   PARTY_ROLE_REQUIREMENTS,
   applyForPartyMembership,
@@ -12,11 +13,19 @@ import {
   buyPartyAssetFromTreasury,
   canEditPartyManifesto,
   canPlayerControlPartyTreasury,
+  computePopulationElectionThresholds,
   decideMemberTreasuryRequest,
   donatePartyPropertyAsset,
+  evaluateCongressRoleOdds,
   evaluatePartyMembershipChance,
   formatMoney,
   fundDistrictFromPartyTreasury,
+  getActiveContestStandings,
+  getActiveNominationOffice,
+  getEffectiveCampaignTier,
+  getGeneralElectionNominationFee,
+  getGeneralElectionWindowStatus,
+  getOfficeTitle,
   getPartyRallyCapacity,
   getPartyRallyDiscount,
   getPartyShort,
@@ -29,11 +38,14 @@ import {
   requestPartyPropertyAsset,
   setPartyManifesto,
   skimPartyTreasury,
+  startCampaignForTier,
   switchParty,
+  withdrawActiveNomination,
 } from '../game/engine';
 import type {
   GameState,
   ManifestoPromiseId,
+  OfficeId,
   PartyAssetKind,
   PartyId,
   PartyStructureRoleId,
@@ -41,6 +53,7 @@ import type {
 import {
   AlertTriangle,
   ArrowLeftRight,
+  ArrowUpRight,
   Building2,
   Car,
   CheckCircle2,
@@ -51,17 +64,20 @@ import {
   Lock,
   ScrollText,
   Users,
+  XCircle,
 } from 'lucide-react';
 import { PartyEmblemIcon } from './GameArtwork';
 
 interface PartyHQPanelProps {
   state: GameState;
   onUpdateState: (next: GameState) => void;
+  onRunForOffice?: (targetOffice: OfficeId) => void;
 }
 
 export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
   state,
   onUpdateState,
+  onRunForOffice,
 }) => {
   const [reqNotice, setReqNotice] = useState<string | null>(null);
   const [propNotice, setPropNotice] = useState<string | null>(null);
@@ -147,7 +163,7 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
           </div>
 
           <p className="text-[11px] leading-relaxed text-slate-600">
-            You cannot walk straight into Party HQ without vetting. Submit a formal membership application — approval depends on your <strong>Influence</strong>, <strong>Prior Donations / Sponsorships</strong>, <strong>Clean Record</strong>, and <strong>Qualifications</strong>.
+            You cannot walk straight into Party HQ without vetting. Satisfy <strong>all 4 prerequisites</strong> below to qualify for {applyTarget} membership:
           </p>
 
           <div className="grid grid-cols-4 gap-1.5">
@@ -168,6 +184,52 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
                 {pid}
               </button>
             ))}
+          </div>
+
+          {/* 5-Gate Prerequisite Checklist */}
+          <div className="rounded-xl border border-slate-200 bg-[#FAFAF9] p-3 space-y-2">
+            <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-slate-700">
+              <span>{applyTarget} Membership Checklist</span>
+              <span
+                className={
+                  evalRes.eligible ? 'text-[#15803D]' : 'text-rose-700'
+                }
+              >
+                {evalRes.checks.filter((c) => c.met).length}/{evalRes.checks.length} Met
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {evalRes.checks.map((chk) => (
+                <div
+                  key={chk.id}
+                  data-testid={`membership-check-${chk.id}`}
+                  className={`flex items-start gap-2 rounded-lg border px-2.5 py-2 text-[10.5px] ${
+                    chk.met
+                      ? 'border-emerald-200 bg-emerald-50/70 text-[#15803D]'
+                      : 'border-rose-200 bg-rose-50/60 text-rose-800'
+                  }`}
+                >
+                  {chk.met ? (
+                    <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-[#15803D]" />
+                  ) : (
+                    <XCircle className="h-4 w-4 shrink-0 mt-0.5 text-rose-600" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center justify-between gap-1 font-extrabold">
+                      <span>{chk.label}</span>
+                      <span className="font-mono-tabular text-[10px]">
+                        {chk.currentLabel} / {chk.requiredLabel}
+                      </span>
+                    </div>
+                    {!chk.met && (
+                      <div className="mt-0.5 text-[9.5px] font-semibold opacity-90">
+                        {chk.hint}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
 
           <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 space-y-1.5">
@@ -211,7 +273,7 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
 
           <button
             type="button"
-            disabled={locked || ap <= 0 || onCooldown}
+            disabled={locked || ap <= 0 || onCooldown || !evalRes.eligible}
             onClick={() => {
               const res = applyForPartyMembership(state, applyTarget);
               setMembershipNotice(res.message);
@@ -221,6 +283,8 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
           >
             {onCooldown
               ? `Re-apply to ${applyTarget} in ${cooldownUntil}`
+              : !evalRes.eligible
+              ? `Meet All 5 Requirements to Apply (${evalRes.checks.filter((c) => c.met).length}/5)`
               : `Submit ${applyTarget} Membership Form (1 AP)`}
           </button>
         </section>
@@ -659,6 +723,335 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
           </div>
         )}
 
+      {/* STAGE-GATED PARTY NOMINATIONS & PRIMARIES (True Same-Party Selection) */}
+      {(() => {
+        const activeTier = getEffectiveCampaignTier(state);
+        const councillorUnlocked = activeTier !== 'vdc';
+        const mpUnlocked = activeTier === 'mp' || activeTier === 'national';
+        const activeNomOffice = getActiveNominationOffice(state);
+        const activeNomTitle =
+          activeNomOffice !== null
+            ? getOfficeTitle(activeNomOffice, state.route)
+            : null;
+        const vdcStandings = getActiveContestStandings(state, 'vdc');
+        const wcStandings = getActiveContestStandings(state, 'councillor');
+        const mpStandings = getActiveContestStandings(state, 'mp');
+        const vdcThresholds = computePopulationElectionThresholds(state, 1);
+        const wcThresholds = computePopulationElectionThresholds(state, 2);
+        const mpThresholds = computePopulationElectionThresholds(state, 3);
+        const vdcFee = getGeneralElectionNominationFee(1);
+        const wcFee = getGeneralElectionNominationFee(2);
+        const mpFee = getGeneralElectionNominationFee(3);
+        const vdcLockedByOther = activeNomOffice !== null && activeNomOffice !== 1;
+        const wcLockedByOther = activeNomOffice !== null && activeNomOffice !== 2;
+        const mpLockedByOther = activeNomOffice !== null && activeNomOffice !== 3;
+        const wcNominated = activeNomOffice === 2;
+        const mpNominated = activeNomOffice === 3;
+        const genWindow = getGeneralElectionWindowStatus(state);
+
+        const renderStandingsRows = (rows: ReturnType<typeof getActiveContestStandings>) => (
+          <div className="space-y-1">
+            {rows.map((row, idx) => {
+              const badgeColor =
+                PARTY_BADGE_COLORS[row.partyId as keyof typeof PARTY_BADGE_COLORS] ?? '#475569';
+              const isLeader = idx === 0;
+              return (
+                <div
+                  key={row.id}
+                  className={`rounded-lg border px-2 py-1.5 text-[10.5px] ${
+                    row.isPlayer
+                      ? 'border-[#15803D] bg-emerald-50/80 ring-1 ring-[#15803D]/25'
+                      : 'border-slate-200 bg-white'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-mono-tabular text-[9px] font-extrabold text-slate-500">
+                        #{idx + 1}
+                      </span>
+                      <span
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[8.5px] font-extrabold text-white"
+                        style={{ backgroundColor: badgeColor }}
+                      >
+                        {row.partyId}
+                      </span>
+                      <span className="truncate font-extrabold text-[#1E293B]">
+                        {row.name}
+                        {row.isPlayer ? ' (You)' : ''}
+                      </span>
+                      {isLeader && (
+                        <span className="shrink-0 rounded bg-[#FACC15] px-1 py-0 text-[8px] font-extrabold text-[#1E293B] uppercase">
+                          Lead
+                        </span>
+                      )}
+                    </div>
+                    <span className="shrink-0 font-mono-tabular text-[10px] font-extrabold text-[#15803D]">
+                      {row.supportPct}%
+                    </span>
+                  </div>
+                  <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${Math.min(100, row.supportPct)}%`,
+                        backgroundColor: row.isPlayer ? '#15803D' : badgeColor,
+                      }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        );
+
+        return (
+          <section className="rounded-2xl border-2 border-[#EAB308]/75 bg-white p-3.5 shadow-xs space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs font-extrabold text-[#1E293B] uppercase">
+                {isInd ? 'Independent Elections (No Primaries)' : 'Primaries & Party Nominations'}
+              </div>
+              <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[9.5px] font-extrabold text-[#15803D] uppercase">
+                Stage: {activeTier}
+              </span>
+            </div>
+            <div
+              className={`flex flex-wrap items-center justify-between gap-1.5 rounded-xl border px-2.5 py-1.5 text-[10px] font-extrabold ${
+                genWindow.isOpen
+                  ? 'border-[#15803D] bg-emerald-50 text-[#15803D]'
+                  : 'border-blue-200 bg-blue-50 text-[#2563EB]'
+              }`}
+            >
+              <span>{genWindow.label}</span>
+              {!isInd && (
+                <span className="text-[#15803D]">
+                  Primaries: OPEN Anytime
+                </span>
+              )}
+            </div>
+
+            {activeNomOffice !== null && activeNomTitle && (
+              <div
+                data-testid="active-nomination-lock-banner"
+                className="flex items-center justify-between gap-2 rounded-xl border border-amber-400 bg-amber-50 px-2.5 py-2 text-[10px] font-bold text-[#92400E]"
+              >
+                <div className="min-w-0">
+                  <span className="font-extrabold uppercase">Single Active Nomination: </span>
+                  Nominated for <strong>{activeNomTitle}</strong>. Withdraw or finish this election before contesting a different office.
+                </div>
+                <button
+                  type="button"
+                  disabled={locked}
+                  onClick={() => onUpdateState(withdrawActiveNomination(state).state)}
+                  className="shrink-0 rounded-lg border border-amber-500 bg-white px-2.5 py-1 text-[9.5px] font-extrabold text-[#92400E] hover:bg-amber-100 disabled:opacity-45"
+                >
+                  Withdraw
+                </button>
+              </div>
+            )}
+
+            <p className="text-[10px] text-slate-600">
+              {isInd
+                ? 'Independents bypass party primaries completely and contest General Elections during the General Election window. You pay the nomination fee personally (recorded in your Bank Statement).'
+                : `Internal ${pShort} primaries are open anytime when eligible and choose ONE single nominee for the General Election. Only one office may be nominated at a time.`}
+            </p>
+
+            {/* VDC Member Entry */}
+            <div className="rounded-xl border border-slate-200 bg-[#FAFAF9] p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-extrabold text-[#1E293B]">
+                    VDC Member ({state.homeWard})
+                  </div>
+                  <div className="text-[9.5px] text-slate-600">
+                    Pop {vdcThresholds.areaPopulation.toLocaleString('en-US')} · Rec Fol{' '}
+                    {vdcThresholds.recommendedFollowers.toLocaleString('en-US')} (You:{' '}
+                    {state.following.toLocaleString('en-US')}) · Fee {formatMoney(vdcFee)}{' '}
+                    ({isInd ? 'Self' : pShort})
+                  </div>
+                </div>
+                {state.office < 1 && onRunForOffice && (
+                  <button
+                    type="button"
+                    disabled={locked || !genWindow.isOpen || vdcLockedByOther}
+                    onClick={() => onRunForOffice(1)}
+                    className="btn-civic shrink-0 rounded-lg border border-[#1E293B] bg-[#FACC15] px-2.5 py-1.5 text-[9.5px] font-extrabold text-[#1E293B] hover:brightness-105 disabled:opacity-45"
+                  >
+                    {vdcLockedByOther
+                      ? 'Locked'
+                      : !genWindow.isOpen
+                      ? `Awaiting ${genWindow.nextYear}`
+                      : isInd
+                      ? 'Run (General)'
+                      : 'Enter General'}
+                  </button>
+                )}
+              </div>
+              {vdcLockedByOther && activeNomTitle && (
+                <div className="text-[9.5px] font-bold text-amber-800">
+                  Withdraw from {activeNomTitle} first to contest VDC.
+                </div>
+              )}
+              <div className="text-[9px] font-extrabold uppercase tracking-wider text-slate-500">
+                VDC Standings · You vs Rivals (Sorted %)
+              </div>
+              {renderStandingsRows(vdcStandings)}
+            </div>
+
+            {/* Ward Councillor Seat Block */}
+            <div className="rounded-xl border border-slate-200 bg-[#FAFAF9] p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-extrabold text-[#1E293B]">
+                    Ward (Council): {state.homeWard}
+                  </div>
+                  <div className="text-[9.5px] text-slate-600">
+                    Pop {wcThresholds.areaPopulation.toLocaleString('en-US')} · Rec Fol{' '}
+                    {wcThresholds.recommendedFollowers.toLocaleString('en-US')} · Rec Infl{' '}
+                    {wcThresholds.recommendedInfluence} · Fee {formatMoney(wcFee)}{' '}
+                    ({isInd ? 'Self' : pShort})
+                  </div>
+                </div>
+                {(councillorUnlocked || isInd) && state.office < 2 && onRunForOffice && (
+                  <button
+                    type="button"
+                    disabled={
+                      locked ||
+                      wcLockedByOther ||
+                      ((isInd || wcNominated) && !genWindow.isOpen)
+                    }
+                    onClick={() => onRunForOffice(2)}
+                    className="btn-civic shrink-0 rounded-lg border border-[#1E293B] bg-[#FACC15] px-2.5 py-1.5 text-[9.5px] font-extrabold text-[#1E293B] hover:brightness-105 disabled:opacity-45"
+                  >
+                    {wcLockedByOther
+                      ? 'Locked'
+                      : isInd
+                      ? genWindow.isOpen
+                        ? 'Run (General)'
+                        : `Awaiting ${genWindow.nextYear}`
+                      : wcNominated
+                      ? genWindow.isOpen
+                        ? 'General Ballot'
+                        : `Awaiting ${genWindow.nextYear}`
+                      : `Run ${pShort} Primary`}
+                  </button>
+                )}
+              </div>
+              {wcLockedByOther && activeNomTitle && (
+                <div className="text-[9.5px] font-bold text-amber-800">
+                  Withdraw from {activeNomTitle} first to contest Ward Councillor.
+                </div>
+              )}
+              {!isInd && wcNominated && (
+                <div className="rounded-md bg-emerald-100 px-2 py-1 text-[9.5px] font-extrabold text-[#15803D]">
+                  Ticket Held: {pShort} nominee for {state.primaryNominationSeat?.areaName || state.homeWard}
+                  {state.primaryNominationSeat?.wonYear ? ` (Won ${state.primaryNominationSeat.wonYear})` : ''}
+                  {!genWindow.isOpen ? ` · Awaiting ${genWindow.nextYear} General Election` : ' · Ready for General Ballot!'}
+                </div>
+              )}
+              {!councillorUnlocked ? (
+                <div className="space-y-1.5">
+                  <div className="text-[10px] text-slate-500">
+                    Opposing Ward Councillor rivals stay hidden until you start campaigning for Ward Councillor.
+                  </div>
+                  <button
+                    type="button"
+                    disabled={locked || wcLockedByOther}
+                    onClick={() => onUpdateState(startCampaignForTier(state, 'councillor').state)}
+                    className="btn-civic inline-flex items-center gap-1 rounded-lg border border-[#15803D] bg-emerald-50 px-2.5 py-1.5 text-[10px] font-extrabold text-[#15803D] hover:bg-emerald-100 disabled:opacity-45"
+                  >
+                    <span>Start Ward Councillor Campaign</span>
+                    <ArrowUpRight className="h-3 w-3" />
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  <div className="text-[9px] font-extrabold uppercase tracking-wider text-slate-500">
+                    Ward Councillor Standings · You vs Rivals (Synced w/ Territory)
+                  </div>
+                  {renderStandingsRows(wcStandings)}
+                </div>
+              )}
+            </div>
+
+            {/* MP Constituency Seat Block */}
+            <div className="rounded-xl border border-slate-200 bg-[#FAFAF9] p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[11px] font-extrabold text-[#1E293B]">
+                    Constituency (Parliament): {mpThresholds.areaName}
+                  </div>
+                  <div className="text-[9.5px] text-slate-600">
+                    Pop {mpThresholds.areaPopulation.toLocaleString('en-US')} · Rec Fol{' '}
+                    {mpThresholds.recommendedFollowers.toLocaleString('en-US')} · Rec Infl{' '}
+                    {mpThresholds.recommendedInfluence} · Fee {formatMoney(mpFee)}{' '}
+                    ({isInd ? 'Self' : pShort})
+                  </div>
+                </div>
+                {(mpUnlocked || isInd) && state.office < 3 && onRunForOffice && (
+                  <button
+                    type="button"
+                    disabled={
+                      locked ||
+                      mpLockedByOther ||
+                      ((isInd || mpNominated) && !genWindow.isOpen)
+                    }
+                    onClick={() => onRunForOffice(3)}
+                    className="btn-civic shrink-0 rounded-lg border border-[#1E293B] bg-[#FACC15] px-2.5 py-1.5 text-[9.5px] font-extrabold text-[#1E293B] hover:brightness-105 disabled:opacity-45"
+                  >
+                    {mpLockedByOther
+                      ? 'Locked'
+                      : isInd
+                      ? genWindow.isOpen
+                        ? 'Run (General)'
+                        : `Awaiting ${genWindow.nextYear}`
+                      : mpNominated
+                      ? genWindow.isOpen
+                        ? 'General Ballot'
+                        : `Awaiting ${genWindow.nextYear}`
+                      : `Run ${pShort} Primary`}
+                  </button>
+                )}
+              </div>
+              {mpLockedByOther && activeNomTitle && (
+                <div className="text-[9.5px] font-bold text-amber-800">
+                  Withdraw from {activeNomTitle} first to contest MP.
+                </div>
+              )}
+              {!isInd && mpNominated && (
+                <div className="rounded-md bg-emerald-100 px-2 py-1 text-[9.5px] font-extrabold text-[#15803D]">
+                  Ticket Held: {pShort} nominee for {state.primaryNominationSeat?.areaName || mpThresholds.areaName}
+                  {state.primaryNominationSeat?.wonYear ? ` (Won ${state.primaryNominationSeat.wonYear})` : ''}
+                  {!genWindow.isOpen ? ` · Awaiting ${genWindow.nextYear} General Election` : ' · Ready for General Ballot!'}
+                </div>
+              )}
+              {!mpUnlocked ? (
+                <div className="space-y-1.5">
+                  <div className="text-[10px] text-slate-500">
+                    Opposing MP rivals stay hidden until you start campaigning for MP.
+                  </div>
+                  <button
+                    type="button"
+                    disabled={locked || mpLockedByOther}
+                    onClick={() => onUpdateState(startCampaignForTier(state, 'mp').state)}
+                    className="btn-civic inline-flex items-center gap-1 rounded-lg border border-[#15803D] bg-emerald-50 px-2.5 py-1.5 text-[10px] font-extrabold text-[#15803D] hover:bg-emerald-100 disabled:opacity-45"
+                  >
+                    <span>Start MP Campaign</span>
+                    <ArrowUpRight className="h-3 w-3" />
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  <div className="text-[9px] font-extrabold uppercase tracking-wider text-slate-500">
+                    MP Standings · You vs Rivals (Synced w/ Territory)
+                  </div>
+                  {renderStandingsRows(mpStandings)}
+                </div>
+              )}
+            </div>
+          </section>
+        );
+      })()}
+
       {/* FULL 10-ROLE PARTY STRUCTURE HIERARCHY (EASIEST -> HARDEST) */}
       {!isInd && (
         <section className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-xs space-y-2">
@@ -690,6 +1083,17 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
           <div className="space-y-1.5">
             {structure.map((slot) => {
               const req = PARTY_ROLE_REQUIREMENTS.find((r) => r.role === slot.role);
+              const congressOdds = !slot.isPlayer
+                ? evaluateCongressRoleOdds(state, slot.role)
+                : null;
+              const oddsTone =
+                congressOdds?.difficulty === 'Favored'
+                  ? 'bg-emerald-100 text-[#15803D]'
+                  : congressOdds?.difficulty === 'Competitive'
+                  ? 'bg-amber-100 text-[#92400E]'
+                  : congressOdds?.difficulty === 'Tough Uphill'
+                  ? 'bg-orange-100 text-orange-800'
+                  : 'bg-rose-100 text-rose-800';
               return (
                 <div
                   key={slot.role}
@@ -715,6 +1119,13 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
                             You
                           </span>
                         )}
+                        {congressOdds && (
+                          <span
+                            className={`rounded px-1.5 py-0 text-[8.5px] font-extrabold uppercase ${oddsTone}`}
+                          >
+                            {congressOdds.difficulty} · {congressOdds.winChancePct}%
+                          </span>
+                        )}
                       </div>
                       <div className="text-[10.5px] font-bold text-[#15803D]">
                         {slot.holderName}
@@ -723,6 +1134,13 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
                       {req && !slot.isPlayer && (
                         <div className="text-[8.5px] font-bold text-slate-500">
                           Req: {req.minLoyalty}% Loy · {req.minInfluence} Inf · Office {req.minOffice}+ · {req.minPartyYears}y in party
+                        </div>
+                      )}
+                      {congressOdds && (
+                        <div className="text-[8.5px] font-semibold text-slate-600">
+                          Congress Odds Weight: Tenure {state.partyMembershipYears ?? 0}y · Donated{' '}
+                          {formatMoney(congressOdds.donationsTotal)} · Trust -{congressOdds.immediateTrustDrop}% on challenge
+                          {congressOdds.isNewcomer ? ' · Newcomer penalty active' : ''}
                         </div>
                       )}
                     </div>

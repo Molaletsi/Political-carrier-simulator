@@ -16,11 +16,13 @@ import {
   evaluateMortgageEligibility,
   evaluateSocialAttraction,
   formatMoney,
+  getCitizensPool,
   getCurrentResidenceSummary,
   getDisplayedWealthAndStatus,
   getEffectivePersonalProtectionPct,
   getHousingBillingSummary,
   getOwnedHousingIds,
+  getPoliticiansPool,
   getPopularityElectionBonusPct,
   getPrimaryOwnedHousingSpec,
   getPrivateHomeRentalIncome,
@@ -29,6 +31,7 @@ import {
   getWeddingCost,
   hasAnyHome,
   hireSocialNpc,
+  isRestrictedFromRomance,
   moveBackToFamilyYard,
   partyWithSocialNpc,
   rentHousingProperty,
@@ -428,10 +431,12 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
 
       {/* SUBTAB: PEOPLE & SOCIAL CIRCLE (Citizens | Politicians | Allies) */}
       {subTab === 'people' && (() => {
-        const allPeople = state.people ?? [];
-        const citizens = allPeople.filter((p) => (p.directoryCategory ?? 'citizen') === 'citizen');
-        const politicians = allPeople.filter((p) => p.directoryCategory === 'politician');
-        const allies = allPeople.filter((p) => Boolean(p.isAlly));
+        const citizens = getCitizensPool(state);
+        const politicians = getPoliticiansPool(state);
+        const allies = [
+          ...citizens.filter((p) => Boolean(p.isAlly)),
+          ...politicians.filter((p) => Boolean(p.isAlly)),
+        ];
         const baseVisiblePeople =
           peopleSubTab === 'allies'
             ? allies
@@ -554,9 +559,15 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
             {/* NPC Cards */}
             <div className="space-y-2">
               {visiblePeople.map((npc) => {
+                const isPolitician =
+                  (npc.roleType ?? npc.directoryCategory) === 'politician';
+                const romanceGuard = isRestrictedFromRomance(state, npc);
+                const canRomance = !isPolitician && !romanceGuard.blocked;
                 const attraction = evaluateSocialAttraction(state, npc);
                 const venueOpen = selectedVenueNpcId === npc.id;
-                const canPropose = npc.relationshipType === 'dating' || npc.relationshipType === 'partner';
+                const canPropose =
+                  canRomance &&
+                  (npc.relationshipType === 'dating' || npc.relationshipType === 'partner');
                 const proposeCost = getWeddingCost(npc, weddingTier);
                 return (
                   <article
@@ -592,24 +603,45 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
                       </div>
                       <div className="shrink-0 text-right font-mono-tabular text-[9.5px] font-bold">
                         <div className="text-[#15803D]">Pop {npc.popularity}</div>
-                        <div className="text-rose-600">Looks {npc.looks}</div>
-                        <div className="text-amber-700">Std {npc.wealthStandards}</div>
+                        {canRomance ? (
+                          <>
+                            <div className="text-rose-600">Looks {npc.looks}</div>
+                            <div className="text-amber-700">Std {npc.wealthStandards}</div>
+                          </>
+                        ) : (
+                          <div className="text-slate-500">{npc.partyCode ?? 'POL'}</div>
+                        )}
                       </div>
                     </div>
 
                     <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#FAFAF9] px-2 py-1 text-[9.5px] font-bold text-slate-700">
-                      <div>Affection: <span className="text-rose-600">{npc.affection}</span></div>
-                      <div>Trust: <span className="text-[#15803D]">{npc.trust}</span></div>
-                      <div className="text-right">Date Odds: <span className={attraction.meetsStandards ? 'text-[#15803D]' : 'text-rose-600'}>{attraction.chancePct}%</span></div>
+                      {canRomance ? (
+                        <>
+                          <div>Affection: <span className="text-rose-600">{npc.affection}</span></div>
+                          <div>Trust: <span className="text-[#15803D]">{npc.trust}</span></div>
+                          <div className="text-right">Date Odds: <span className={attraction.meetsStandards ? 'text-[#15803D]' : 'text-rose-600'}>{attraction.chancePct}%</span></div>
+                        </>
+                      ) : (
+                        <>
+                          <div>Standing: <span className="text-[#15803D]">{npc.popularity}</span></div>
+                          <div>Trust: <span className="text-[#15803D]">{npc.trust}</span></div>
+                          <div className="text-right text-slate-500">{npc.officeLabel ?? 'Politics'}</div>
+                        </>
+                      )}
                     </div>
 
-                    {!attraction.meetsStandards && (
+                    {canRomance && !attraction.meetsStandards && (
                       <div className="text-[9.5px] font-semibold text-amber-800 bg-amber-50/80 rounded-lg px-2 py-1">
                         {attraction.reason}
                       </div>
                     )}
+                    {!canRomance && (
+                      <div className="text-[9.5px] font-semibold text-slate-600 bg-slate-100 rounded-lg px-2 py-1">
+                        Political figure — networking &amp; allies only (not eligible for dating or marriage).
+                      </div>
+                    )}
 
-                    <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                    <div className={`grid grid-cols-2 gap-1.5 ${canRomance ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}>
                       <button
                         type="button"
                         disabled={
@@ -645,29 +677,31 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
                         onClick={() => setSelectedVenueNpcId(venueOpen ? null : npc.id)}
                         className="btn-civic rounded-lg border border-amber-400 bg-[#FACC15]/30 px-1.5 py-1.5 text-[9.5px] font-extrabold text-[#1E293B] hover:bg-[#FACC15]/60 disabled:opacity-40"
                       >
-                        Party / Hang Out
+                        {canRomance ? 'Party / Hang Out' : 'Network / Meet'}
                       </button>
-                      <button
-                        type="button"
-                        disabled={locked || ap <= 0}
-                        onClick={() => {
-                          const action =
-                            npc.relationshipType === 'dating' || npc.relationshipType === 'partner'
-                              ? 'buy_gift'
-                              : 'ask_out';
-                          const res = dateSocialNpc(state, npc.id, action);
-                          setPeopleFeedback({
-                            tone: res.accepted ? 'emerald' : 'amber',
-                            text: res.message,
-                          });
-                          if (res.ok) onUpdateState(res.state);
-                        }}
-                        className="btn-civic rounded-lg border border-rose-300 bg-rose-50 px-1.5 py-1.5 text-[9.5px] font-extrabold text-rose-700 hover:bg-rose-100 disabled:opacity-40"
-                      >
-                        {npc.relationshipType === 'dating' || npc.relationshipType === 'partner'
-                          ? 'Buy Gift'
-                          : 'Ask Out'}
-                      </button>
+                      {canRomance && (
+                        <button
+                          type="button"
+                          disabled={locked || ap <= 0}
+                          onClick={() => {
+                            const action =
+                              npc.relationshipType === 'dating' || npc.relationshipType === 'partner'
+                                ? 'buy_gift'
+                                : 'ask_out';
+                            const res = dateSocialNpc(state, npc.id, action);
+                            setPeopleFeedback({
+                              tone: res.accepted ? 'emerald' : 'amber',
+                              text: res.message,
+                            });
+                            if (res.ok) onUpdateState(res.state);
+                          }}
+                          className="btn-civic rounded-lg border border-rose-300 bg-rose-50 px-1.5 py-1.5 text-[9.5px] font-extrabold text-rose-700 hover:bg-rose-100 disabled:opacity-40"
+                        >
+                          {npc.relationshipType === 'dating' || npc.relationshipType === 'partner'
+                            ? 'Buy Gift'
+                            : 'Ask Out'}
+                        </button>
+                      )}
                     </div>
 
                     {canPropose && !state.spouse && (
@@ -1572,25 +1606,28 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
                 )}
               </div>
             ) : (() => {
-              const datingPartners = (state.people ?? []).filter(
-                (p) => p.relationshipType === 'dating' || p.relationshipType === 'partner'
+              const datingPartners = getCitizensPool(state).filter(
+                (p) =>
+                  (p.roleType ?? p.directoryCategory ?? 'citizen') === 'citizen' &&
+                  !isRestrictedFromRomance(state, p).blocked &&
+                  (p.relationshipType === 'dating' || p.relationshipType === 'partner')
               );
               return (
                 <div className="space-y-2.5">
                   <p className="text-xs text-slate-600">
-                    Unmarried. Ask someone out &amp; date them in{' '}
+                    Unmarried. Ask someone out &amp; date an everyday citizen in{' '}
                     <button
                       type="button"
                       onClick={() => setSubTab('people')}
                       className="font-extrabold text-[#15803D] underline"
                     >
-                      People
+                      People → Citizens
                     </button>{' '}
-                    before proposing with Lobola &amp; Wedding ceremony (P45,000 – P250,000+).
+                    before proposing with Lobola &amp; Wedding ceremony (P45,000 – P250,000+). Political figures and rivals cannot be dated or married.
                   </p>
                   {datingPartners.length === 0 ? (
                     <div className="rounded-xl border border-dashed border-slate-300 bg-stone-50 p-3 text-xs text-slate-600">
-                      Not dating anyone yet. Head to <strong>People → Citizens / Politicians</strong> to meet and ask someone out.
+                      Not dating anyone yet. Head to <strong>People → Citizens</strong> to meet and ask an everyday citizen out.
                     </div>
                   ) : (
                     <div className="space-y-2">
