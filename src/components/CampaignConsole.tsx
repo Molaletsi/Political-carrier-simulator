@@ -13,9 +13,11 @@ import {
   formatMoney,
   getActiveContestStandings,
   getActiveContestTier,
+  getActiveContestedOffice,
   getActiveNominationOffice,
   getEffectiveCampaignTier,
   getOfficeTitle,
+  isDefendingIncumbentSeat,
   startCampaignForTier,
   withdrawActiveNomination,
 } from '../game/engine';
@@ -84,7 +86,11 @@ export const CampaignConsole: React.FC<CampaignConsoleProps> = ({
       : tierFilter
     : lockedContestTier;
 
-  const standings = getActiveContestStandings(state, displayTier);
+  const activeContested = getActiveContestedOffice(state);
+  const isDefendingDisplayTier = isDefendingIncumbentSeat(state, displayTier);
+  const standings = getActiveContestStandings(state, displayTier).filter(
+    (r) => !r.isPlayer || activeContested === displayTier
+  );
   const availableFilters: TierFilter[] = isNominatedLocked
     ? [lockedContestTier]
     : ['vdc', ...(councillorUnlocked ? (['councillor'] as const) : []), ...(mpUnlocked ? (['mp'] as const) : [])];
@@ -341,13 +347,11 @@ export const CampaignConsole: React.FC<CampaignConsoleProps> = ({
         )}
 
         <p className="text-[10px] text-slate-500">
-          {isNominatedLocked
+          {activeContested === displayTier
             ? `Showing ONLY ${TIER_BADGE_LABEL[displayTier]} contenders alongside your support % (sorted highest first).`
-            : !councillorUnlocked
-            ? 'Showing ONLY VDC-level contenders alongside your support %. Start campaigning for Ward Councillor to unlock ward rivals.'
-            : !mpUnlocked
-            ? `Showing ${TIER_BADGE_LABEL[displayTier]} contenders only (never mixed). Switch tab above or start campaigning for MP.`
-            : `Showing ${TIER_BADGE_LABEL[displayTier]} contenders only, synced with Party HQ → Primaries.`}
+            : state.playerPartyId === 'IND'
+            ? `Not contesting ${TIER_BADGE_LABEL[displayTier]} — showing NPC rivals only. Register as an Independent in Party HQ to enter.`
+            : `Not nominated for ${TIER_BADGE_LABEL[displayTier]} — showing NPC rivals only. Win a primary in Party HQ to appear on this race.`}
         </p>
 
         {availableFilters.length > 1 && (
@@ -404,6 +408,11 @@ export const CampaignConsole: React.FC<CampaignConsoleProps> = ({
                       {row.name}
                       {row.isPlayer ? ' (You)' : ''}
                     </span>
+                    {row.isPlayer && isDefendingDisplayTier && (
+                      <span className="rounded bg-[#FACC15] px-1.5 py-0.5 text-[8.5px] font-extrabold text-[#1E293B] uppercase">
+                        Defending Seat
+                      </span>
+                    )}
                     {isLeader && (
                       <span className="rounded bg-[#FACC15] px-1.5 py-0.5 text-[8.5px] font-extrabold text-[#1E293B] uppercase">
                         Leading

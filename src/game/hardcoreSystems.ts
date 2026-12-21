@@ -315,6 +315,7 @@ export function switchParty(
         primaryWonForOffice: null,
         primaryNominationSeat: null,
         primaryBlockedOffice: null,
+        activeContestedOffice: null,
         partyMemberships: nextMemberships,
         rivals: syncRivalsForTier(
           state.rivals,

@@ -1,9 +1,11 @@
 import React from 'react';
 import {
+  PARTY_BADGE_COLORS,
   finalizeGeneralElectionTally,
   formatMoney,
   getPartyColorHex,
   getPartyShort,
+  resolveGeneralElectionBallotChoice,
   resolvePoliticalScandal,
   resolveProtestCrisis,
   stepRevealElectionTally,
@@ -30,6 +32,141 @@ export const CrisisAndElectionModals: React.FC<CrisisAndElectionModalsProps> = (
   onUpdateState,
 }) => {
   const modal = state.activeModal;
+
+  if (modal.type === 'general_election_ballot') {
+    const tierLabel =
+      modal.contestedTier === 'vdc'
+        ? 'VDC Member'
+        : modal.contestedTier === 'councillor'
+        ? 'Ward Councillor'
+        : 'Member of Parliament (MP)';
+    const sortedRows = [...modal.standings].sort(
+      (a, b) => b.supportPct - a.supportPct || (a.isPlayer ? -1 : 1)
+    );
+    const canAffordRig = state.bankBalance >= modal.rigCost;
+
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="General Election Day Ballot"
+        className="absolute inset-0 z-50 flex items-center justify-center bg-[#1E293B]/75 p-4 backdrop-blur-xs"
+      >
+        <div className="w-full max-w-sm rounded-2xl border-2 border-[#15803D] bg-[#FAFAF9] p-4 text-[#1E293B] shadow-2xl space-y-3 max-h-[90dvh] overflow-y-auto thin-scroll">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <span className="text-[10px] font-extrabold tracking-widest text-[#15803D] uppercase">
+                Election Day Ballot · {state.year}
+              </span>
+              <h2 className="font-display text-lg font-bold text-[#1E293B]">
+                {tierLabel}
+              </h2>
+              <div className="text-[10.5px] font-semibold text-slate-600">
+                {modal.areaName} · Pop {modal.areaPopulation.toLocaleString('en-US')}
+              </div>
+            </div>
+            <Vote className="h-5 w-5 text-[#15803D] shrink-0" />
+          </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white p-2.5 space-y-1.5">
+            <div className="flex items-center justify-between text-[9.5px] font-extrabold uppercase tracking-wider text-slate-500">
+              <span>Exact Ballot Standings</span>
+              <span className="text-[#15803D]">Highest % Wins</span>
+            </div>
+            {sortedRows.map((row, idx) => {
+              const badgeColor =
+                PARTY_BADGE_COLORS[row.partyId as keyof typeof PARTY_BADGE_COLORS] ?? '#475569';
+              const isLeader = idx === 0;
+              return (
+                <div
+                  key={row.id}
+                  className={`rounded-lg border px-2 py-1.5 text-[10.5px] ${
+                    row.isPlayer
+                      ? 'border-[#15803D] bg-emerald-50/80 ring-1 ring-[#15803D]/25'
+                      : 'border-slate-200 bg-[#FAFAF9]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-mono-tabular text-[9px] font-extrabold text-slate-500">
+                        #{idx + 1}
+                      </span>
+                      <span
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[8.5px] font-extrabold text-white"
+                        style={{ backgroundColor: badgeColor }}
+                      >
+                        {row.partyId}
+                      </span>
+                      <span className="truncate font-extrabold text-[#1E293B]">
+                        {row.name}
+                        {row.isPlayer ? ' (You)' : ''}
+                      </span>
+                      {isLeader && (
+                        <span className="shrink-0 rounded bg-[#FACC15] px-1 py-0 text-[8px] font-extrabold text-[#1E293B] uppercase">
+                          Lead
+                        </span>
+                      )}
+                    </div>
+                    <span className="shrink-0 font-mono-tabular text-[10.5px] font-extrabold text-[#15803D]">
+                      {row.supportPct}%
+                    </span>
+                  </div>
+                  <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                    <div
+                      className="h-full rounded-full"
+                      style={{
+                        width: `${Math.min(100, row.supportPct)}%`,
+                        backgroundColor: row.isPlayer ? '#15803D' : badgeColor,
+                      }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateState(resolveGeneralElectionBallotChoice(state, 'fair'))
+              }
+              className="btn-civic w-full rounded-xl border-2 border-[#15803D] bg-[#15803D] p-2.5 text-left text-white hover:brightness-105"
+            >
+              <div className="text-xs font-extrabold">
+                Contest Normally (Fair Vote)
+              </div>
+              <div className="text-[10.5px] text-emerald-100">
+                Runs the count using the exact % standings shown above · +3% Integrity
+              </div>
+            </button>
+
+            <button
+              type="button"
+              disabled={!canAffordRig}
+              onClick={() =>
+                onUpdateState(resolveGeneralElectionBallotChoice(state, 'rig'))
+              }
+              className="btn-civic w-full rounded-xl border-2 border-rose-500 bg-rose-50 p-2.5 text-left text-[#1E293B] hover:bg-rose-100 disabled:opacity-45"
+            >
+              <div className="text-xs font-extrabold text-rose-700">
+                Attempt to Rig Election (High Risk)
+              </div>
+              <div className="text-[10.5px] text-slate-700">
+                Cost: {formatMoney(modal.rigCost)} &amp; -{modal.rigInfluenceCost} Infl · +{modal.rigBoostPct}% secret boost ·{' '}
+                <strong className="text-rose-700">{modal.rigRiskPct}% caught risk</strong> (DQ, lost office, party expulsion, criminal record &amp; fine)
+              </div>
+              {!canAffordRig && (
+                <div className="mt-1 text-[10px] font-bold text-rose-700">
+                  Insufficient personal bank balance ({formatMoney(state.bankBalance)}).
+                </div>
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (modal.type === 'general_election_tally') {
     const { tally } = modal;

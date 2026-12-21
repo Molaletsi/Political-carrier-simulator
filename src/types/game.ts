@@ -433,6 +433,7 @@ export interface PrimaryNominationSeat {
 }
 
 export type CampaignTier = 'vdc' | 'councillor' | 'mp' | 'national';
+export type ContestedOfficeTier = 'vdc' | 'councillor' | 'mp';
 
 export interface LocalPartyRival {
   id: string;
@@ -1521,6 +1522,7 @@ export interface ElectionNightTallyState {
   revealedDistrictCount: number;
   finalized: boolean;
   summary: string;
+  contestedOffice?: ContestedOfficeTier | null;
   playerPerformance?: GeneralElectionPerformanceBreakdown;
 }
 
@@ -1617,6 +1619,17 @@ export type ActiveModal =
   | { type: 'muti_doctor' }
   | { type: 'primary_election'; primary: PrimaryElectionState }
   | { type: 'election_result'; result: GeneralElectionPerformanceBreakdown }
+  | {
+      type: 'general_election_ballot';
+      contestedTier: ContestedOfficeTier;
+      areaName: string;
+      areaPopulation: number;
+      standings: ContestStandingRow[];
+      rigCost: number;
+      rigBoostPct: number;
+      rigRiskPct: number;
+      rigInfluenceCost: number;
+    }
   | { type: 'general_election_tally'; tally: ElectionNightTallyState }
   | { type: 'protest_crisis'; crisis: ProtestCrisisState }
   | { type: 'political_scandal'; scandal: PoliticalScandalState }
@@ -1781,7 +1794,17 @@ export interface GameState {
   primaryWonForOffice: OfficeId | null;
   primaryNominationSeat?: PrimaryNominationSeat | null;
   primaryBlockedOffice: OfficeId | null;
-  activeContestedOffice?: OfficeId | null;
+  activeContestedOffice?: ContestedOfficeTier | null;
+  pendingPrimaryApplications?: {
+    id: string;
+    officeTier: ContestedOfficeTier;
+    partyId: PartyId;
+    applicantName: string;
+    isPlayer: boolean;
+    declaredYear: number;
+    areaName: string;
+    isIncumbentChallenge?: boolean;
+  }[];
   earnedQualifications: EarnedQualification[];
   activeCourse: ActiveCourse | null;
   hasDoctorate: boolean;

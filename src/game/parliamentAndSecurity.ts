@@ -8,16 +8,19 @@ import {
   TOTAL_PARLIAMENT_SEATS,
 } from './constants';
 import type {
+  ContestedOfficeTier,
   DisOpId,
   ElectionNightTallyState,
   GameState,
+  GeneralElectionPerformanceBreakdown,
+  OfficeId,
   PartyId,
   PoliticalScandalKind,
   PoliticalScandalState,
   ProtestCrisisState,
 } from '../types/game';
 import {
-  buildGeneralElectionPerformanceBreakdown,
+  buildGeneralElectionPerformanceFromStandings,
   clamp,
   formatMoney,
   makeLog,
@@ -25,7 +28,13 @@ import {
   pickRandom,
   type Rng,
 } from './engine';
-import { computePopulationElectionThresholds } from './wardCampaign';
+import {
+  computePopulationElectionThresholds,
+  contestedTierToOfficeId,
+  getActiveContestStandings,
+  getActiveContestedOffice,
+  officeIdToContestedTier,
+} from './wardCampaign';
 import { syncOfficialResidence } from './housingSystems';
 import {
   deriveRoute,
@@ -66,7 +75,12 @@ function computeSpeciallyElectedSplit(
 
 export function createGeneralElectionTally(
   state: GameState,
-  rng: Rng = Math.random
+  rng: Rng = Math.random,
+  options?: {
+    precomputedPerformance?: GeneralElectionPerformanceBreakdown;
+    contestedTierOverride?: ContestedOfficeTier | null;
+    playerWonLocalOverride?: boolean;
+  }
 ): ElectionNightTallyState {
   const parties: PartyId[] = state.customParty
     ? ['BDP', 'BNF', 'BCP', 'AP', 'IND', 'CUSTOM']
@@ -242,41 +256,37 @@ export function createGeneralElectionTally(
     ? `${rulingShort} led with ${rulingSeatCount}/${TOTAL_PARLIAMENT_SEATS} seats (short of ${PARLIAMENT_MAJORITY_SEATS} majority) — coalition talks ahead; ${oppShort} forms Official Opposition.`
     : `${rulingShort} won a Parliamentary majority with ${rulingSeatCount}/${TOTAL_PARLIAMENT_SEATS} seats! ${presidentName} claims the Presidency${playerIsRulingVp ? ` (with ${state.playerName} elevated as Vice President)` : ''}; ${oppShort} (${finalSeats[nextOfficialOppPartyId]}) leads the Official Opposition.`;
 
-  const playerContestedOffice =
-    state.primaryNominationSeat?.office ??
-    state.activeContestedOffice ??
-    state.primaryWonForOffice ??
-    (state.office >= 1 && state.office <= 3 ? state.office : null);
-  const showPlayerPerformance =
-    playerContestedOffice !== null &&
-    (Boolean(state.primaryNominationSeat) ||
-     Boolean(state.activeContestedOffice) ||
-     Boolean(state.primaryWonForOffice) ||
-     (state.office >= 1 && state.office <= 3));
-  const areaThresholds = computePopulationElectionThresholds(
-    state,
-    playerContestedOffice ?? 3
-  );
-  const playerWonLocalRace =
-    playerIsRulingLeader ||
-    playerIsRulingVp ||
-    playerIsOppLeader ||
-    (state.playerPartyId === nextRulingPartyId && !hungParliament);
-  const playerPerformance = showPlayerPerformance
-    ? buildGeneralElectionPerformanceBreakdown({
-        state,
-        targetOffice: playerContestedOffice,
-        areaName: areaThresholds.areaName,
-        areaPopulation: areaThresholds.areaPopulation,
-        turnoutPct: 62 + Math.floor(rng() * 16),
-        won: playerWonLocalRace,
-        feeNote:
-          state.playerPartyId === 'IND'
-            ? 'Independent nomination fee paid personally.'
-            : `Nomination fee covered by ${getPartyShort(state.playerPartyId, state.customParty)}.`,
-        rng,
-      })
-    : undefined;
+  const contestedTier =
+    options?.contestedTierOverride !== undefined
+      ? options.contestedTierOverride
+      : getActiveContestedOffice(state);
+
+  let playerPerformance: GeneralElectionPerformanceBreakdown | undefined =
+    options?.precomputedPerformance;
+
+  if (!playerPerformance && contestedTier !== null) {
+    const targetOffice = contestedTierToOfficeId(contestedTier);
+    const areaThresholds = computePopulationElectionThresholds(
+      state,
+      targetOffice
+    );
+    const standings = getActiveContestStandings(
+      { ...state, activeContestedOffice: contestedTier },
+      contestedTier
+    );
+    playerPerformance = buildGeneralElectionPerformanceFromStandings({
+      state,
+      targetOffice,
+      standings,
+      areaName: areaThresholds.areaName,
+      areaPopulation: areaThresholds.areaPopulation,
+      turnoutPct: 62 + Math.floor(rng() * 16),
+      feeNote:
+        state.playerPartyId === 'IND'
+          ? 'Independent nomination fee paid personally.'
+          : `Nomination fee covered by ${getPartyShort(state.playerPartyId, state.customParty)}.`,
+    });
+  }
 
   return {
     year: state.year,
@@ -299,6 +309,7 @@ export function createGeneralElectionTally(
     revealedDistrictCount: 1,
     finalized: false,
     summary,
+    contestedOffice: contestedTier,
     playerPerformance,
   };
 }
@@ -342,8 +353,19 @@ export function finalizeGeneralElectionTally(
   const lostPresidency = state.office === 6 && !playerWonPres;
   const lostVp =
     state.office === 5 && state.route === 'ruling' && !playerWonVp && !playerWonPres;
-  let nextOffice = state.office;
+  let nextOffice: OfficeId = state.office;
   let nextMinistry = state.ministry;
+
+  // Apply deterministic local General Election race outcome first (highest % won!)
+  const localPerf = tally.playerPerformance;
+  if (localPerf) {
+    if (localPerf.won) {
+      nextOffice = Math.max(nextOffice, localPerf.targetOffice) as OfficeId;
+    } else if (state.office === localPerf.targetOffice) {
+      nextOffice = 0;
+      nextMinistry = null;
+    }
+  }
 
   if (playerWonPres) {
     nextOffice = 6;
@@ -370,6 +392,25 @@ export function finalizeGeneralElectionTally(
     formerLeaderSlot?.holderName ??
     `${pickRandom(FIRST_NAMES, rng)} ${pickRandom(LAST_NAMES, rng)}`;
 
+  const carriedDefenseTier =
+    localPerf && localPerf.won && nextOffice >= 1 && nextOffice <= 3
+      ? officeIdToContestedTier(nextOffice)
+      : null;
+  const carriedOfficeId =
+    carriedDefenseTier !== null ? nextOffice : null;
+  const carriedNomSeat =
+    carriedOfficeId !== null && state.playerPartyId !== 'IND' && localPerf
+      ? {
+          office: carriedOfficeId,
+          partyId: state.playerPartyId,
+          areaName: localPerf.areaName,
+          levelLabel: (carriedOfficeId >= 3
+            ? 'Constituency (Parliamentary)'
+            : 'Ward (Council)') as 'Ward (Council)' | 'Constituency (Parliamentary)',
+          wonYear: state.year,
+        }
+      : null;
+
   let nextState = syncPoliticalRolesAndTitles(
     {
       ...state,
@@ -379,8 +420,10 @@ export function finalizeGeneralElectionTally(
       ministry: nextMinistry,
       lastGeneralElectionYear: state.year,
       nextGeneralElectionYear: nextScheduleYear,
-      primaryWonForOffice: null,
-      primaryNominationSeat: null,
+      activeContestedOffice: carriedDefenseTier,
+      primaryWonForOffice: carriedNomSeat ? carriedOfficeId : null,
+      primaryNominationSeat: carriedNomSeat,
+      pendingPrimaryApplications: [],
       activeModal: transferTrigger
         ? { type: 'transfer_of_power', formerPresident }
         : { type: 'none' },

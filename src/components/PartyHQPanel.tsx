@@ -9,6 +9,7 @@ import {
   PARTY_ROLE_DUTIES,
   PARTY_ROLE_REQUIREMENTS,
   applyForPartyMembership,
+  applyForPrimary,
   appointNpcToPartyRole,
   buyPartyAssetFromTreasury,
   canEditPartyManifesto,
@@ -21,6 +22,7 @@ import {
   formatMoney,
   fundDistrictFromPartyTreasury,
   getActiveContestStandings,
+  getActiveContestedOffice,
   getActiveNominationOffice,
   getEffectiveCampaignTier,
   getGeneralElectionNominationFee,
@@ -29,6 +31,8 @@ import {
   getPartyRallyCapacity,
   getPartyRallyDiscount,
   getPartyShort,
+  getPrimaryWindowStatus,
+  isDefendingIncumbentSeat,
   isPartyMember,
   isPlayerLeaderOfOpposition,
   isPlayerPartyTreasurer,
@@ -41,6 +45,7 @@ import {
   startCampaignForTier,
   switchParty,
   withdrawActiveNomination,
+  withdrawPrimaryApplication,
 } from '../game/engine';
 import type {
   GameState,
@@ -728,30 +733,55 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
         const activeTier = getEffectiveCampaignTier(state);
         const councillorUnlocked = activeTier !== 'vdc';
         const mpUnlocked = activeTier === 'mp' || activeTier === 'national';
+        const activeContested = getActiveContestedOffice(state);
         const activeNomOffice = getActiveNominationOffice(state);
         const activeNomTitle =
           activeNomOffice !== null
             ? getOfficeTitle(activeNomOffice, state.route)
             : null;
-        const vdcStandings = getActiveContestStandings(state, 'vdc');
-        const wcStandings = getActiveContestStandings(state, 'councillor');
-        const mpStandings = getActiveContestStandings(state, 'mp');
+        const vdcStandings = getActiveContestStandings(state, 'vdc').filter(
+          (r) => !r.isPlayer || activeContested === 'vdc'
+        );
+        const wcStandings = getActiveContestStandings(state, 'councillor').filter(
+          (r) => !r.isPlayer || activeContested === 'councillor'
+        );
+        const mpStandings = getActiveContestStandings(state, 'mp').filter(
+          (r) => !r.isPlayer || activeContested === 'mp'
+        );
         const vdcThresholds = computePopulationElectionThresholds(state, 1);
         const wcThresholds = computePopulationElectionThresholds(state, 2);
         const mpThresholds = computePopulationElectionThresholds(state, 3);
         const vdcFee = getGeneralElectionNominationFee(1);
         const wcFee = getGeneralElectionNominationFee(2);
         const mpFee = getGeneralElectionNominationFee(3);
-        const vdcLockedByOther = activeNomOffice !== null && activeNomOffice !== 1;
-        const wcLockedByOther = activeNomOffice !== null && activeNomOffice !== 2;
-        const mpLockedByOther = activeNomOffice !== null && activeNomOffice !== 3;
+        const isIncumbentHoldingOffice =
+          state.office >= 1 && state.office <= 3 && activeNomOffice === state.office;
+        const vdcLockedByOther =
+          activeNomOffice !== null && activeNomOffice !== 1 && !isIncumbentHoldingOffice;
+        const wcLockedByOther =
+          activeNomOffice !== null && activeNomOffice !== 2 && !isIncumbentHoldingOffice;
+        const mpLockedByOther =
+          activeNomOffice !== null && activeNomOffice !== 3 && !isIncumbentHoldingOffice;
+        const vdcNominated = activeNomOffice === 1;
         const wcNominated = activeNomOffice === 2;
         const mpNominated = activeNomOffice === 3;
+        const defendingVdc = isDefendingIncumbentSeat(state, 'vdc');
+        const defendingWc = isDefendingIncumbentSeat(state, 'councillor');
+        const defendingMp = isDefendingIncumbentSeat(state, 'mp');
         const genWindow = getGeneralElectionWindowStatus(state);
+        const primaryWindow = getPrimaryWindowStatus(state);
+        const pendingApps = state.pendingPrimaryApplications ?? [];
+        const playerApp = pendingApps.find((a) => a.isPlayer);
+        const npcChallenges = pendingApps.filter((a) => !a.isPlayer && a.isIncumbentChallenge);
 
-        const renderStandingsRows = (rows: ReturnType<typeof getActiveContestStandings>) => (
+        const renderStandingsRows = (
+          rows: ReturnType<typeof getActiveContestStandings>,
+          tier: 'vdc' | 'councillor' | 'mp'
+        ) => {
+          const guardedRows = rows.filter((r) => !r.isPlayer || activeContested === tier);
+          return (
           <div className="space-y-1">
-            {rows.map((row, idx) => {
+            {guardedRows.map((row, idx) => {
               const badgeColor =
                 PARTY_BADGE_COLORS[row.partyId as keyof typeof PARTY_BADGE_COLORS] ?? '#475569';
               const isLeader = idx === 0;
@@ -802,7 +832,8 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
               );
             })}
           </div>
-        );
+          );
+        };
 
         return (
           <section className="rounded-2xl border-2 border-[#EAB308]/75 bg-white p-3.5 shadow-xs space-y-2.5">
@@ -823,11 +854,39 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
             >
               <span>{genWindow.label}</span>
               {!isInd && (
-                <span className="text-[#15803D]">
-                  Primaries: OPEN Anytime
+                <span className={primaryWindow.isOpen ? 'text-[#15803D]' : 'text-amber-700'}>
+                  {primaryWindow.label}
                 </span>
               )}
             </div>
+
+            {!isInd && npcChallenges.length > 0 && (
+              <div className="rounded-xl border border-rose-300 bg-rose-50 px-2.5 py-2 text-[10px] font-bold text-rose-800 space-y-1">
+                <div className="font-extrabold uppercase">Incumbent Seat Challenge Alert</div>
+                {npcChallenges.map((c) => (
+                  <div key={c.id}>
+                    <strong>{c.applicantName}</strong> ({c.partyId}) filed to challenge your{' '}
+                    <strong>{c.officeTier.toUpperCase()}</strong> seat in {c.areaName} ({c.declaredYear}).
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {!isInd && playerApp && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-[10px] font-bold text-[#15803D]">
+                <span>
+                  Declared Intent: <strong>{playerApp.officeTier.toUpperCase()}</strong> ({playerApp.areaName}, queued {playerApp.declaredYear})
+                </span>
+                <button
+                  type="button"
+                  disabled={locked}
+                  onClick={() => onUpdateState(withdrawPrimaryApplication(state).state)}
+                  className="shrink-0 rounded-md border border-[#15803D] bg-white px-2 py-0.5 text-[9.5px] font-extrabold text-[#15803D] hover:bg-emerald-100 disabled:opacity-45"
+                >
+                  Cancel Intent
+                </button>
+              </div>
+            )}
 
             {activeNomOffice !== null && activeNomTitle && (
               <div
@@ -835,8 +894,12 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
                 className="flex items-center justify-between gap-2 rounded-xl border border-amber-400 bg-amber-50 px-2.5 py-2 text-[10px] font-bold text-[#92400E]"
               >
                 <div className="min-w-0">
-                  <span className="font-extrabold uppercase">Single Active Nomination: </span>
-                  Nominated for <strong>{activeNomTitle}</strong>. Withdraw or finish this election before contesting a different office.
+                  <span className="font-extrabold uppercase">
+                    {isIncumbentHoldingOffice ? 'Defending Seat: ' : 'Single Active Nomination: '}
+                  </span>
+                  {isIncumbentHoldingOffice
+                    ? `Incumbent slated to defend ${activeNomTitle}. You may still enter a primary for a different office.`
+                    : `Nominated for ${activeNomTitle}. Withdraw or finish this election before contesting a different office.`}
                 </div>
                 <button
                   type="button"
@@ -852,15 +915,20 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
             <p className="text-[10px] text-slate-600">
               {isInd
                 ? 'Independents bypass party primaries completely and contest General Elections during the General Election window. You pay the nomination fee personally (recorded in your Bank Statement).'
-                : `Internal ${pShort} primaries are open anytime when eligible and choose ONE single nominee for the General Election. Only one office may be nominated at a time.`}
+                : `Party members can declare intent for a ${pShort} primary anytime of the year; formal primary ballots open in the 4-year window before each General Election. Winning a primary is the only way to earn nomination.`}
             </p>
 
             {/* VDC Member Entry */}
             <div className="rounded-xl border border-slate-200 bg-[#FAFAF9] p-2.5 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="text-[11px] font-extrabold text-[#1E293B]">
-                    VDC Member ({state.homeWard})
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-extrabold text-[#1E293B]">
+                    <span>VDC Member ({state.homeWard})</span>
+                    {defendingVdc && (
+                      <span className="rounded bg-[#FACC15] px-1.5 py-0.5 text-[8.5px] font-extrabold text-[#1E293B] uppercase">
+                        Incumbent · Defending Seat
+                      </span>
+                    )}
                   </div>
                   <div className="text-[9.5px] text-slate-600">
                     Pop {vdcThresholds.areaPopulation.toLocaleString('en-US')} · Rec Fol{' '}
@@ -869,40 +937,91 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
                     ({isInd ? 'Self' : pShort})
                   </div>
                 </div>
-                {state.office < 1 && onRunForOffice && (
-                  <button
-                    type="button"
-                    disabled={locked || !genWindow.isOpen || vdcLockedByOther}
-                    onClick={() => onRunForOffice(1)}
-                    className="btn-civic shrink-0 rounded-lg border border-[#1E293B] bg-[#FACC15] px-2.5 py-1.5 text-[9.5px] font-extrabold text-[#1E293B] hover:brightness-105 disabled:opacity-45"
-                  >
-                    {vdcLockedByOther
-                      ? 'Locked'
-                      : !genWindow.isOpen
-                      ? `Awaiting ${genWindow.nextYear}`
-                      : isInd
-                      ? 'Run (General)'
-                      : 'Enter General'}
-                  </button>
-                )}
+                {(state.office < 1 || defendingVdc) && onRunForOffice && (() => {
+                  const vdcChallenged = npcChallenges.some((c) => c.officeTier === 'vdc');
+                  const vdcIntentFiled = playerApp?.officeTier === 'vdc';
+                  const vdcCanLaunchPrimary = primaryWindow.isOpen;
+                  const vdcNeedsPrimaryRun = !isInd && (!vdcNominated || vdcChallenged);
+                  return (
+                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                      {!isInd && (
+                        <button
+                          type="button"
+                          disabled={locked || vdcIntentFiled}
+                          onClick={() => onUpdateState(applyForPrimary(state, 1).state)}
+                          className={`shrink-0 rounded-lg border px-2 py-1.5 text-[9.5px] font-extrabold transition-colors disabled:opacity-60 ${
+                            vdcIntentFiled
+                              ? 'border-[#15803D] bg-emerald-100 text-[#15803D]'
+                              : 'border-[#15803D] bg-white text-[#15803D] hover:bg-emerald-50'
+                          }`}
+                        >
+                          {vdcIntentFiled ? 'Intent Filed' : 'Declare Intent'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={
+                          locked ||
+                          vdcLockedByOther ||
+                          ((isInd || (vdcNominated && !vdcChallenged)) && !genWindow.isOpen) ||
+                          (vdcNeedsPrimaryRun && !vdcCanLaunchPrimary)
+                        }
+                        onClick={() => onRunForOffice(1)}
+                        className="btn-civic shrink-0 rounded-lg border border-[#1E293B] bg-[#FACC15] px-2.5 py-1.5 text-[9.5px] font-extrabold text-[#1E293B] hover:brightness-105 disabled:opacity-45"
+                      >
+                        {vdcLockedByOther
+                          ? 'Locked'
+                          : isInd
+                          ? genWindow.isOpen
+                            ? 'Run (General)'
+                            : `Awaiting ${genWindow.nextYear}`
+                          : vdcChallenged
+                          ? vdcCanLaunchPrimary
+                            ? 'Defend Primary'
+                            : `Opens ${primaryWindow.opensYear}`
+                          : vdcNominated
+                          ? genWindow.isOpen
+                            ? 'General Ballot'
+                            : `Awaiting ${genWindow.nextYear}`
+                          : vdcCanLaunchPrimary
+                          ? `Run ${pShort} Primary`
+                          : `Opens ${primaryWindow.opensYear}`}
+                      </button>
+                    </div>
+                  );
+                })()}
               </div>
               {vdcLockedByOther && activeNomTitle && (
                 <div className="text-[9.5px] font-bold text-amber-800">
                   Withdraw from {activeNomTitle} first to contest VDC.
                 </div>
               )}
+              {!isInd && vdcNominated && (
+                <div className="rounded-md bg-emerald-100 px-2 py-1 text-[9.5px] font-extrabold text-[#15803D]">
+                  Ticket Held: {pShort} nominee for {state.primaryNominationSeat?.areaName || state.homeWard}
+                  {state.primaryNominationSeat?.wonYear ? ` (Won ${state.primaryNominationSeat.wonYear})` : ''}
+                  {!genWindow.isOpen ? ` · Awaiting ${genWindow.nextYear} General Election` : ' · Ready for General Ballot!'}
+                </div>
+              )}
               <div className="text-[9px] font-extrabold uppercase tracking-wider text-slate-500">
-                VDC Standings · You vs Rivals (Sorted %)
+                {activeContested === 'vdc'
+                  ? 'VDC Standings · You vs Rivals (Sorted %)'
+                  : 'VDC Standings · NPC Rivals Only (Not Contesting)'}
               </div>
-              {renderStandingsRows(vdcStandings)}
+              {renderStandingsRows(vdcStandings, 'vdc')}
             </div>
 
             {/* Ward Councillor Seat Block */}
             <div className="rounded-xl border border-slate-200 bg-[#FAFAF9] p-2.5 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="text-[11px] font-extrabold text-[#1E293B]">
-                    Ward (Council): {state.homeWard}
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-extrabold text-[#1E293B]">
+                    <span>Ward (Council): {state.homeWard}</span>
+                    {defendingWc && (
+                      <span className="rounded bg-[#FACC15] px-1.5 py-0.5 text-[8.5px] font-extrabold text-[#1E293B] uppercase">
+                        Incumbent · Defending Seat
+                      </span>
+                    )}
                   </div>
                   <div className="text-[9.5px] text-slate-600">
                     Pop {wcThresholds.areaPopulation.toLocaleString('en-US')} · Rec Fol{' '}
@@ -911,30 +1030,59 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
                     ({isInd ? 'Self' : pShort})
                   </div>
                 </div>
-                {(councillorUnlocked || isInd) && state.office < 2 && onRunForOffice && (
-                  <button
-                    type="button"
-                    disabled={
-                      locked ||
-                      wcLockedByOther ||
-                      ((isInd || wcNominated) && !genWindow.isOpen)
-                    }
-                    onClick={() => onRunForOffice(2)}
-                    className="btn-civic shrink-0 rounded-lg border border-[#1E293B] bg-[#FACC15] px-2.5 py-1.5 text-[9.5px] font-extrabold text-[#1E293B] hover:brightness-105 disabled:opacity-45"
-                  >
-                    {wcLockedByOther
-                      ? 'Locked'
-                      : isInd
-                      ? genWindow.isOpen
-                        ? 'Run (General)'
-                        : `Awaiting ${genWindow.nextYear}`
-                      : wcNominated
-                      ? genWindow.isOpen
-                        ? 'General Ballot'
-                        : `Awaiting ${genWindow.nextYear}`
-                      : `Run ${pShort} Primary`}
-                  </button>
-                )}
+                {(councillorUnlocked || isInd || defendingWc) && (state.office < 2 || defendingWc) && onRunForOffice && (() => {
+                  const wcChallenged = npcChallenges.some((c) => c.officeTier === 'councillor');
+                  const wcIntentFiled = playerApp?.officeTier === 'councillor';
+                  const wcCanLaunchPrimary = primaryWindow.isOpen;
+                  const wcNeedsPrimaryRun = !isInd && (!wcNominated || wcChallenged);
+                  return (
+                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                      {!isInd && (
+                        <button
+                          type="button"
+                          disabled={locked || wcIntentFiled}
+                          onClick={() => onUpdateState(applyForPrimary(state, 2).state)}
+                          className={`shrink-0 rounded-lg border px-2 py-1.5 text-[9.5px] font-extrabold transition-colors disabled:opacity-60 ${
+                            wcIntentFiled
+                              ? 'border-[#15803D] bg-emerald-100 text-[#15803D]'
+                              : 'border-[#15803D] bg-white text-[#15803D] hover:bg-emerald-50'
+                          }`}
+                        >
+                          {wcIntentFiled ? 'Intent Filed' : 'Declare Intent'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={
+                          locked ||
+                          wcLockedByOther ||
+                          ((isInd || (wcNominated && !wcChallenged)) && !genWindow.isOpen) ||
+                          (wcNeedsPrimaryRun && !wcCanLaunchPrimary)
+                        }
+                        onClick={() => onRunForOffice(2)}
+                        className="btn-civic shrink-0 rounded-lg border border-[#1E293B] bg-[#FACC15] px-2.5 py-1.5 text-[9.5px] font-extrabold text-[#1E293B] hover:brightness-105 disabled:opacity-45"
+                      >
+                        {wcLockedByOther
+                          ? 'Locked'
+                          : isInd
+                          ? genWindow.isOpen
+                            ? 'Run (General)'
+                            : `Awaiting ${genWindow.nextYear}`
+                          : wcChallenged
+                          ? wcCanLaunchPrimary
+                            ? 'Defend Primary'
+                            : `Opens ${primaryWindow.opensYear}`
+                          : wcNominated
+                          ? genWindow.isOpen
+                            ? 'General Ballot'
+                            : `Awaiting ${genWindow.nextYear}`
+                          : wcCanLaunchPrimary
+                          ? `Run ${pShort} Primary`
+                          : `Opens ${primaryWindow.opensYear}`}
+                      </button>
+                    </div>
+                  );
+                })()}
               </div>
               {wcLockedByOther && activeNomTitle && (
                 <div className="text-[9.5px] font-bold text-amber-800">
@@ -953,22 +1101,40 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
                   <div className="text-[10px] text-slate-500">
                     Opposing Ward Councillor rivals stay hidden until you start campaigning for Ward Councillor.
                   </div>
-                  <button
-                    type="button"
-                    disabled={locked || wcLockedByOther}
-                    onClick={() => onUpdateState(startCampaignForTier(state, 'councillor').state)}
-                    className="btn-civic inline-flex items-center gap-1 rounded-lg border border-[#15803D] bg-emerald-50 px-2.5 py-1.5 text-[10px] font-extrabold text-[#15803D] hover:bg-emerald-100 disabled:opacity-45"
-                  >
-                    <span>Start Ward Councillor Campaign</span>
-                    <ArrowUpRight className="h-3 w-3" />
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={locked || wcLockedByOther}
+                      onClick={() => onUpdateState(startCampaignForTier(state, 'councillor').state)}
+                      className="btn-civic inline-flex items-center gap-1 rounded-lg border border-[#15803D] bg-emerald-50 px-2.5 py-1.5 text-[10px] font-extrabold text-[#15803D] hover:bg-emerald-100 disabled:opacity-45"
+                    >
+                      <span>Start Ward Councillor Campaign</span>
+                      <ArrowUpRight className="h-3 w-3" />
+                    </button>
+                    {!isInd && state.office < 2 && (
+                      <button
+                        type="button"
+                        disabled={locked || playerApp?.officeTier === 'councillor'}
+                        onClick={() => onUpdateState(applyForPrimary(state, 2).state)}
+                        className={`rounded-lg border px-2.5 py-1.5 text-[10px] font-extrabold transition-colors disabled:opacity-60 ${
+                          playerApp?.officeTier === 'councillor'
+                            ? 'border-[#15803D] bg-emerald-100 text-[#15803D]'
+                            : 'border-[#15803D] bg-white text-[#15803D] hover:bg-emerald-50'
+                        }`}
+                      >
+                        {playerApp?.officeTier === 'councillor' ? 'Intent Filed' : 'Declare Intent'}
+                      </button>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <div className="space-y-1">
                   <div className="text-[9px] font-extrabold uppercase tracking-wider text-slate-500">
-                    Ward Councillor Standings · You vs Rivals (Synced w/ Territory)
+                    {activeContested === 'councillor'
+                      ? 'Ward Councillor Standings · You vs Rivals (Synced w/ Territory)'
+                      : 'Ward Councillor Standings · NPC Rivals Only (Not Contesting)'}
                   </div>
-                  {renderStandingsRows(wcStandings)}
+                  {renderStandingsRows(wcStandings, 'councillor')}
                 </div>
               )}
             </div>
@@ -977,8 +1143,13 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
             <div className="rounded-xl border border-slate-200 bg-[#FAFAF9] p-2.5 space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="text-[11px] font-extrabold text-[#1E293B]">
-                    Constituency (Parliament): {mpThresholds.areaName}
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-extrabold text-[#1E293B]">
+                    <span>Constituency (Parliament): {mpThresholds.areaName}</span>
+                    {defendingMp && (
+                      <span className="rounded bg-[#FACC15] px-1.5 py-0.5 text-[8.5px] font-extrabold text-[#1E293B] uppercase">
+                        Incumbent · Defending Seat
+                      </span>
+                    )}
                   </div>
                   <div className="text-[9.5px] text-slate-600">
                     Pop {mpThresholds.areaPopulation.toLocaleString('en-US')} · Rec Fol{' '}
@@ -987,30 +1158,59 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
                     ({isInd ? 'Self' : pShort})
                   </div>
                 </div>
-                {(mpUnlocked || isInd) && state.office < 3 && onRunForOffice && (
-                  <button
-                    type="button"
-                    disabled={
-                      locked ||
-                      mpLockedByOther ||
-                      ((isInd || mpNominated) && !genWindow.isOpen)
-                    }
-                    onClick={() => onRunForOffice(3)}
-                    className="btn-civic shrink-0 rounded-lg border border-[#1E293B] bg-[#FACC15] px-2.5 py-1.5 text-[9.5px] font-extrabold text-[#1E293B] hover:brightness-105 disabled:opacity-45"
-                  >
-                    {mpLockedByOther
-                      ? 'Locked'
-                      : isInd
-                      ? genWindow.isOpen
-                        ? 'Run (General)'
-                        : `Awaiting ${genWindow.nextYear}`
-                      : mpNominated
-                      ? genWindow.isOpen
-                        ? 'General Ballot'
-                        : `Awaiting ${genWindow.nextYear}`
-                      : `Run ${pShort} Primary`}
-                  </button>
-                )}
+                {(mpUnlocked || isInd || defendingMp) && (state.office < 3 || defendingMp) && onRunForOffice && (() => {
+                  const mpChallenged = npcChallenges.some((c) => c.officeTier === 'mp');
+                  const mpIntentFiled = playerApp?.officeTier === 'mp';
+                  const mpCanLaunchPrimary = primaryWindow.isOpen;
+                  const mpNeedsPrimaryRun = !isInd && (!mpNominated || mpChallenged);
+                  return (
+                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                      {!isInd && (
+                        <button
+                          type="button"
+                          disabled={locked || mpIntentFiled}
+                          onClick={() => onUpdateState(applyForPrimary(state, 3).state)}
+                          className={`shrink-0 rounded-lg border px-2 py-1.5 text-[9.5px] font-extrabold transition-colors disabled:opacity-60 ${
+                            mpIntentFiled
+                              ? 'border-[#15803D] bg-emerald-100 text-[#15803D]'
+                              : 'border-[#15803D] bg-white text-[#15803D] hover:bg-emerald-50'
+                          }`}
+                        >
+                          {mpIntentFiled ? 'Intent Filed' : 'Declare Intent'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={
+                          locked ||
+                          mpLockedByOther ||
+                          ((isInd || (mpNominated && !mpChallenged)) && !genWindow.isOpen) ||
+                          (mpNeedsPrimaryRun && !mpCanLaunchPrimary)
+                        }
+                        onClick={() => onRunForOffice(3)}
+                        className="btn-civic shrink-0 rounded-lg border border-[#1E293B] bg-[#FACC15] px-2.5 py-1.5 text-[9.5px] font-extrabold text-[#1E293B] hover:brightness-105 disabled:opacity-45"
+                      >
+                        {mpLockedByOther
+                          ? 'Locked'
+                          : isInd
+                          ? genWindow.isOpen
+                            ? 'Run (General)'
+                            : `Awaiting ${genWindow.nextYear}`
+                          : mpChallenged
+                          ? mpCanLaunchPrimary
+                            ? 'Defend Primary'
+                            : `Opens ${primaryWindow.opensYear}`
+                          : mpNominated
+                          ? genWindow.isOpen
+                            ? 'General Ballot'
+                            : `Awaiting ${genWindow.nextYear}`
+                          : mpCanLaunchPrimary
+                          ? `Run ${pShort} Primary`
+                          : `Opens ${primaryWindow.opensYear}`}
+                      </button>
+                    </div>
+                  );
+                })()}
               </div>
               {mpLockedByOther && activeNomTitle && (
                 <div className="text-[9.5px] font-bold text-amber-800">
@@ -1029,22 +1229,40 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
                   <div className="text-[10px] text-slate-500">
                     Opposing MP rivals stay hidden until you start campaigning for MP.
                   </div>
-                  <button
-                    type="button"
-                    disabled={locked || mpLockedByOther}
-                    onClick={() => onUpdateState(startCampaignForTier(state, 'mp').state)}
-                    className="btn-civic inline-flex items-center gap-1 rounded-lg border border-[#15803D] bg-emerald-50 px-2.5 py-1.5 text-[10px] font-extrabold text-[#15803D] hover:bg-emerald-100 disabled:opacity-45"
-                  >
-                    <span>Start MP Campaign</span>
-                    <ArrowUpRight className="h-3 w-3" />
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={locked || mpLockedByOther}
+                      onClick={() => onUpdateState(startCampaignForTier(state, 'mp').state)}
+                      className="btn-civic inline-flex items-center gap-1 rounded-lg border border-[#15803D] bg-emerald-50 px-2.5 py-1.5 text-[10px] font-extrabold text-[#15803D] hover:bg-emerald-100 disabled:opacity-45"
+                    >
+                      <span>Start MP Campaign</span>
+                      <ArrowUpRight className="h-3 w-3" />
+                    </button>
+                    {!isInd && state.office < 3 && (
+                      <button
+                        type="button"
+                        disabled={locked || playerApp?.officeTier === 'mp'}
+                        onClick={() => onUpdateState(applyForPrimary(state, 3).state)}
+                        className={`rounded-lg border px-2.5 py-1.5 text-[10px] font-extrabold transition-colors disabled:opacity-60 ${
+                          playerApp?.officeTier === 'mp'
+                            ? 'border-[#15803D] bg-emerald-100 text-[#15803D]'
+                            : 'border-[#15803D] bg-white text-[#15803D] hover:bg-emerald-50'
+                        }`}
+                      >
+                        {playerApp?.officeTier === 'mp' ? 'Intent Filed' : 'Declare Intent'}
+                      </button>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <div className="space-y-1">
                   <div className="text-[9px] font-extrabold uppercase tracking-wider text-slate-500">
-                    MP Standings · You vs Rivals (Synced w/ Territory)
+                    {activeContested === 'mp'
+                      ? 'MP Standings · You vs Rivals (Synced w/ Territory)'
+                      : 'MP Standings · NPC Rivals Only (Not Contesting)'}
                   </div>
-                  {renderStandingsRows(mpStandings)}
+                  {renderStandingsRows(mpStandings, 'mp')}
                 </div>
               )}
             </div>

@@ -4,6 +4,7 @@ import { logBankTransaction } from './loanUnderwriting';
 import type {
   CampaignTier,
   ChronicleArticle,
+  ContestedOfficeTier,
   ContestStandingRow,
   FlierTierId,
   GameState,
@@ -465,47 +466,75 @@ export function getVisibleLocalRivals(
     });
 }
 
+export function officeIdToContestedTier(
+  office: OfficeId | null | undefined
+): ContestedOfficeTier | null {
+  if (office === 1) return 'vdc';
+  if (office === 2) return 'councillor';
+  if (office === 3) return 'mp';
+  return null;
+}
+
+export function contestedTierToOfficeId(tier: ContestedOfficeTier): OfficeId {
+  if (tier === 'vdc') return 1;
+  if (tier === 'councillor') return 2;
+  return 3;
+}
+
 /**
- * Returns the single office (1=VDC, 2=Councillor, 3=MP) for which the player
- * currently holds an active nomination ticket, or null if not nominated.
+ * SINGLE SOURCE OF TRUTH for which single office the player is currently
+ * contesting: 'vdc' | 'councillor' | 'mp' | null.
  */
-export function getActiveNominationOffice(state: GameState): OfficeId | null {
+export function getActiveContestedOffice(
+  state: GameState
+): ContestedOfficeTier | null {
+  if (state.activeContestedOffice === null) return null;
+  if (
+    state.activeContestedOffice === 'vdc' ||
+    state.activeContestedOffice === 'councillor' ||
+    state.activeContestedOffice === 'mp'
+  ) {
+    return state.activeContestedOffice;
+  }
+  // Fallback for legacy saves / fixtures that omitted activeContestedOffice
   const seat = state.primaryNominationSeat;
   if (
     seat &&
     (seat.office === 1 || seat.office === 2 || seat.office === 3) &&
     (state.playerPartyId === 'IND' || seat.partyId === state.playerPartyId)
   ) {
-    return seat.office;
+    return officeIdToContestedTier(seat.office);
   }
-  const won = state.primaryWonForOffice;
-  if (won === 1 || won === 2 || won === 3) {
-    return won;
-  }
+  return officeIdToContestedTier(state.primaryWonForOffice);
+}
+
+/**
+ * Returns the single office (1=VDC, 2=Councillor, 3=MP) for which the player
+ * currently holds an active contested/nominated office, or null if none.
+ */
+export function getActiveNominationOffice(state: GameState): OfficeId | null {
+  const contested = getActiveContestedOffice(state);
+  if (contested) return contestedTierToOfficeId(contested);
   return null;
 }
 
 /**
  * Strict single contest-tier resolution for Territory & Party HQ standings.
- * When nominated for an office, strictly locks to that office's tier (no mixing).
+ * When contesting an office, strictly locks to that office's tier (no mixing).
  */
 export function getActiveContestTier(
   state: GameState
-): Exclude<CampaignTier, 'national'> {
-  const nom = getActiveNominationOffice(state);
-  if (nom === 1) return 'vdc';
-  if (nom === 2) return 'councillor';
-  if (nom === 3) return 'mp';
+): ContestedOfficeTier {
+  const contested = getActiveContestedOffice(state);
+  if (contested) return contested;
   const eff = getEffectiveCampaignTier(state);
   return eff === 'national' ? 'mp' : eff;
 }
 
 export function getTierOfficeId(
-  tier: Exclude<CampaignTier, 'national'>
+  tier: ContestedOfficeTier
 ): OfficeId {
-  if (tier === 'vdc') return 1;
-  if (tier === 'councillor') return 2;
-  return 3;
+  return contestedTierToOfficeId(tier);
 }
 
 export function formatRankLabel(rank: number, won: boolean): string {
@@ -526,7 +555,7 @@ export function formatRankLabel(rank: number, won: boolean): string {
 
 export function computePlayerSupportScore(
   state: GameState,
-  tier: Exclude<CampaignTier, 'national'>
+  tier: ContestedOfficeTier
 ): number {
   const officeId = getTierOfficeId(tier);
   const thresholds = computePopulationElectionThresholds(state, officeId);
@@ -537,6 +566,7 @@ export function computePlayerSupportScore(
     state.leadershipSabotage?.active && state.leadershipSabotage.partyId === state.playerPartyId
       ? state.leadershipSabotage.backingPenaltyPct * 0.45
       : 0;
+  const scandalDrag = state.crimeHeat >= 25 ? Math.min(10, Math.round((state.crimeHeat - 20) * 0.25)) : 0;
   const raw =
     14 +
     folRatio * 12 +
@@ -544,53 +574,81 @@ export function computePlayerSupportScore(
     state.stats.approval * 0.16 +
     (state.nameRecognition ?? 0) * 0.1 +
     effort.totalOddsBonus * 0.65 -
-    sabPenalty;
-  return Math.max(8, Math.min(72, Math.round(raw)));
+    sabPenalty -
+    scandalDrag;
+  return Math.max(8, Math.min(76, Math.round(raw)));
 }
 
 /**
- * Single source of truth for standings shown in BOTH:
+ * Single source of truth for standings shown in:
  *  - Party HQ -> Primaries & Party Nominations
  *  - Territory -> Named Local Party Rivals
- * Strictly includes ONLY rivals matching the target contest tier, alongside
- * the player's own name & normalized support %, sorted highest % first.
+ *  - General Election Ballot & Tally
+ *
+ * HARD GUARD: Only includes the player's own name & % when
+ * `targetTier === getActiveContestedOffice(state)`. For all other tiers
+ * (or when `activeContestedOffice === null`), returns NPC rivals ONLY.
  */
 export function getActiveContestStandings(
   state: GameState,
-  tierOverride?: Exclude<CampaignTier, 'national'>
+  tierOverride?: ContestedOfficeTier
 ): ContestStandingRow[] {
-  const targetTier = tierOverride ?? getActiveContestTier(state);
+  const activeContested = getActiveContestedOffice(state);
+  const targetTier = tierOverride ?? activeContested ?? getActiveContestTier(state);
   const officeId = getTierOfficeId(targetTier);
   const thresholds = computePopulationElectionThresholds(state, officeId);
 
-  const tierRivals = (state.wardCampaign?.localRivals ?? [])
+  const storedTierRivals = (state.wardCampaign?.localRivals ?? [])
     .map((r) => ({ ...r, officeTier: normalizeRivalTier(r) }))
     .filter((r) => r.officeTier === targetTier);
+  const tierRivals =
+    storedTierRivals.length > 0
+      ? storedTierRivals
+      : (() => {
+          let seed = 0;
+          const key = `${state.homeWard}|${targetTier}|${state.playerPartyId}`;
+          for (let i = 0; i < key.length; i++) {
+            seed = (seed * 31 + key.charCodeAt(i)) >>> 0;
+          }
+          const detRng = () => {
+            seed = (seed * 1664525 + 1013904223) >>> 0;
+            return seed / 0xffffffff;
+          };
+          return generateTierRivals(
+            state,
+            targetTier,
+            state.wardCampaign?.localRivals ?? [],
+            detRng
+          );
+        })();
 
-  const playerScore = computePlayerSupportScore(state, targetTier);
+  const includePlayer = activeContested !== null && targetTier === activeContested;
+  const playerScore = includePlayer ? computePlayerSupportScore(state, targetTier) : 0;
   const areaLabel =
-    targetTier === 'vdc'
-      ? state.homeWard
-      : targetTier === 'councillor'
+    targetTier === 'vdc' || targetTier === 'councillor'
       ? state.homeWard
       : thresholds.areaName;
 
   const rawRows: (Omit<ContestStandingRow, 'supportPct' | 'rank'> & { rawScore: number })[] = [
-    {
-      id: 'player',
-      name: state.playerName,
-      partyId: state.playerPartyId,
-      isPlayer: true,
-      officeTier: targetTier,
-      roleLabel:
-        targetTier === 'vdc'
-          ? 'Your VDC Bid'
-          : targetTier === 'councillor'
-          ? 'Your Ward Bid'
-          : 'Your MP Bid',
-      areaName: areaLabel,
-      rawScore: playerScore,
-    },
+    ...(includePlayer
+      ? [
+          {
+            id: 'player',
+            name: state.playerName,
+            partyId: state.playerPartyId,
+            isPlayer: true,
+            officeTier: targetTier,
+            roleLabel:
+              targetTier === 'vdc'
+                ? 'Your VDC Bid'
+                : targetTier === 'councillor'
+                ? 'Your Ward Bid'
+                : 'Your MP Bid',
+            areaName: areaLabel,
+            rawScore: playerScore,
+          },
+        ]
+      : []),
     ...tierRivals.map((r) => ({
       id: r.id,
       name: r.name,
@@ -602,6 +660,8 @@ export function getActiveContestStandings(
       rawScore: Math.max(6, Math.round(r.supportPct)),
     })),
   ];
+
+  if (rawRows.length === 0) return [];
 
   const totalRaw = rawRows.reduce((s, r) => s + r.rawScore, 0) || 1;
   const pctRows = rawRows.map((r) => ({
@@ -637,6 +697,24 @@ export function getActiveContestStandings(
     ...row,
     rank: idx + 1,
   }));
+}
+
+export function getRigBallotParameters(
+  state: GameState,
+  tier: ContestedOfficeTier
+): {
+  rigCost: number;
+  rigInfluenceCost: number;
+  rigBoostPct: number;
+  rigRiskPct: number;
+} {
+  const rigCost = tier === 'vdc' ? 4500 : tier === 'councillor' ? 15000 : 45000;
+  const rigInfluenceCost = tier === 'vdc' ? 5 : tier === 'councillor' ? 8 : 12;
+  const rigBoostPct = tier === 'vdc' ? 16 : tier === 'councillor' ? 14 : 12;
+  const riskBase = tier === 'vdc' ? 38 : tier === 'councillor' ? 46 : 54;
+  const heatExtra = Math.min(24, Math.round((state.crimeHeat ?? 0) * 0.35));
+  const rigRiskPct = clamp(riskBase + heatExtra, 32, 82);
+  return { rigCost, rigInfluenceCost, rigBoostPct, rigRiskPct };
 }
 
 /**
@@ -684,10 +762,23 @@ export function updateLocalRivalsSupportTick(
   if (!state.wardCampaign || !Array.isArray(state.wardCampaign.localRivals)) {
     return state;
   }
+  const unresolvedNeeds = (state.rankScopedNeeds ?? []).filter((n) => !n.resolved).length;
+  const effort = computeCampaignEffortBonus(state.wardCampaign);
+  const playerNeglect = effort.totalSpend < 2000 && effort.carBonus === 0;
+  const scandalBoost = state.crimeHeat >= 20 ? 3 : 0;
+  const lowApprovalBoost = state.stats.approval < 45 ? 3 : state.stats.approval < 55 ? 1 : 0;
+  const poorOfficeBoost =
+    state.office >= 1 && (state.dutiesDoneThisYear?.length ?? 0) === 0 ? 2 : 0;
+
   const nextRivals = state.wardCampaign.localRivals.map((r) => {
-    const scandalPenalty = state.crimeHeat >= 30 || state.stats.approval < 40 ? 3 : 0;
-    const delta = Math.round((rng() - 0.46) * 6 + (scandalPenalty * 0.4));
-    const newSupport = clamp(r.supportPct + delta, 6, 85);
+    const rivalGrind = 1 + Math.round(rng() * 4); // rivals campaign & fundraise every tick
+    const needsGain = unresolvedNeeds > 0 ? Math.min(4, unresolvedNeeds) : 0;
+    const neglectGain = playerNeglect ? 1 : -1;
+    const variance = Math.round((rng() - 0.35) * 4);
+    const delta = rivalGrind + needsGain + neglectGain + scandalBoost + lowApprovalBoost + poorOfficeBoost + variance;
+    // Also apply slight natural churn when player strongly campaigns
+    const dampenedDelta = effort.totalOddsBonus >= 12 ? delta - 2 : delta;
+    const newSupport = clamp(r.supportPct + dampenedDelta, 8, 86);
     return {
       ...r,
       supportPct: newSupport,
@@ -733,9 +824,20 @@ export function startCampaignForTier(
     ? `${tierName} campaign launched! ${tierName} rivals are now active in both Territory and Party HQ → Primaries.`
     : `${tierName} campaign is already active.`;
 
+  const currentTicket =
+    state.primaryNominationSeat?.office ??
+    (state.primaryWonForOffice && state.primaryWonForOffice <= 3 ? state.primaryWonForOffice : null);
+  const nextContestedOffice: ContestedOfficeTier | null =
+    currentTicket !== null
+      ? officeIdToContestedTier(currentTicket)
+      : state.playerPartyId === 'IND'
+      ? state.activeContestedOffice ?? null
+      : null;
+
   const nextState: GameState = {
     ...state,
     activeCampaignTier: nextTier,
+    activeContestedOffice: nextContestedOffice,
     wardCampaign: {
       ...campaignBase,
       activeCampaignTier: nextTier,

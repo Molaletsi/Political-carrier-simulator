@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  computeElectionWinOdds,
+  PARTY_BADGE_COLORS,
   formatMoney,
+  getActiveContestStandings,
   getOfficeTitle,
+  getRigBallotParameters,
 } from '../game/engine';
 import type {
   BlackmailDemand,
@@ -146,7 +148,9 @@ export const GameModals: React.FC<GameModalsProps> = ({
     modal.type === 'rebel_hq' ||
     modal.type === 'foreign_backers' ||
     modal.type === 'foreign_leak' ||
-    modal.type === 'bank_loan'
+    modal.type === 'bank_loan' ||
+    modal.type === 'general_election_ballot' ||
+    modal.type === 'general_election_tally'
   ) {
     return null;
   }
@@ -160,10 +164,17 @@ export const GameModals: React.FC<GameModalsProps> = ({
       {/* 1. GENERAL ELECTION MODAL */}
       {modal.type === 'election' && (() => {
         const preview = modal.preview;
+        const targetTier: 'vdc' | 'councillor' | 'mp' =
+          preview.targetOffice <= 1 ? 'vdc' : preview.targetOffice === 2 ? 'councillor' : 'mp';
+        const exactStandings = getActiveContestStandings(
+          { ...state, activeContestedOffice: targetTier },
+          targetTier
+        );
+        const rigParams = getRigBallotParameters(state, targetTier);
         const nomFee = preview.nominationFee ?? preview.cost;
         const isPartyPaid = (preview.nominationFeePayer ?? (state.playerPartyId === 'IND' ? 'player' : 'party')) === 'party';
         const buyExtra = Math.round(nomFee * 0.35);
-        const rigExtra = Math.round(nomFee * 0.25);
+        const rigExtra = rigParams.rigCost;
         const tacticExtra = tactic === 'buy_votes' ? buyExtra : tactic === 'rig_count' ? rigExtra : 0;
         const personalDue = isPartyPaid ? tacticExtra : nomFee + tacticExtra;
         const cantAffordPersonal = state.bankBalance < personalDue;
@@ -267,11 +278,44 @@ export const GameModals: React.FC<GameModalsProps> = ({
                 {preview.voterTurnout}%
               </span>
             </div>
-            <div className="flex justify-between border-t border-slate-100 pt-1.5">
-              <span className="font-bold text-slate-700">Win Probability</span>
-              <span className="font-mono-tabular font-extrabold text-[#15803D]">
-                {computeElectionWinOdds(state, preview, tactic)}%
-              </span>
+            <div className="border-t border-slate-100 pt-1.5 space-y-1">
+              <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-slate-500">
+                <span>Ballot Standings</span>
+                <span className="text-[#15803D]">Highest % Wins</span>
+              </div>
+              {exactStandings.map((row, idx) => {
+                const badgeColor =
+                  PARTY_BADGE_COLORS[row.partyId as keyof typeof PARTY_BADGE_COLORS] ?? '#475569';
+                return (
+                  <div
+                    key={row.id}
+                    className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-1 text-[10.5px] ${
+                      row.isPlayer
+                        ? 'border-[#15803D] bg-emerald-50/80'
+                        : 'border-slate-200 bg-[#FAFAF9]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="font-mono-tabular text-[9px] font-extrabold text-slate-500">
+                        #{idx + 1}
+                      </span>
+                      <span
+                        className="shrink-0 rounded px-1 py-0 text-[8.5px] font-extrabold text-white"
+                        style={{ backgroundColor: badgeColor }}
+                      >
+                        {row.partyId}
+                      </span>
+                      <span className="truncate font-bold text-[#1E293B]">
+                        {row.name}
+                        {row.isPlayer ? ' (You)' : ''}
+                      </span>
+                    </div>
+                    <span className="shrink-0 font-mono-tabular font-extrabold text-[#15803D]">
+                      {row.supportPct}%
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
@@ -314,25 +358,23 @@ export const GameModals: React.FC<GameModalsProps> = ({
               </div>
             </button>
 
-            {state.route === 'ruling' && (
-              <button
-                type="button"
-                disabled={state.bankBalance < (isPartyPaid ? rigExtra : nomFee + rigExtra)}
-                onClick={() => setTactic('rig_count')}
-                className={`btn-civic w-full rounded-xl border-2 p-2.5 text-left text-xs disabled:opacity-40 ${
-                  tactic === 'rig_count'
-                    ? 'border-rose-500 bg-rose-50'
-                    : 'border-slate-200 bg-white text-slate-700'
-                }`}
-              >
-                <div className="font-extrabold text-rose-700">
-                  Rig the Count ({formatMoney(isPartyPaid ? rigExtra : nomFee + rigExtra)} Personal)
-                </div>
-                <div className="text-[11px] text-slate-600">
-                  Ruling Party only · +25% Win Odds · Huge scandal &amp; protest risk
-                </div>
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={state.bankBalance < (isPartyPaid ? rigExtra : nomFee + rigExtra)}
+              onClick={() => setTactic('rig_count')}
+              className={`btn-civic w-full rounded-xl border-2 p-2.5 text-left text-xs disabled:opacity-40 ${
+                tactic === 'rig_count'
+                  ? 'border-rose-500 bg-rose-50'
+                  : 'border-slate-200 bg-white text-slate-700'
+              }`}
+            >
+              <div className="font-extrabold text-rose-700">
+                Attempt to Rig Election ({formatMoney(isPartyPaid ? rigExtra : nomFee + rigExtra)} Personal)
+              </div>
+              <div className="text-[11px] text-slate-600">
+                +{rigParams.rigBoostPct}% secret boost · -{rigParams.rigInfluenceCost} Infl · {rigParams.rigRiskPct}% caught risk (DQ, expulsion, criminal record &amp; fine)
+              </div>
+            </button>
           </div>
 
           {cantAffordPersonal && (

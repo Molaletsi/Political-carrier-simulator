@@ -57,6 +57,7 @@ import {
   getActiveNominationOffice,
   getActiveTenders,
   launchSeatPrimary,
+  officeIdToContestedTier,
   shouldTriggerPrimary,
   designateHeir,
   donateToHomeVillage,
@@ -286,6 +287,12 @@ function loadSavedState(): GameState | null {
           typeof parsed.treasurerEmbezzledTotal === 'number'
             ? parsed.treasurerEmbezzledTotal
             : 0,
+        activeContestedOffice: (() => {
+          const raw = (parsed as { activeContestedOffice?: unknown }).activeContestedOffice;
+          if (raw === 'vdc' || raw === 'councillor' || raw === 'mp') return raw;
+          if (raw === 1 || raw === 2 || raw === 3) return officeIdToContestedTier(raw);
+          return null;
+        })(),
         primaryWonForOffice: parsed.primaryWonForOffice ?? null,
         primaryNominationSeat: parsed.primaryNominationSeat ?? null,
         primaryBlockedOffice: parsed.primaryBlockedOffice ?? null,
@@ -678,7 +685,14 @@ export default function App() {
       });
       const tierToUnlock = resolveCampaignTierForOffice(targetOffice);
       const refreshed = startCampaignForTier(
-        { ...prev, enteredPolitics: true, rivals: syncedRivals, activeContestedOffice: targetOffice },
+        {
+          ...prev,
+          enteredPolitics: true,
+          rivals: syncedRivals,
+          ...(prev.playerPartyId === 'IND'
+            ? { activeContestedOffice: officeIdToContestedTier(targetOffice) }
+            : {}),
+        },
         tierToUnlock
       ).state;
       const preview = createElectionPreview(refreshed, targetOffice);
@@ -709,6 +723,9 @@ export default function App() {
       return {
         ...prev,
         enteredPolitics: true,
+        activeContestedOffice: prev.primaryNominationSeat
+          ? officeIdToContestedTier(prev.primaryNominationSeat.office)
+          : null,
         influence: Math.min(100, prev.influence + networkBonus.influenceBonus),
         stats: {
           ...prev.stats,
@@ -1442,9 +1459,13 @@ export default function App() {
                               ].slice(0, 80),
                             };
                           }
-                          const preview = createElectionPreview(resigned, targetOffice);
+                          const nextResigned =
+                            resigned.playerPartyId === 'IND'
+                              ? { ...resigned, activeContestedOffice: officeIdToContestedTier(targetOffice) }
+                              : resigned;
+                          const preview = createElectionPreview(nextResigned, targetOffice);
                           return {
-                            ...resigned,
+                            ...nextResigned,
                             activeModal: { type: 'election', preview },
                           };
                         })
@@ -1582,6 +1603,7 @@ export default function App() {
                     const targetOffice = prev.activeModal.primary.targetOffice;
                     const switched = {
                       ...switchParty(prev, 'IND'),
+                      activeContestedOffice: null,
                       primaryBlockedOffice: null,
                       primaryWonForOffice: null,
                       primaryNominationSeat: null,
@@ -1617,6 +1639,7 @@ export default function App() {
                     const switched = switchParty(prev, partyId);
                     return {
                       ...switched,
+                      activeContestedOffice: null,
                       primaryWonForOffice: null,
                       primaryNominationSeat: null,
                       primaryBlockedOffice: null,

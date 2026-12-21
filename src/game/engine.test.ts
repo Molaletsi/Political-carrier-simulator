@@ -1694,7 +1694,7 @@ test('Party Structures, Treasurer control/audit-expulsion, and Primary Elections
     partyId: 'BNF',
     rng: fixedRng(0.4),
   });
-  assert.equal(shouldTriggerPrimary(primBase, 1), false);
+  assert.equal(shouldTriggerPrimary(primBase, 1), true);
   assert.equal(shouldTriggerPrimary(primBase, 2), true);
   assert.equal(shouldTriggerPrimary(primBase, 3), true);
   assert.equal(shouldTriggerPrimary({ ...primBase, playerPartyId: 'IND' }, 2), false);
@@ -4613,11 +4613,26 @@ test('49. Stricter 5-Gate Party HQ Membership, Open-Window Primaries vs Cycle-Ga
   assert.equal(canEnterGeneralElectionNow(carriedState, 2).allowed, true);
 
   // 3. Losing the General Election FORFEITS primaryNominationSeat and forces re-contesting a fresh primary!
-  const preview = createElectionPreview(carriedState, 2, fixedRng(0.3));
-  const afterLoss = resolveElection(carriedState, preview, 'honest', fixedRng(0.99));
+  // Under deterministic highest-% wins, player loses when rival support exceeds player support.
+  const trailingState = {
+    ...carriedState,
+    following: 120,
+    influence: 10,
+    stats: { ...carriedState.stats, approval: 18 },
+    wardCampaign: {
+      ...carriedState.wardCampaign!,
+      localRivals: (carriedState.wardCampaign?.localRivals ?? []).map((r) => ({
+        ...r,
+        supportPct: Math.max(45, r.supportPct + 25),
+      })),
+    },
+  };
+  const preview = createElectionPreview(trailingState, 2, fixedRng(0.3));
+  const afterLoss = resolveElection(trailingState, preview, 'honest', fixedRng(0.99));
   assert.equal(afterLoss.office, 1);
   assert.equal(afterLoss.primaryWonForOffice, null, 'Lost General Election must clear primaryWonForOffice');
   assert.equal(afterLoss.primaryNominationSeat, null, 'Lost General Election must forfeit primaryNominationSeat');
+  assert.equal(afterLoss.activeContestedOffice, null, 'Lost General Election must clear activeContestedOffice');
   assert.equal(shouldTriggerPrimary(afterLoss, 2), true, 'Must re-contest primary after losing General Election');
   assert.equal(canEnterGeneralElectionNow(afterLoss, 2).allowed, false, 'Cannot re-enter General Ballot without winning a fresh primary');
   assert.ok(afterLoss.logs.some((l) => l.detail.includes('Nomination forfeited')));
@@ -4644,9 +4659,22 @@ test('50. Player % Standings, Strict Contest-Tier Filter, Deterministic Highest-
   };
   // Unlock councillor & mp tiers so mixed rivals exist in wardCampaign.localRivals
   s = startCampaignForTier(s, 'mp', fixedRng(0.35)).state;
+  // Before winning a primary, party member must NOT appear on MP standings
+  assert.equal(getActiveContestStandings(s, 'mp').some((r) => r.isPlayer), false);
+
+  // Win MP primary so player is genuinely nominated for MP
+  const mpPrimary = createPrimaryElection(s, 3, fixedRng(0.35));
+  const nominatedMpState = resolvePrimaryBallot(
+    s,
+    {
+      ...mpPrimary,
+      candidates: mpPrimary.candidates.map((c) => ({ ...c, strength: c.isPlayer ? 95 : 10 })),
+    },
+    fixedRng(0.5)
+  );
 
   // 1. Player % appears alongside rivals & sorted strictly highest % first
-  const mpStandings = getActiveContestStandings(s, 'mp');
+  const mpStandings = getActiveContestStandings(nominatedMpState, 'mp');
   assert.ok(mpStandings.some((r) => r.isPlayer && r.name === s.playerName));
   assert.ok(mpStandings.every((r) => r.officeTier === 'mp'), 'Standings must strictly include only MP tier');
   for (let i = 1; i < mpStandings.length; i++) {
@@ -4661,6 +4689,7 @@ test('50. Player % Standings, Strict Contest-Tier Filter, Deterministic Highest-
   // 2. Strict contest-tier filter when nominated for VDC (never mixes Councillor or MP rivals!)
   const vdcNomState = {
     ...s,
+    activeContestedOffice: 'vdc' as const,
     primaryWonForOffice: 1 as const,
     primaryNominationSeat: {
       office: 1 as const,
@@ -4679,6 +4708,7 @@ test('50. Player % Standings, Strict Contest-Tier Filter, Deterministic Highest-
   // 3. Single Active Nomination Lock blocks contesting Councillor & MP while nominated for VDC/Councillor
   const wcNomState = {
     ...s,
+    activeContestedOffice: 'councillor' as const,
     primaryWonForOffice: 2 as const,
     primaryNominationSeat: {
       office: 2 as const,
@@ -4701,9 +4731,16 @@ test('50. Player % Standings, Strict Contest-Tier Filter, Deterministic Highest-
   assert.equal(getActiveNominationOffice(withdrawn.state), null);
   assert.equal(canEnterGeneralElectionNow(withdrawn.state, 1).allowed, true);
 
-  // 4. Deterministic Highest-%-Wins + General Election Performance Breakdown modal & Chronicle
-  const winPreview = createElectionPreview(vdcNomState, 1, fixedRng(0.3));
-  const afterWin = resolveElection(vdcNomState, winPreview, 'honest', fixedRng(0.01));
+  // 4. Deterministic Highest-%-Wins regardless of RNG roll!
+  const strongVdcState = {
+    ...vdcNomState,
+    following: 12000,
+    influence: 88,
+    stats: { ...vdcNomState.stats, approval: 90 },
+  };
+  const winPreview = createElectionPreview(strongVdcState, 1, fixedRng(0.3));
+  // Even with worst-case RNG (0.99), highest % MUST STILL WIN!
+  const afterWin = resolveElection(strongVdcState, winPreview, 'honest', fixedRng(0.99));
   assert.equal(afterWin.activeModal.type, 'election_result');
   if (afterWin.activeModal.type === 'election_result') {
     const res = afterWin.activeModal.result;
@@ -4719,13 +4756,29 @@ test('50. Player % Standings, Strict Contest-Tier Filter, Deterministic Highest-
     );
     assert.ok(res.playerVotes > (res.rows[1]?.votes ?? 0));
   }
+  assert.equal(afterWin.office, 1);
+  assert.equal(afterWin.activeContestedOffice, 'vdc');
   assert.ok(
     afterWin.chronicleArticles?.some((a) => a.headline.includes('Wins VDC Member')),
     'Chronicle must publish General Election result summary'
   );
 
-  const lossPreview = createElectionPreview(vdcNomState, 1, fixedRng(0.3));
-  const afterLoss = resolveElection(vdcNomState, lossPreview, 'honest', fixedRng(0.99));
+  // Even with best-case RNG (0.01), lower % MUST LOSE!
+  const weakVdcState = {
+    ...vdcNomState,
+    following: 50,
+    influence: 5,
+    stats: { ...vdcNomState.stats, approval: 12 },
+    wardCampaign: {
+      ...vdcNomState.wardCampaign!,
+      localRivals: (vdcNomState.wardCampaign?.localRivals ?? []).map((r) => ({
+        ...r,
+        supportPct: Math.max(48, r.supportPct + 25),
+      })),
+    },
+  };
+  const lossPreview = createElectionPreview(weakVdcState, 1, fixedRng(0.3));
+  const afterLoss = resolveElection(weakVdcState, lossPreview, 'honest', fixedRng(0.01));
   assert.equal(afterLoss.activeModal.type, 'election_result');
   if (afterLoss.activeModal.type === 'election_result') {
     const res = afterLoss.activeModal.result;
@@ -4735,6 +4788,7 @@ test('50. Player % Standings, Strict Contest-Tier Filter, Deterministic Highest-
     assert.ok(res.marginPct < 0 && res.marginVotes < 0);
     assert.ok((res.rows[0].votes ?? 0) > res.playerVotes);
   }
+  assert.equal(afterLoss.activeContestedOffice, null);
 
   // 5. Primary ballot deterministically sorts highest votes first and aligns won === sorted[0].isPlayer
   const prim = createPrimaryElection(s, 2, fixedRng(0.4));
@@ -4808,6 +4862,326 @@ test('51. Grassroots Fundraiser Dinner Flop & Debt Risk', () => {
   const afterFlop = performAction(stateWithAP, 'grassroots_fundraiser', fixedRng(0.1));
   assert.ok((afterFlop.bankStatement ?? []).some((s) => s?.note?.includes('Fundraiser Dinner Flop')));
   assert.ok((afterFlop.logs ?? []).some((l) => l?.headline?.includes('Fundraiser Dinner Flopped')));
+});
+
+test('52. Primary-Only Nomination, Single Contested Office Isolation, Election Day Ballot Popup (Fair vs Rig), Deterministic Winner & Half-Year Rival Grinding', async () => {
+  const {
+    getActiveContestedOffice,
+    resolveGeneralElectionBallotChoice,
+    getRigBallotParameters,
+    finalizeGeneralElectionTally,
+    officeIdToContestedTier,
+  } = await import('./engine');
+
+  // 1. Fresh game defaults to null (NO auto-nomination)
+  let s = createInitialGameState({
+    playerName: 'Kabo Modise',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.42),
+  });
+  assert.equal(s.activeContestedOffice, null);
+  assert.equal(getActiveContestedOffice(s), null);
+
+  // 2. When activeContestedOffice === null, player MUST NOT appear on ANY tier standings or General Election local ballot
+  assert.equal(getActiveContestStandings(s, 'vdc').some((r) => r.isPlayer), false);
+  assert.equal(getActiveContestStandings(s, 'councillor').some((r) => r.isPlayer), false);
+  assert.equal(getActiveContestStandings(s, 'mp').some((r) => r.isPlayer), false);
+  const npcOnlyTally = createGeneralElectionTally(s, fixedRng(0.4));
+  assert.equal(npcOnlyTally.playerPerformance, undefined, 'No player ballot row when activeContestedOffice is null');
+
+  // 3. Party member launching a campaign tier or entering a primary does NOT set activeContestedOffice yet!
+  const unlockedParty = startCampaignForTier(s, 'councillor', fixedRng(0.4)).state;
+  assert.equal(getActiveContestedOffice(unlockedParty), null, 'Unlocking rival tier must not nominate party member');
+
+  const launchedPrimaryState = launchSeatPrimary(unlockedParty, 2, fixedRng(0.4));
+  assert.equal(getActiveContestedOffice(launchedPrimaryState), null, 'Launching primary must NOT set activeContestedOffice before winning');
+  assert.equal(launchedPrimaryState.activeModal.type, 'primary_election');
+
+  // 3b. Losing a primary keeps activeContestedOffice as null (never nominated, never on General Election ballot)
+  if (launchedPrimaryState.activeModal.type === 'primary_election') {
+    const losingBallot = {
+      ...launchedPrimaryState.activeModal.primary,
+      candidates: launchedPrimaryState.activeModal.primary.candidates.map((c) => ({
+        ...c,
+        strength: c.isPlayer ? 5 : 95,
+      })),
+    };
+    const afterPrimLoss = resolvePrimaryBallot(launchedPrimaryState, losingBallot, fixedRng(0.5));
+    assert.equal(afterPrimLoss.activeContestedOffice, null, 'Primary loss must keep activeContestedOffice null');
+    assert.equal(getActiveContestStandings(afterPrimLoss, 'councillor').some((r) => r.isPlayer), false);
+  }
+
+  // 3c. Winning the primary IS what sets activeContestedOffice for party members and isolates player to that single tier
+  const winningBallot =
+    launchedPrimaryState.activeModal.type === 'primary_election'
+      ? {
+          ...launchedPrimaryState.activeModal.primary,
+          candidates: launchedPrimaryState.activeModal.primary.candidates.map((c) => ({
+            ...c,
+            strength: c.isPlayer ? 95 : 10,
+          })),
+        }
+      : createPrimaryElection(unlockedParty, 2, fixedRng(0.4));
+  const selected = resolvePrimaryBallot(launchedPrimaryState, winningBallot, fixedRng(0.5));
+  assert.equal(getActiveContestedOffice(selected), 'councillor');
+  assert.equal(getActiveContestStandings(selected, 'vdc').some((r) => r.isPlayer), false);
+  assert.equal(getActiveContestStandings(selected, 'councillor').some((r) => r.isPlayer), true);
+  assert.equal(getActiveContestStandings(selected, 'mp').some((r) => r.isPlayer), false);
+
+  // 3d. Independent bypasses primaries completely (direct registration path)
+  const indState = { ...s, playerPartyId: 'IND' as const, activeContestedOffice: officeIdToContestedTier(1) };
+  assert.equal(shouldTriggerPrimary(indState, 1), false);
+  assert.equal(getActiveContestStandings(indState, 'vdc').some((r) => r.isPlayer), true);
+
+  // 4. General Election triggers Ballot Action Popup ('general_election_ballot') when activeContestedOffice !== null
+  const readyState = {
+    ...selected,
+    enteredPolitics: true,
+    year: 2033,
+    halfYear: 1 as const,
+    nextGeneralElectionYear: 2034,
+    bankBalance: 200000,
+    following: 18000,
+    influence: 90,
+    stats: { ...selected.stats, approval: 92, loyalty: 88 },
+    partyMemberships: { ...selected.partyMemberships, BDP: 'member' as const },
+  };
+  const electionDay = advanceHalfYear(readyState, fixedRng(0.5));
+  assert.equal(electionDay.activeModal.type, 'general_election_ballot');
+
+  // 5. Fair vote: highest % wins deterministically, awards exact office (2 = Councillor), carries forward activeContestedOffice for incumbent defense
+  const afterFair = resolveGeneralElectionBallotChoice(electionDay, 'fair', fixedRng(0.99));
+  assert.equal(afterFair.activeContestedOffice, 'councillor');
+  assert.equal(afterFair.activeModal.type, 'general_election_tally');
+  if (afterFair.activeModal.type === 'general_election_tally') {
+    const perf = afterFair.activeModal.tally.playerPerformance!;
+    assert.equal(perf.won, true);
+    assert.equal(perf.rows[0].isPlayer, true);
+    const finalized = finalizeGeneralElectionTally(afterFair, afterFair.activeModal.tally, fixedRng(0.5));
+    assert.equal(finalized.office, 2, 'Winning Councillor general election must award office = 2');
+    assert.equal(finalized.activeContestedOffice, 'councillor');
+  }
+
+  // 6. Attempt to Rig Election (caught): disqualifies, removes office, expels from party, criminal record + Bank Statement fine
+  const rigReady = {
+    ...readyState,
+    office: 1 as const,
+    activeModal: electionDay.activeModal,
+  };
+  const rigParams = getRigBallotParameters(rigReady, 'councillor');
+  assert.ok(rigParams.rigRiskPct >= 32);
+  const afterCaughtRig = resolveGeneralElectionBallotChoice(rigReady, 'rig', fixedRng(0.01));
+  assert.equal(afterCaughtRig.office, 0, 'Caught rigging removes current office');
+  assert.equal(afterCaughtRig.playerPartyId, 'IND', 'Caught rigging expels player from party');
+  assert.equal(afterCaughtRig.activeContestedOffice, null);
+  assert.ok(
+    afterCaughtRig.criminalRecord.some((r) => r.includes('Electoral Fraud')),
+    'Caught rigging records criminal offense'
+  );
+  assert.ok(
+    (afterCaughtRig.bankStatement ?? []).some((b) => b.note.includes('Electoral Fraud Fine')),
+    'Caught rigging logs fine in Bank Statement'
+  );
+
+  // 7. Attempt to Rig Election (uncaught): boosts vote share & wins deterministically
+  const trailingBallot = {
+    ...readyState,
+    activeModal: {
+      type: 'general_election_ballot' as const,
+      contestedTier: 'councillor' as const,
+      areaName: readyState.homeWard,
+      areaPopulation: 5000,
+      standings: [
+        { id: 'r1', name: 'Rival Lead', partyId: 'BNF' as const, supportPct: 40, isPlayer: false, officeTier: 'councillor' as const, roleLabel: 'Ward Rival', areaName: readyState.homeWard },
+        { id: 'player', name: readyState.playerName, partyId: 'BDP' as const, supportPct: 35, isPlayer: true, officeTier: 'councillor' as const, roleLabel: 'Your Ward Bid', areaName: readyState.homeWard },
+        { id: 'r2', name: 'Rival Two', partyId: 'BCP' as const, supportPct: 25, isPlayer: false, officeTier: 'councillor' as const, roleLabel: 'Ward Rival', areaName: readyState.homeWard },
+      ],
+      ...rigParams,
+    },
+  };
+  const afterCleanRig = resolveGeneralElectionBallotChoice(trailingBallot, 'rig', fixedRng(0.99));
+  assert.equal(afterCleanRig.activeModal.type, 'general_election_tally');
+  if (afterCleanRig.activeModal.type === 'general_election_tally') {
+    const perf = afterCleanRig.activeModal.tally.playerPerformance!;
+    assert.equal(perf.won, true, 'Uncaught rig boost flipping player to #1 must win');
+    assert.equal(perf.rows[0].isPlayer, true);
+  }
+
+  // 8. Half-year rival tick dynamically shifts rival support %
+  const beforeRivals = selected.wardCampaign!.localRivals.map((r) => r.supportPct);
+  const neglected = {
+    ...selected,
+    halfYear: 0 as const,
+    crimeHeat: 55,
+    stats: { ...selected.stats, approval: 22 },
+  };
+  const afterHalfYear = advanceHalfYear(neglected, fixedRng(0.85));
+  const afterRivals = afterHalfYear.wardCampaign!.localRivals.map((r) => r.supportPct);
+  assert.ok(
+    afterRivals.some((pct, idx) => pct !== beforeRivals[idx]),
+    'Half-year tick must dynamically shift rival support %'
+  );
+});
+
+test('53. Incumbent Auto-Defense, Year-Round Primary Applications, 4-Year Primary Window & Office Switch Rules', async () => {
+  const {
+    applyForPrimary,
+    getPrimaryWindowStatus,
+    isDefendingIncumbentSeat,
+    runAnnualIncumbentPrimaryChallengeTick,
+    withdrawPrimaryApplication,
+  } = await import('./engine');
+
+  const base = createInitialGameState({
+    playerName: 'Lesego Molefe',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.45),
+  });
+
+  // 1. Winning a VDC General Election carries forward activeContestedOffice & marks incumbent defending
+  const vdcCandidate = {
+    ...base,
+    enteredPolitics: true,
+    year: 2034,
+    nextGeneralElectionYear: 2034,
+    activeContestedOffice: 'vdc' as const,
+    primaryWonForOffice: 1 as const,
+    primaryNominationSeat: {
+      office: 1 as const,
+      partyId: 'BDP' as const,
+      levelLabel: 'Ward (Council)' as const,
+      areaName: base.homeWard,
+      wonYear: 2032,
+    },
+    following: 15000,
+    influence: 90,
+    stats: { ...base.stats, approval: 92, loyalty: 88 },
+  };
+  const vdcWinPreview = createElectionPreview(vdcCandidate, 1, fixedRng(0.3));
+  const incumbentVdc = {
+    ...resolveElection(vdcCandidate, vdcWinPreview, 'honest', fixedRng(0.99)),
+    year: 2034,
+    nextGeneralElectionYear: 2039,
+  };
+  assert.equal(incumbentVdc.office, 1);
+  assert.equal(incumbentVdc.activeContestedOffice, 'vdc');
+  assert.equal(incumbentVdc.primaryWonForOffice, 1);
+  assert.equal(incumbentVdc.primaryNominationSeat?.office, 1);
+  assert.equal(isDefendingIncumbentSeat(incumbentVdc, 'vdc'), true);
+  assert.equal(isDefendingIncumbentSeat(incumbentVdc, 'councillor'), false);
+
+  // 2. 4-Year Primary Window check (closed at 5y out, open at <= 4y out)
+  const closedWin = getPrimaryWindowStatus(incumbentVdc);
+  assert.equal(closedWin.isOpen, false);
+  assert.equal(closedWin.yearsUntilGeneral, 5);
+  assert.equal(closedWin.opensYear, 2035);
+
+  const openWin = getPrimaryWindowStatus({ ...incumbentVdc, year: 2035 });
+  assert.equal(openWin.isOpen, true);
+  assert.equal(openWin.yearsUntilGeneral, 4);
+
+  // 3. Year-round intent applications queue outside the 4-year window, replace prior player intent, and withdraw cleanly
+  const appliedVdc = applyForPrimary(incumbentVdc, 1);
+  assert.equal(appliedVdc.ok, true);
+  assert.equal(appliedVdc.state.pendingPrimaryApplications?.length, 1);
+  assert.equal(appliedVdc.state.pendingPrimaryApplications?.[0].officeTier, 'vdc');
+
+  const appliedWc = applyForPrimary(appliedVdc.state, 2);
+  assert.equal(appliedWc.ok, true);
+  const playerApps = (appliedWc.state.pendingPrimaryApplications ?? []).filter((a) => a.isPlayer);
+  assert.equal(playerApps.length, 1, 'Applying for a new office must replace prior player intent');
+  assert.equal(playerApps[0].officeTier, 'councillor');
+
+  const withdrawnApp = withdrawPrimaryApplication(appliedWc.state);
+  assert.equal(withdrawnApp.ok, true);
+  assert.equal((withdrawnApp.state.pendingPrimaryApplications ?? []).filter((a) => a.isPlayer).length, 0);
+  assert.equal(withdrawnApp.state.activeContestedOffice, 'vdc', 'Withdrawing intent must preserve incumbent defense');
+
+  // 4. Annual incumbent primary challenge tick queues an NPC challenger against held seat
+  const challengeTick = runAnnualIncumbentPrimaryChallengeTick(
+    { ...incumbentVdc, year: 2036 },
+    fixedRng(0.05)
+  );
+  assert.equal(challengeTick.triggeredAlert, true);
+  assert.ok(
+    (challengeTick.state.pendingPrimaryApplications ?? []).some(
+      (a) => !a.isPlayer && a.isIncumbentChallenge && a.officeTier === 'vdc'
+    ),
+    'NPC challenger must be queued against the incumbent VDC seat'
+  );
+
+  // 5. Incumbent VDC running for Councillor primary:
+  //    - Losing keeps activeContestedOffice === 'vdc' (defending held seat)
+  const wcBid = launchSeatPrimary({ ...incumbentVdc, year: 2036 }, 2, fixedRng(0.4));
+  assert.equal(wcBid.activeModal.type, 'primary_election');
+  if (wcBid.activeModal.type === 'primary_election') {
+    const loseWc = {
+      ...wcBid.activeModal.primary,
+      candidates: wcBid.activeModal.primary.candidates.map((c) => ({
+        ...c,
+        strength: c.isPlayer ? 5 : 95,
+      })),
+    };
+    const afterWcLoss = resolvePrimaryBallot(wcBid, loseWc, fixedRng(0.5));
+    assert.equal(afterWcLoss.activeContestedOffice, 'vdc', 'Losing higher-office primary must keep incumbent defending held seat');
+    assert.equal(afterWcLoss.primaryWonForOffice, 1);
+    assert.equal(afterWcLoss.primaryNominationSeat?.office, 1);
+
+    //    - Winning switches activeContestedOffice === 'councillor' (releases old VDC defense slot)
+    const winWc = {
+      ...wcBid.activeModal.primary,
+      candidates: wcBid.activeModal.primary.candidates.map((c) => ({
+        ...c,
+        strength: c.isPlayer ? 95 : 10,
+      })),
+    };
+    const afterWcWin = resolvePrimaryBallot(wcBid, winWc, fixedRng(0.5));
+    assert.equal(afterWcWin.activeContestedOffice, 'councillor', 'Winning higher-office primary must switch activeContestedOffice');
+    assert.equal(afterWcWin.primaryWonForOffice, 2);
+    assert.equal(afterWcWin.primaryNominationSeat?.office, 2);
+  }
+
+  // 6. Incumbent losing their own seat's primary defense clears nomination & activeContestedOffice
+  const selfDefend = launchSeatPrimary(challengeTick.state, 1, fixedRng(0.4));
+  assert.equal(selfDefend.activeModal.type, 'primary_election');
+  if (selfDefend.activeModal.type === 'primary_election') {
+    const loseDefense = {
+      ...selfDefend.activeModal.primary,
+      candidates: selfDefend.activeModal.primary.candidates.map((c) => ({
+        ...c,
+        strength: c.isPlayer ? 5 : 95,
+      })),
+    };
+    const afterDefenseLoss = resolvePrimaryBallot(selfDefend, loseDefense, fixedRng(0.5));
+    assert.equal(afterDefenseLoss.activeContestedOffice, null);
+    assert.equal(afterDefenseLoss.primaryWonForOffice, null);
+    assert.equal(afterDefenseLoss.primaryNominationSeat, null);
+  }
+
+  // 7. Losing General Election defense clears both held office (0) AND activeContestedOffice (null)
+  const weakIncumbent = {
+    ...incumbentVdc,
+    year: 2039,
+    nextGeneralElectionYear: 2039,
+    following: 40,
+    influence: 5,
+    stats: { ...incumbentVdc.stats, approval: 10 },
+    wardCampaign: {
+      ...incumbentVdc.wardCampaign!,
+      localRivals: (incumbentVdc.wardCampaign?.localRivals ?? []).map((r) => ({
+        ...r,
+        supportPct: Math.max(52, r.supportPct + 25),
+      })),
+    },
+  };
+  const loseGenPreview = createElectionPreview(weakIncumbent, 1, fixedRng(0.3));
+  const afterGenLoss = resolveElection(weakIncumbent, loseGenPreview, 'honest', fixedRng(0.01));
+  assert.equal(afterGenLoss.office, 0);
+  assert.equal(afterGenLoss.activeContestedOffice, null);
+  assert.equal(afterGenLoss.primaryWonForOffice, null);
+  assert.equal(afterGenLoss.primaryNominationSeat, null);
 });
 
 

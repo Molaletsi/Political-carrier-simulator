@@ -5,6 +5,7 @@ import {
   PARTY_ASSET_CATALOG,
   PARTY_REQUEST_CATALOG,
   PARTY_STRUCTURE_ROLE_SPECS,
+  PRIMARY_CYCLE_YEARS,
   RUMOR_HANDLES,
 } from './constants';
 import { publishChronicleArticle } from './chronicleSystem';
@@ -12,10 +13,12 @@ import {
   computeCampaignEffortBonus,
   computePopulationElectionThresholds,
   getActiveNominationOffice,
+  officeIdToContestedTier,
   resolveCampaignTierForOffice,
   startCampaignForTier,
 } from './wardCampaign';
 import type {
+  ContestedOfficeTier,
   GameState,
   LifeLogEntry,
   NpcCharacter,
@@ -1514,6 +1517,7 @@ export function runAnnualTreasurerTurn(
           primaryBlockedOffice: null,
           primaryWonForOffice: null,
           primaryNominationSeat: null,
+          activeContestedOffice: null,
         },
         extraLogs: expelled.logs.slice(0, 1),
         extraRumors: expelled.rumors.slice(0, 1),
@@ -1598,6 +1602,7 @@ export function runAnnualTreasurerTurn(
       primaryBlockedOffice: null,
       primaryWonForOffice: null,
       primaryNominationSeat: null,
+      activeContestedOffice: null,
     },
     extraLogs,
     extraRumors,
@@ -1605,10 +1610,229 @@ export function runAnnualTreasurerTurn(
 }
 
 // --- 4. PRIMARY ELECTIONS (Bhora Dza Bophirima) ---
+export interface PrimaryWindowStatus {
+  isOpen: boolean;
+  yearsUntilGeneral: number;
+  opensYear: number;
+  label: string;
+}
+
+/**
+ * 4-Year Primary Window leading up to the next General Election.
+ * Party members may declare intent / apply anytime of the year, and formal
+ * primary elections are called/resolved inside this 4-year window.
+ */
+export function getPrimaryWindowStatus(state: GameState): PrimaryWindowStatus {
+  const nextGeneral = state.nextGeneralElectionYear ?? 2034;
+  const yearsUntilGeneral = Math.max(0, nextGeneral - state.year);
+  const opensYear = Math.max(0, nextGeneral - PRIMARY_CYCLE_YEARS);
+  const isOpen = yearsUntilGeneral <= PRIMARY_CYCLE_YEARS;
+  return {
+    isOpen,
+    yearsUntilGeneral,
+    opensYear,
+    label: isOpen
+      ? `Primary Window OPEN (<= ${PRIMARY_CYCLE_YEARS}y to ${nextGeneral})`
+      : `Primary Window Opens ${opensYear} · Declare Intent Anytime`,
+  };
+}
+
+/**
+ * True when the player currently holds office tier (1=VDC, 2=Councillor, 3=MP)
+ * AND is slated to defend that same seat in the next election cycle.
+ */
+export function isDefendingIncumbentSeat(
+  state: GameState,
+  tier: ContestedOfficeTier
+): boolean {
+  const heldTier = officeIdToContestedTier(state.office);
+  return heldTier !== null && heldTier === tier && state.activeContestedOffice === tier;
+}
+
+/**
+ * Year-round primary intent application for party members.
+ * Queues a single declared candidacy in pendingPrimaryApplications (replaces any prior player bid).
+ */
+export function applyForPrimary(
+  state: GameState,
+  targetOffice: OfficeId
+): { state: GameState; ok: boolean; message: string } {
+  if (state.playerPartyId === 'IND') {
+    return {
+      state,
+      ok: false,
+      message: 'Independents bypass party primaries and register directly for the General Election.',
+    };
+  }
+  const tier = officeIdToContestedTier(targetOffice);
+  if (!tier) {
+    return {
+      state,
+      ok: false,
+      message: 'Only VDC Member, Ward Councillor, and MP require primary applications.',
+    };
+  }
+  const existing = state.pendingPrimaryApplications ?? [];
+  const already = existing.find(
+    (a) => a.isPlayer && a.officeTier === tier && a.partyId === state.playerPartyId
+  );
+  if (already) {
+    return {
+      state,
+      ok: false,
+      message: `You already declared intent for the ${OFFICES[targetOffice].rulingTitle} primary.`,
+    };
+  }
+  const thresholds = computePopulationElectionThresholds(state, targetOffice);
+  const areaName = targetOffice >= 3 ? thresholds.areaName : state.homeWard;
+  const newApp = {
+    id: `app_player_${tier}_${state.year}`,
+    officeTier: tier,
+    partyId: state.playerPartyId,
+    applicantName: state.playerName,
+    isPlayer: true,
+    declaredYear: state.year,
+    areaName,
+  };
+  const nextApps = [...existing.filter((a) => !a.isPlayer), newApp];
+  const officeTitle = OFFICES[targetOffice].rulingTitle;
+  const winStatus = getPrimaryWindowStatus(state);
+  const msg = winStatus.isOpen
+    ? `Declared intent for ${state.playerPartyId} ${officeTitle} primary (${areaName}). The 4-year primary window is OPEN — launch the ballot anytime!`
+    : `Declared intent for ${state.playerPartyId} ${officeTitle} primary (${areaName}). Queued for the ${winStatus.opensYear} primary window.`;
+  return {
+    ok: true,
+    message: msg,
+    state: {
+      ...state,
+      pendingPrimaryApplications: nextApps,
+      logs: [
+        mkLog(state.age, state.year, 'career', `Applied for ${officeTitle} Primary`, msg),
+        ...state.logs,
+      ].slice(0, 80),
+    },
+  };
+}
+
+/**
+ * Withdraws the player's queued primary application without forfeiting a held incumbent seat.
+ */
+export function withdrawPrimaryApplication(
+  state: GameState
+): { state: GameState; ok: boolean; message: string } {
+  const existing = state.pendingPrimaryApplications ?? [];
+  if (!existing.some((a) => a.isPlayer)) {
+    return {
+      state,
+      ok: false,
+      message: 'No pending primary application to withdraw.',
+    };
+  }
+  const nextApps = existing.filter((a) => !a.isPlayer);
+  return {
+    ok: true,
+    message: 'Withdrew your pending primary application.',
+    state: {
+      ...state,
+      pendingPrimaryApplications: nextApps,
+      logs: [
+        mkLog(
+          state.age,
+          state.year,
+          'career',
+          'Withdrew Primary Application',
+          'Removed your queued primary intent application. Your held office defense remains unchanged.'
+        ),
+        ...state.logs,
+      ].slice(0, 80),
+    },
+  };
+}
+
+/**
+ * During the term before a General Election, same-party rivals can actively file
+ * challenger applications against an incumbent player's seat.
+ */
+export function runAnnualIncumbentPrimaryChallengeTick(
+  state: GameState,
+  rng: StructureRng = Math.random
+): { state: GameState; triggeredAlert: boolean } {
+  if (state.playerPartyId === 'IND' || state.office < 1 || state.office > 3) {
+    return { state, triggeredAlert: false };
+  }
+  const heldTier = officeIdToContestedTier(state.office);
+  if (!heldTier) return { state, triggeredAlert: false };
+
+  const existing = state.pendingPrimaryApplications ?? [];
+  const alreadyChallenged = existing.some(
+    (a) =>
+      !a.isPlayer &&
+      a.isIncumbentChallenge &&
+      a.officeTier === heldTier &&
+      a.partyId === state.playerPartyId
+  );
+  if (alreadyChallenged) return { state, triggeredAlert: false };
+
+  const winStatus = getPrimaryWindowStatus(state);
+  const lowApprovalExtra = state.stats.approval < 48 ? 0.28 : 0;
+  const heatExtra = state.crimeHeat >= 25 ? 0.22 : 0;
+  const chance = (winStatus.isOpen ? 0.45 : 0.22) + lowApprovalExtra + heatExtra;
+  if (rng() >= chance) return { state, triggeredAlert: false };
+
+  const samePartyNpc = state.personnel.find(
+    (p) => p.alive && !p.retired && p.partyId === state.playerPartyId && p.name !== state.playerName
+  );
+  const challengerName =
+    samePartyNpc?.name ?? `${pick(FIRST_NAMES, rng)} ${pick(LAST_NAMES, rng)}`;
+  const areaName =
+    heldTier === 'mp'
+      ? computePopulationElectionThresholds(state, 3).areaName
+      : state.homeWard;
+  const challengerApp = {
+    id: `app_npc_${heldTier}_${state.year}_${Math.floor(rng() * 999)}`,
+    officeTier: heldTier,
+    partyId: state.playerPartyId,
+    applicantName: challengerName,
+    isPlayer: false,
+    declaredYear: state.year,
+    areaName,
+    isIncumbentChallenge: true,
+  };
+  const officeLabel = OFFICES[state.office].rulingTitle;
+  const msg = `${challengerName} (${state.playerPartyId}) filed a primary challenge for your ${officeLabel} seat in ${areaName}! Defend your ticket in Party HQ before the General Election.`;
+  return {
+    triggeredAlert: true,
+    state: {
+      ...state,
+      pendingPrimaryApplications: [...existing, challengerApp],
+      unreadChronicle: (state.unreadChronicle ?? 0) + 1,
+      rumors: [
+        mkRumor(
+          state.year,
+          `PRIMARY CHALLENGE: ${challengerName} just filed papers inside ${state.playerPartyId} to unseat ${state.playerName} (${officeLabel})!`,
+          'scandal',
+          rng
+        ),
+        ...state.rumors,
+      ].slice(0, 24),
+      logs: [
+        mkLog(
+          state.age,
+          state.year,
+          'crisis',
+          `Primary Challenge Filed by ${challengerName}`,
+          msg
+        ),
+        ...state.logs,
+      ].slice(0, 80),
+    },
+  };
+}
+
 export function shouldTriggerPrimary(state: GameState, targetOffice: OfficeId): boolean {
   if (state.playerPartyId === 'IND') return false;
-  // Direct popular-vote primaries apply strictly to Councillor (2) and MP (3).
-  if (targetOffice !== 2 && targetOffice !== 3) {
+  // Internal party primaries apply to VDC (1), Councillor (2), and MP (3).
+  if (targetOffice !== 1 && targetOffice !== 2 && targetOffice !== 3) {
     return false;
   }
   return state.primaryWonForOffice !== targetOffice;
@@ -1845,9 +2069,15 @@ export function launchSeatPrimary(
   targetOffice: OfficeId,
   rng: StructureRng = Math.random
 ): GameState {
-  // Single Active Nomination Lock: one election office at a time
+  // Single Active Nomination Lock: allow an incumbent whose activeNom is ONLY their
+  // held office defense to enter a primary for a different (e.g. higher) office.
   const activeNom = getActiveNominationOffice(state);
-  if (activeNom !== null && activeNom !== targetOffice) {
+  const isOnlyDefendingHeldSeat =
+    activeNom !== null &&
+    state.office >= 1 &&
+    state.office <= 3 &&
+    activeNom === state.office;
+  if (activeNom !== null && activeNom !== targetOffice && !isOnlyDefendingHeldSeat) {
     const activeLabel = OFFICES[activeNom]?.rulingTitle ?? 'another office';
     const targetLabel = OFFICES[targetOffice]?.rulingTitle ?? 'this office';
     return {
@@ -1875,7 +2105,6 @@ export function launchSeatPrimary(
   const nextElders = clamp((unlocked.eldersGoodwill ?? 35) - immediateEldersDrop);
   const stressedState: GameState = {
     ...unlocked,
-    activeContestedOffice: targetOffice,
     eldersGoodwill: nextElders,
     stats: { ...unlocked.stats, loyalty: nextLoyalty },
   };
@@ -2203,6 +2432,16 @@ export function resolvePrimaryBallot(
     };
   }
 
+  const targetTier = officeIdToContestedTier(primary.targetOffice);
+  const incumbentTier =
+    state.office >= 1 && state.office <= 3 ? officeIdToContestedTier(state.office) : null;
+  const lostIncumbentDefense = !won && incumbentTier !== null && targetTier === incumbentTier;
+  const keptIncumbentDefense = !won && incumbentTier !== null && targetTier !== incumbentTier;
+
+  const clearedPending = (state.pendingPrimaryApplications ?? []).filter(
+    (a) => !(a.officeTier === targetTier && a.partyId === (primary.partyId ?? state.playerPartyId))
+  );
+
   const donePrimary: PrimaryElectionState = {
     ...primary,
     candidates: sorted,
@@ -2211,12 +2450,30 @@ export function resolvePrimaryBallot(
     won,
     summary: won
       ? `NOMINATED! You won the single ${state.playerPartyId} ticket for ${primary.wardLabel} (${primary.levelLabel ?? 'Seat'}) with ${sharePct}% of party delegates! Your party will cover the General Election nomination fee.`
+      : lostIncumbentDefense
+      ? `UNSEATED IN PRIMARY! ${sorted[0].name} won the ${state.playerPartyId} ticket for your seat (${primary.wardLabel}). Run as an Independent or defect to contest the General Election.`
+      : keptIncumbentDefense
+      ? `DEFEAT! ${sorted[0].name} won the ${state.playerPartyId} ticket for ${primary.wardLabel}. You remain slated to defend your held ${OFFICES[state.office].rulingTitle} seat.`
       : `DEFEAT! ${sorted[0].name} won the single ${state.playerPartyId} ticket for ${primary.wardLabel}. Wait until next year, run Independent (paying your own nomination fee), or defect to a rival party.`,
   };
 
   return {
     ...state,
-    primaryWonForOffice: won ? primary.targetOffice : state.primaryWonForOffice,
+    pendingPrimaryApplications: clearedPending,
+    primaryWonForOffice: won
+      ? primary.targetOffice
+      : lostIncumbentDefense
+      ? null
+      : keptIncumbentDefense
+      ? state.primaryWonForOffice
+      : state.primaryWonForOffice,
+    activeContestedOffice: won
+      ? targetTier
+      : lostIncumbentDefense
+      ? null
+      : keptIncumbentDefense
+      ? incumbentTier
+      : null,
     primaryNominationSeat: won
       ? {
           office: primary.targetOffice,
@@ -2228,6 +2485,10 @@ export function resolvePrimaryBallot(
               : 'Ward (Council)',
           wonYear: state.year,
         }
+      : lostIncumbentDefense
+      ? null
+      : keptIncumbentDefense
+      ? state.primaryNominationSeat ?? null
       : state.primaryNominationSeat ?? null,
     primaryBlockedOffice: won ? state.primaryBlockedOffice : primary.targetOffice,
     unreadChronicle: (state.unreadChronicle ?? 0) + 1,
@@ -2238,6 +2499,8 @@ export function resolvePrimaryBallot(
         won ? 'victory' : 'career',
         won
           ? `Won ${state.playerPartyId} Primary (${donePrimary.playerSharePct}%)`
+          : lostIncumbentDefense
+          ? `Lost Incumbent Primary Defense to ${sorted[0].name}`
           : `Lost ${state.playerPartyId} Primary to ${sorted[0].name}`,
         donePrimary.summary
       ),

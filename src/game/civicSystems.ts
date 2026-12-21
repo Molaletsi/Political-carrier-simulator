@@ -1318,6 +1318,9 @@ export function applyForPartyMembership(
       actionPoints: state.actionPoints - 1,
       playerPartyId: partyId,
       route: partyId === state.stateMetrics.rulingPartyId ? 'ruling' : 'opposition',
+      activeContestedOffice: null,
+      primaryWonForOffice: null,
+      primaryNominationSeat: null,
       partyMemberships: {
         ...(state.partyMemberships ?? {
           BDP: 'none',
