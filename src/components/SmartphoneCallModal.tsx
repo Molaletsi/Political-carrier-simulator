@@ -172,8 +172,44 @@ export const SmartphoneCallModal: React.FC<SmartphoneCallModalProps> = ({
           >
             <CharacterPortrait
               kind={call.callerKind}
-              wealthTier={call.wealthTier}
-              size={88}
+              seed={contact?.id ?? call.contactId ?? call.callerName}
+              gender={contact?.gender}
+              role={
+                isSpouseCall
+                  ? 'spouse'
+                  : isPolice
+                  ? 'police'
+                  : isBank
+                  ? 'bank'
+                  : call.callerKind === 'sheriff'
+                  ? 'sheriff'
+                  : isPolitician
+                  ? 'politician'
+                  : call.callerKind === 'worker'
+                  ? 'worker'
+                  : 'ally'
+              }
+              mood={
+                isRejected ||
+                hasGrudge ||
+                subject === 'bank_collections' ||
+                subject === 'sheriff_warning' ||
+                subject === 'ally_debt' ||
+                subject === 'scammed_client' ||
+                subject === 'manager_confrontation' ||
+                subject === 'spouse_affair' ||
+                subject === 'npc_owed_demand'
+                  ? 'angry'
+                  : isPolice
+                  ? 'stern'
+                  : subject === 'npc_borrow_request' || hasDefaulted
+                  ? 'worried'
+                  : isConnected && (isSpouseCall || trustValue >= 65)
+                  ? 'happy'
+                  : 'neutral'
+              }
+              wealthTier={call.wealthTier ?? contact?.wealthTier}
+              size={92}
             />
           </div>
 
@@ -759,6 +795,8 @@ export const PhoneTextNotificationModal: React.FC<PhoneTextNotificationModalProp
           <div className="flex items-center gap-2.5">
             <CharacterPortrait
               kind={message.senderKind}
+              seed={message.senderName}
+              mood={message.senderKind === 'sheriff' ? 'angry' : 'stern'}
               wealthTier={message.wealthTier}
               size={48}
             />

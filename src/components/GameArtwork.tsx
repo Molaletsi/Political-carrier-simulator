@@ -1,45 +1,25 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { CUSTOM_PARTY_COLORS, PARTIES } from '../game/constants';
 import { FORCE_BADGE_SPECS, getUniformInsigniaSpec } from '../game/engine';
+import type { AvatarMood, AvatarRole } from '../game/avatarTraits';
 import type {
   CustomPartyConfig,
   ForceBadgeId,
   ForceBranch,
   ForceCareerState,
+  NpcGender,
   OfficeId,
   PartyId,
   RouteType,
 } from '../types/game';
 import {
   Briefcase,
-  Crown,
   Flame,
   Landmark,
   Megaphone,
   ShieldAlert,
-  User,
-  Vote,
 } from 'lucide-react';
-
-const ASSET_PATHS = {
-  youthVdc: '/src/assets/images/portrait_youth_vdc_1797592901735.jpg',
-  mpMinister: '/src/assets/images/portrait_mp_minister_1797592901653.jpg',
-  oppositionLeader: '/src/assets/images/portrait_opposition_leader_1797592901575.jpg',
-  president: '/src/assets/images/portrait_president_1797592901545.jpg',
-  presidentCrown: '/src/assets/images/badge_president_crown_1797592903691.jpg',
-  electionBallot: '/src/assets/images/action_election_ballot_1797592904160.jpg',
-};
-
-export function getPortraitUrl(
-  office: OfficeId,
-  route: RouteType,
-  age: number
-): string {
-  if (office === 6) return ASSET_PATHS.president;
-  if (route === 'opposition' && office >= 2) return ASSET_PATHS.oppositionLeader;
-  if (office >= 3 || age >= 32) return ASSET_PATHS.mpMinister;
-  return ASSET_PATHS.youthVdc;
-}
+import { CharacterAvatar } from './CharacterAvatar';
 
 export const PartyEmblemIcon: React.FC<{
   partyId: PartyId;
@@ -394,145 +374,50 @@ export const ForceUniformAvatar: React.FC<{
   branch: ForceBranch;
   rankIndex: number;
   earnedBadges?: ForceBadgeId[];
+  seed?: string;
+  gender?: NpcGender;
+  age?: number;
+  mood?: AvatarMood;
+  size?: 'sm' | 'md' | 'lg' | 'xl' | number;
   ringColor?: string;
   className?: string;
-}> = ({ branch, rankIndex, earnedBadges = [], ringColor = '#FACC15', className = 'h-12 w-12' }) => {
+}> = ({
+  branch,
+  rankIndex,
+  earnedBadges = [],
+  seed = 'player_force_officer',
+  gender,
+  age = 32,
+  mood = 'stern',
+  size = 56,
+  ringColor = '#FACC15',
+  className = '',
+}) => {
   const spec = getUniformInsigniaSpec(branch, rankIndex);
   const isPolice = branch === 'police';
-  const hasCommandoBeret = !isPolice && earnedBadges.includes('commando_beret');
-  const hasPilotWings = earnedBadges.includes('pilot_wings');
-  const hasJumpWings = earnedBadges.includes('jump_wings');
-  const hasDetectiveShield = earnedBadges.includes('detective_shield');
-  const hasCommandMedal =
-    earnedBadges.includes('psc_star') || earnedBadges.includes('command_ribbon');
-  const hasTacticalOrCyber =
-    earnedBadges.includes('tactical_unit') ||
-    earnedBadges.includes('cyber_pin') ||
-    earnedBadges.includes('traffic_wings') ||
-    earnedBadges.includes('technical_corps');
-  const tunicColor = isPolice ? '#1E3A8A' : '#3F6212';
-  const tunicShade = isPolice ? '#172554' : '#365314';
-  const capColor = isPolice ? '#172554' : hasCommandoBeret ? '#991B1B' : '#166534';
-  const isSenior = spec.tier === 'field_officer' || spec.tier === 'senior_command' || spec.tier === 'top_commander';
+  const titleText = `${isPolice ? 'Botswana Police Service' : 'Botswana Defence Force'} · ${spec.badgeLabel}${
+    earnedBadges.length > 0
+      ? ` · Badges: ${earnedBadges.map((b) => FORCE_BADGE_SPECS[b]?.name ?? b).join(', ')}`
+      : ''
+  }`;
 
   return (
-    <div
-      data-testid={`force-uniform-avatar-${branch}`}
-      data-badges={earnedBadges.join(',')}
-      style={{ borderColor: ringColor }}
-      className={`overflow-hidden rounded-full border-2 bg-[#FAFAF9] shadow-md ${className}`}
-      title={`${isPolice ? 'Botswana Police Service' : 'Botswana Defence Force'} · ${spec.badgeLabel}${
-        earnedBadges.length > 0
-          ? ` · Badges: ${earnedBadges.map((b) => FORCE_BADGE_SPECS[b]?.name ?? b).join(', ')}`
-          : ''
-      }`}
-    >
-      <svg viewBox="0 0 64 64" className="h-full w-full" aria-hidden="true">
-        {/* Background Shield Backdrop */}
-        <rect width="64" height="64" fill={isPolice ? '#DBEAFE' : '#ECFCCB'} />
-        <circle cx="32" cy="34" r="26" fill={isPolice ? '#BFDBFE' : '#D9F99D'} opacity="0.6" />
-
-        {/* Uniform Tunic & Shoulders */}
-        <path
-          d="M8 64C10 47 18 43 32 43C46 43 54 47 56 64Z"
-          fill={tunicColor}
-          stroke="#1E293B"
-          strokeWidth="2.2"
-        />
-        {/* Shirt & Tie */}
-        <polygon points="27,43 37,43 32,57" fill={isPolice ? '#F8FAFC' : '#D9F99D'} stroke="#1E293B" strokeWidth="1.5" />
-        <polygon points="30.5,45 33.5,45 33,57 31,57" fill={tunicShade} />
-
-        {/* Shoulder Epaulettes (grow with rank!) */}
-        <rect x="11" y="46" width="10" height="4.5" rx="1.8" fill={tunicShade} stroke="#FACC15" strokeWidth="1.2" />
-        <rect x="43" y="46" width="10" height="4.5" rx="1.8" fill={tunicShade} stroke="#FACC15" strokeWidth="1.2" />
-        {spec.chevrons > 0 && (
-          <g stroke="#FACC15" strokeWidth="1.4" fill="none">
-            <polyline points="14,53 16,55 18,53" />
-            {spec.chevrons >= 2 && <polyline points="14,56 16,58 18,56" />}
-            <polyline points="46,53 48,55 50,53" />
-            {spec.chevrons >= 2 && <polyline points="46,56 48,58 50,56" />}
-          </g>
-        )}
-        {spec.pips > 0 && (
-          <g fill="#FACC15">
-            <circle cx="15" cy="48.2" r="1.2" />
-            <circle cx="49" cy="48.2" r="1.2" />
-            {spec.pips >= 2 && (
-              <>
-                <circle cx="18" cy="48.2" r="1.2" />
-                <circle cx="46" cy="48.2" r="1.2" />
-              </>
-            )}
-          </g>
-        )}
-        {/* Chest Medal Ribbon / Command Badge */}
-        {(isSenior || hasCommandMedal) && (
-          <g>
-            <rect x="39" y="53" width="9" height="3.2" rx="1" fill="#FACC15" stroke="#1E293B" strokeWidth="1" />
-            <rect x="39" y="53" width="3" height="3.2" fill="#15803D" />
-            {hasCommandMedal && (
-              <circle cx="43.5" cy="59" r="2.2" fill="#FACC15" stroke="#1E293B" strokeWidth="0.9" />
-            )}
-          </g>
-        )}
-
-        {/* Specialist Wings, Detective Shield & Pins */}
-        {hasPilotWings && (
-          <path
-            d="M12 52.5L17.5 51.5L19 49.5L20.5 51.5L26 52.5L21 54.5H17Z"
-            fill="#FACC15"
-            stroke="#1E293B"
-            strokeWidth="0.9"
-            strokeLinejoin="round"
-          />
-        )}
-        {hasJumpWings && (
-          <path
-            d="M13 58L18 57L19 55.5L20 57L25 58L21 60H17Z"
-            fill="#F8FAFC"
-            stroke="#1E293B"
-            strokeWidth="0.9"
-            strokeLinejoin="round"
-          />
-        )}
-        {hasDetectiveShield && (
-          <path
-            d="M19 50.5L23.5 52V55.2C23.5 57.5 21.5 59.2 19 60C16.5 59.2 14.5 57.5 14.5 55.2V52Z"
-            fill="#FACC15"
-            stroke="#1E293B"
-            strokeWidth="1"
-          />
-        )}
-        {hasTacticalOrCyber && (
-          <circle cx="43.5" cy="58.5" r="2" fill="#38BDF8" stroke="#1E293B" strokeWidth="0.9" />
-        )}
-
-        {/* Neck & Face */}
-        <rect x="27" y="36" width="10" height="8" rx="3" fill="#8D5524" stroke="#1E293B" strokeWidth="1.6" />
-        <circle cx="32" cy="28" r="11" fill="#A5693D" stroke="#1E293B" strokeWidth="2" />
-        {/* Eyes & Confident Expression */}
-        <circle cx="28" cy="27.5" r="1.3" fill="#1E293B" />
-        <circle cx="36" cy="27.5" r="1.3" fill="#1E293B" />
-        <path d="M28.5 32.5Q32 34.5 35.5 32.5" stroke="#1E293B" strokeWidth="1.6" strokeLinecap="round" fill="none" />
-
-        {/* Headgear: Police Peaked Cap vs Military Beret (Crimson when Commando) */}
-        {isPolice ? (
-          <g>
-            <path d="M18 19C19 10 45 10 46 19Z" fill={capColor} stroke="#1E293B" strokeWidth="2" />
-            <rect x="20" y="18" width="24" height="3.5" rx="1.2" fill="#FACC15" stroke="#1E293B" strokeWidth="1.3" />
-            <path d="M20 21Q32 24 44 21Z" fill="#0F172A" />
-            <circle cx="32" cy="14.5" r="2.6" fill="#FACC15" stroke="#1E293B" strokeWidth="1.2" />
-          </g>
-        ) : (
-          <g>
-            <path d="M19 20C18 11 33 7 45 13C47 15 46 19 43 20Z" fill={capColor} stroke="#1E293B" strokeWidth="2" />
-            <path d="M20 19H43" stroke="#FACC15" strokeWidth="2" />
-            <circle cx="27" cy="14.5" r="2.4" fill="#FACC15" stroke="#1E293B" strokeWidth="1.1" />
-          </g>
-        )}
-      </svg>
-    </div>
+    <CharacterAvatar
+      seed={seed}
+      gender={gender}
+      age={age}
+      role={isPolice ? 'police' : 'military'}
+      mood={mood}
+      forceBranch={branch}
+      forceRankIndex={rankIndex}
+      earnedBadges={earnedBadges}
+      size={size}
+      ringColor={ringColor}
+      className={className}
+      title={titleText}
+      testId={`force-uniform-avatar-${branch}`}
+      dataBadges={earnedBadges.join(',')}
+    />
   );
 };
 
@@ -540,23 +425,41 @@ export const CharacterPortrait: React.FC<{
   office: OfficeId;
   route: RouteType;
   age: number;
+  seed?: string;
+  gender?: NpcGender;
+  mood?: AvatarMood;
   playerPartyId?: PartyId;
   customParty?: CustomPartyConfig | null;
   forceCareer?: ForceCareerState | null;
+  size?: 'sm' | 'md' | 'lg' | 'xl' | number;
   className?: string;
-}> = ({ office, route, age, playerPartyId, customParty, forceCareer, className = 'h-12 w-12' }) => {
-  const [failed, setFailed] = useState(false);
-  const src = getPortraitUrl(office, route, age);
-  const ringColor = forceCareer?.active
-    ? forceCareer.branch === 'police'
-      ? '#60A5FA'
-      : '#FACC15'
-    : playerPartyId
+}> = ({
+  office,
+  route,
+  age,
+  seed = 'player_avatar',
+  gender,
+  mood = 'neutral',
+  playerPartyId,
+  customParty,
+  forceCareer,
+  size = 48,
+  className = '',
+}) => {
+  const partyColor = playerPartyId
     ? playerPartyId === 'CUSTOM'
       ? customParty
         ? CUSTOM_PARTY_COLORS[customParty.color].hex
         : '#0D9488'
       : PARTIES[playerPartyId].colorHex
+    : '#15803D';
+
+  const ringColor = forceCareer?.active
+    ? forceCareer.branch === 'police'
+      ? '#60A5FA'
+      : '#FACC15'
+    : playerPartyId
+    ? partyColor
     : '#FACC15';
 
   if (forceCareer?.active) {
@@ -565,85 +468,69 @@ export const CharacterPortrait: React.FC<{
         branch={forceCareer.branch}
         rankIndex={forceCareer.rankIndex}
         earnedBadges={forceCareer.earnedBadges}
+        seed={seed}
+        gender={gender}
+        age={age}
+        mood={mood}
+        size={size}
         ringColor={ringColor}
         className={className}
       />
     );
   }
 
-  if (failed) {
-    return (
-      <div
-        style={{ borderColor: ringColor }}
-        className={`flex items-center justify-center rounded-full border-2 bg-[#166534] text-[#FACC15] ${className}`}
-      >
-        <User className="h-6 w-6" />
-      </div>
-    );
-  }
+  const role: AvatarRole =
+    office === 6
+      ? 'president'
+      : office >= 2
+      ? route === 'opposition'
+        ? 'rival'
+        : 'politician'
+      : office === 1
+      ? 'politician'
+      : 'citizen';
 
   return (
-    <img
-      src={src}
-      alt="Character Portrait"
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
-      style={{ borderColor: ringColor }}
-      className={`rounded-full border-2 bg-white object-cover shadow-md ${className}`}
+    <CharacterAvatar
+      seed={seed}
+      gender={gender}
+      age={age}
+      office={office}
+      role={role}
+      mood={mood}
+      partyColor={partyColor}
+      size={size}
+      ringColor={ringColor}
+      className={className}
+      title={`${seed} · Age ${age}`}
     />
   );
 };
 
 export const ElectionBallotArt: React.FC<{ className?: string }> = ({
   className = 'h-10 w-10',
-}) => {
-  const [failed, setFailed] = useState(false);
-  if (failed) {
-    return (
-      <div
-        className={`flex items-center justify-center rounded-xl border-2 border-[#1E293B] bg-[#FACC15] text-[#1E293B] ${className}`}
-      >
-        <Vote className="h-5 w-5" />
-      </div>
-    );
-  }
-  return (
-    <img
-      src={ASSET_PATHS.electionBallot}
-      alt="Election Ballot"
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
-      className={`rounded-xl border-2 border-[#1E293B] bg-white object-cover shadow-sm ${className}`}
-    />
-  );
-};
+}) => (
+  <svg viewBox="0 0 40 40" className={`rounded-xl border-2 border-[#1E293B] bg-[#FAFAF9] shadow-sm ${className}`} aria-hidden="true">
+    <rect x="7" y="18" width="26" height="16" rx="2.5" fill="#15803D" stroke="#1E293B" strokeWidth="2" />
+    <rect x="13" y="19.5" width="14" height="2.6" rx="1" fill="#0F172A" />
+    <rect x="14.5" y="7" width="11" height="13" rx="1.5" fill="#FFFFFF" stroke="#1E293B" strokeWidth="1.8" />
+    <polyline points="17.5,13.5 19.5,15.5 23,11" fill="none" stroke="#15803D" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    <circle cx="20" cy="27.5" r="3.2" fill="#FACC15" stroke="#1E293B" strokeWidth="1.4" />
+  </svg>
+);
 
 export const OfficeRankBadge: React.FC<{
   officeId: OfficeId;
   className?: string;
 }> = ({ officeId, className = 'h-9 w-9' }) => {
-  const [crownFailed, setCrownFailed] = useState(false);
-
-  if (officeId === 6 && !crownFailed) {
-    return (
-      <img
-        src={ASSET_PATHS.presidentCrown}
-        alt="President Rank Badge"
-        referrerPolicy="no-referrer"
-        onError={() => setCrownFailed(true)}
-        className={`rounded-xl border-2 border-[#1E293B] bg-white object-cover shadow-sm ${className}`}
-      />
-    );
-  }
-
-  // Cohesive cel-shaded inline SVG rank emblems (bold charcoal outlines, emerald/gold/royal blue accents)
   if (officeId === 6) {
     return (
-      <div
-        className={`flex items-center justify-center rounded-xl border-2 border-[#1E293B] bg-[#FACC15] text-[#1E293B] ${className}`}
-      >
-        <Crown className="h-5 w-5" />
-      </div>
+      <svg viewBox="0 0 40 40" className={className} aria-hidden="true">
+        <rect x="2" y="2" width="36" height="36" rx="9" fill="#14532D" stroke="#FACC15" strokeWidth="2.4" />
+        <path d="M9 27L7 14L14.5 19L20 10L25.5 19L33 14L31 27Z" fill="#FACC15" stroke="#1E293B" strokeWidth="1.8" strokeLinejoin="round" />
+        <rect x="9" y="27" width="22" height="4" rx="1.5" fill="#FEF08A" stroke="#1E293B" strokeWidth="1.5" />
+        <circle cx="20" cy="21" r="2.2" fill="#15803D" />
+      </svg>
     );
   }
 

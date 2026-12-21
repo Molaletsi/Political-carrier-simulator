@@ -156,6 +156,8 @@ export const CrisisAndElectionModals: React.FC<CrisisAndElectionModalsProps> = (
             </div>
             <CharacterSpeechCard
               kind="judge"
+              seed="hon_magistrate"
+              mood="stern"
               speakerName="Hon. Magistrate"
               speakerRole="Court Notice"
               quote={contextualQuote}
@@ -264,6 +266,8 @@ export const CrisisAndElectionModals: React.FC<CrisisAndElectionModalsProps> = (
             </div>
             <CharacterSpeechCard
               kind="judge"
+              seed={isCyberHarassment ? 'magistrate_cyber' : 'high_court_judge'}
+              mood="angry"
               speakerName="Presiding Judge"
               speakerRole={isCyberHarassment ? 'Magistrate Court' : 'High Court'}
               quote={contextualQuote}
@@ -598,6 +602,8 @@ export const CrisisAndElectionModals: React.FC<CrisisAndElectionModalsProps> = (
           <div className="space-y-3 p-4 max-h-[75dvh] overflow-y-auto thin-scroll">
             <CharacterSpeechCard
               kind="sheriff"
+              seed="deputy_sheriff"
+              mood="stern"
               speakerName="Deputy Sheriff"
               speakerRole="Enforcement Officer"
               quote={contextualQuote}

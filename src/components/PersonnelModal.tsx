@@ -5,7 +5,8 @@ import {
   PORTFOLIO_LABELS,
   RULING_PORTFOLIOS,
 } from '../game/constants';
-import { canManagePartyAndCabinet, getPartyShort } from '../game/engine';
+import { canManagePartyAndCabinet, getPartyColorHex, getPartyShort } from '../game/engine';
+import { resolveAvatarMoodFromContext } from '../game/avatarTraits';
 import type {
   GameState,
   NpcIdeology,
@@ -13,6 +14,7 @@ import type {
   PortfolioSlot,
 } from '../types/game';
 import { PartyBadge } from './GameArtwork';
+import { CharacterAvatar } from './CharacterAvatar';
 import {
   AlertTriangle,
   Banknote,
@@ -187,8 +189,21 @@ export const PersonnelModal: React.FC<PersonnelModalProps> = ({
                 : 'border-slate-200 bg-white'
             }`}
           >
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
+            <div className="flex items-start gap-2.5">
+              <CharacterAvatar
+                seed={npc.id}
+                age={npc.age}
+                role="politician"
+                mood={resolveAvatarMoodFromContext({
+                  trust: npc.loyalty,
+                  isPlotting: npc.plotDiscovered && npc.isPlotting,
+                  moodLabel: npc.mood,
+                })}
+                partyColor={getPartyColorHex(npc.partyId, state.customParty)}
+                size={42}
+                shape="rounded"
+              />
+              <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="text-xs font-extrabold text-[#1E293B]">
                     {npc.name}

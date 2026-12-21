@@ -73,6 +73,7 @@ import {
   ForceSpecialistBadgeIcon,
   ForceUniformAvatar,
 } from './GameArtwork';
+import { CharacterAvatar } from './CharacterAvatar';
 import { GrievancesPanel } from './GrievancesPanel';
 import { BusinessEmpirePanel } from './BusinessEmpirePanel';
 
@@ -519,7 +520,7 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
                         </div>
                       </div>
 
-                      {state.forceCareer?.active && (() => {
+                      {state.forceCareer?.active && state.forceCareer.branch !== 'military' && (() => {
                         const fc = state.forceCareer;
                         const prog = getForcePromotionProgress(state);
                         const blockedRecord = hasBlockingCriminalRecord(state);
@@ -539,7 +540,11 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
                                   branch={fc.branch}
                                   rankIndex={fc.rankIndex}
                                   earnedBadges={fc.earnedBadges}
-                                  className="h-10 w-10 shrink-0"
+                                  seed={state.playerName}
+                                  age={state.age}
+                                  mood="stern"
+                                  size={50}
+                                  className="shrink-0"
                                 />
                                 <ForceRankInsigniaBadge
                                   branch={fc.branch}
@@ -1455,20 +1460,30 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
                               }`}
                             >
                               <div className="flex items-start justify-between gap-2">
-                                <div>
-                                  <div className="flex flex-wrap items-center gap-1">
-                                    <span className="text-[11px] font-extrabold text-[#1E293B]">
-                                      {gig.title}
-                                    </span>
-                                    {gig.tradeLabel && (
-                                      <span className="rounded bg-white border border-slate-200 px-1.5 py-0 text-[8.5px] font-bold text-slate-600">
-                                        {gig.tradeLabel}
+                                <div className="flex items-start gap-2 min-w-0">
+                                  <CharacterAvatar
+                                    seed={gig.clientName}
+                                    role="worker"
+                                    mood="neutral"
+                                    size={34}
+                                    shape="rounded"
+                                    className="mt-0.5"
+                                  />
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      <span className="text-[11px] font-extrabold text-[#1E293B]">
+                                        {gig.title}
                                       </span>
-                                    )}
-                                  </div>
-                                  <div className="text-[9.5px] font-semibold text-slate-600">
-                                    Client: {gig.clientName} · Deposit {formatMoney(gig.scamDeposit)} · Full Fee{' '}
-                                    <strong className="text-[#15803D]">{formatMoney(gig.fee)}</strong> · +{gig.stressCost} Stress
+                                      {gig.tradeLabel && (
+                                        <span className="rounded bg-white border border-slate-200 px-1.5 py-0 text-[8.5px] font-bold text-slate-600">
+                                          {gig.tradeLabel}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[9.5px] font-semibold text-slate-600">
+                                      Client: {gig.clientName} · Deposit {formatMoney(gig.scamDeposit)} · Full Fee{' '}
+                                      <strong className="text-[#15803D]">{formatMoney(gig.fee)}</strong> · +{gig.stressCost} Stress
+                                    </div>
                                   </div>
                                 </div>
                               </div>

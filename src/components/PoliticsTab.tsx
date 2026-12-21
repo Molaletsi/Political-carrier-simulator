@@ -65,6 +65,7 @@ import {
   Vote,
 } from 'lucide-react';
 import { ActionArtworkIcon, OfficeRankBadge, PartyEmblemIcon } from './GameArtwork';
+import { CharacterAvatar } from './CharacterAvatar';
 import { PartyHQPanel } from './PartyHQPanel';
 
 interface PoliticsTabProps {
@@ -953,33 +954,54 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
 
             {(() => {
               const leadership = getParliamentLeadershipInfo(state);
+              const presIsPlayer = leadership.presidentName === state.playerName;
+              const oppIsPlayer = leadership.leaderOfOppositionName === state.playerName;
               return (
                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
-                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/75 px-2.5 py-2 text-[10.5px]">
-                    <div className="text-[9.5px] font-extrabold uppercase text-[#15803D]">
-                      Ruling Party &amp; State House
-                    </div>
-                    <div className="font-extrabold text-[#1E293B]">
-                      {getPartyShort(leadership.rulingPartyId, state.customParty)} ({leadership.rulingSeats} seats)
-                    </div>
-                    <div className="text-slate-600">
-                      Pres: <strong>{leadership.presidentName}</strong>
-                      {leadership.presidentName === state.playerName && (
-                        <span className="ml-1 rounded bg-[#FACC15] px-1 py-0 text-[9px] font-extrabold text-[#1E293B]">
-                          You
-                        </span>
-                      )}
+                  <div className="flex items-center gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/75 px-2.5 py-2 text-[10.5px]">
+                    <CharacterAvatar
+                      seed={leadership.presidentName}
+                      role="president"
+                      office={6}
+                      mood={presIsPlayer && state.stats.approval >= 60 ? 'happy' : 'stern'}
+                      partyColor={getPartyColorHex(leadership.rulingPartyId, state.customParty)}
+                      size={40}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-[9.5px] font-extrabold uppercase text-[#15803D]">
+                        Ruling Party &amp; State House
+                      </div>
+                      <div className="font-extrabold text-[#1E293B]">
+                        {getPartyShort(leadership.rulingPartyId, state.customParty)} ({leadership.rulingSeats} seats)
+                      </div>
+                      <div className="text-slate-600 truncate">
+                        Pres: <strong>{leadership.presidentName}</strong>
+                        {presIsPlayer && (
+                          <span className="ml-1 rounded bg-[#FACC15] px-1 py-0 text-[9px] font-extrabold text-[#1E293B]">
+                            You
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
-                  <div className="rounded-xl border border-blue-200 bg-blue-50/75 px-2.5 py-2 text-[10.5px]">
-                    <div className="text-[9.5px] font-extrabold uppercase text-[#2563EB]">
-                      Official Opposition
-                    </div>
-                    <div className="font-extrabold text-[#1E293B]">
-                      {getPartyShort(leadership.officialOppositionPartyId, state.customParty)} ({leadership.officialOppositionSeats} seats)
-                    </div>
-                    <div className="text-slate-600">
-                      Leader: <strong>{leadership.leaderOfOppositionName}</strong>
+                  <div className="flex items-center gap-2.5 rounded-xl border border-blue-200 bg-blue-50/75 px-2.5 py-2 text-[10.5px]">
+                    <CharacterAvatar
+                      seed={leadership.leaderOfOppositionName}
+                      role={oppIsPlayer ? 'politician' : 'rival'}
+                      mood="stern"
+                      partyColor={getPartyColorHex(leadership.officialOppositionPartyId, state.customParty)}
+                      size={40}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-[9.5px] font-extrabold uppercase text-[#2563EB]">
+                        Official Opposition
+                      </div>
+                      <div className="font-extrabold text-[#1E293B]">
+                        {getPartyShort(leadership.officialOppositionPartyId, state.customParty)} ({leadership.officialOppositionSeats} seats)
+                      </div>
+                      <div className="text-slate-600 truncate">
+                        Leader: <strong>{leadership.leaderOfOppositionName}</strong>
+                      </div>
                     </div>
                   </div>
                 </div>

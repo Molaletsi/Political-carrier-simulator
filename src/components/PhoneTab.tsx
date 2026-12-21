@@ -46,8 +46,11 @@ import {
   toggleMuteAllGroups,
   toggleMuteContact,
 } from '../game/engine';
-import type { GameState, PhoneContact } from '../types/game';
+import type { GameState, PartyId, PhoneContact } from '../types/game';
+import { PARTIES } from '../game/constants';
+import { resolveAvatarMoodFromContext } from '../game/avatarTraits';
 import { CharacterPortrait } from './CharacterPortrait';
+import { CharacterAvatar } from './CharacterAvatar';
 
 function formatPula(amount: number): string {
   const sign = amount < 0 ? '-' : '';
@@ -308,9 +311,41 @@ export const PhoneTab: React.FC<PhoneTabProps> = ({
                   >
                     <div className="flex items-start gap-2.5">
                       <CharacterPortrait
-                        kind={isPolitician ? 'rival' : 'ally'}
+                        kind={
+                          contact.sourceTag === 'Bank'
+                            ? 'bank'
+                            : contact.sourceTag === 'Police'
+                            ? 'police'
+                            : isPolitician
+                            ? 'rival'
+                            : 'ally'
+                        }
+                        seed={contact.id}
+                        gender={contact.gender}
+                        role={
+                          isPlayerSpouse(state, contact)
+                            ? 'spouse'
+                            : contact.sourceTag === 'Bank'
+                            ? 'bank'
+                            : contact.sourceTag === 'Police'
+                            ? 'police'
+                            : isPolitician
+                            ? 'politician'
+                            : 'ally'
+                        }
+                        mood={resolveAvatarMoodFromContext({
+                          trust: contact.trust,
+                          affection: contact.affection,
+                          hasGrudge: Boolean(getNpcGrudge(state, contact)),
+                          hasDefaulted: hasDefaultHistoryWithLender(state, contact.id, contact.name),
+                        })}
                         wealthTier={contact.wealthTier}
-                        size={42}
+                        partyColor={
+                          contact.partyCode && PARTIES[contact.partyCode as Exclude<PartyId, 'CUSTOM'>]
+                            ? PARTIES[contact.partyCode as Exclude<PartyId, 'CUSTOM'>].colorHex
+                            : undefined
+                        }
+                        size={44}
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1">
@@ -782,23 +817,45 @@ export const PhoneTab: React.FC<PhoneTabProps> = ({
                 return (
                   <div className="rounded-2xl border border-emerald-700/20 bg-white p-3 shadow-xs space-y-2.5">
                     <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <h3 className="text-xs font-black text-[#1E293B]">
-                            {activeContact.name}
-                          </h3>
-                          <span className="text-[9px] font-mono-tabular font-bold text-[#15803D]">
-                            {activeContact.phoneNumber}
-                          </span>
-                          {activeContact.sourceTag === 'Facebook Commenter' && (
-                            <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[8.5px] font-extrabold text-indigo-700 uppercase">
-                              Facebook Commenter
+                      <div className="flex items-center gap-2 min-w-0">
+                        <CharacterAvatar
+                          seed={activeContact.id}
+                          gender={activeContact.gender}
+                          role={
+                            isPlayerSpouse(state, activeContact)
+                              ? 'spouse'
+                              : isPolitician
+                              ? 'politician'
+                              : 'ally'
+                          }
+                          mood={resolveAvatarMoodFromContext({
+                            trust: activeContact.trust,
+                            affection: activeContact.affection,
+                            hasGrudge: Boolean(getNpcGrudge(state, activeContact)),
+                            hasDefaulted: hasDefaultHistoryWithLender(state, activeContact.id, activeContact.name),
+                          })}
+                          wealthTier={activeContact.wealthTier}
+                          size={38}
+                          shape="rounded"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <h3 className="text-xs font-black text-[#1E293B] truncate">
+                              {activeContact.name}
+                            </h3>
+                            <span className="text-[9px] font-mono-tabular font-bold text-[#15803D]">
+                              {activeContact.phoneNumber}
                             </span>
-                          )}
+                            {activeContact.sourceTag === 'Facebook Commenter' && (
+                              <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[8.5px] font-extrabold text-indigo-700 uppercase">
+                                Facebook Commenter
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[9.5px] font-semibold text-slate-500">
+                            {getRelBadge(activeContact).label} · Trust {activeContact.trust}/100 · Affection {activeContact.affection}/100
+                          </p>
                         </div>
-                        <p className="text-[9.5px] font-semibold text-slate-500">
-                          {getRelBadge(activeContact).label} · Trust {activeContact.trust}/100 · Affection {activeContact.affection}/100
-                        </p>
                       </div>
                       <div className="flex items-center gap-1">
                         <button
@@ -868,12 +925,32 @@ export const PhoneTab: React.FC<PhoneTabProps> = ({
                         threadMsgs.map((m) => (
                           <div
                             key={m.id}
-                            className={`flex ${
+                            className={`flex items-end gap-1.5 ${
                               m.sender === 'player' ? 'justify-end' : 'justify-start'
                             }`}
                           >
+                            {m.sender !== 'player' && (
+                              <CharacterAvatar
+                                seed={activeContact.id}
+                                gender={activeContact.gender}
+                                role={
+                                  isPlayerSpouse(state, activeContact)
+                                    ? 'spouse'
+                                    : isPolitician
+                                    ? 'politician'
+                                    : 'ally'
+                                }
+                                mood={resolveAvatarMoodFromContext({
+                                  trust: activeContact.trust,
+                                  affection: activeContact.affection,
+                                  hasGrudge: Boolean(getNpcGrudge(state, activeContact)),
+                                })}
+                                wealthTier={activeContact.wealthTier}
+                                size={24}
+                              />
+                            )}
                             <div
-                              className={`max-w-[85%] rounded-2xl px-2.5 py-1.5 text-[10.5px] leading-snug shadow-2xs ${
+                              className={`max-w-[82%] rounded-2xl px-2.5 py-1.5 text-[10.5px] leading-snug shadow-2xs ${
                                 m.sender === 'player'
                                   ? 'bg-[#15803D] text-white'
                                   : 'bg-white border border-slate-200 text-[#1E293B]'
@@ -1142,75 +1219,94 @@ export const PhoneTab: React.FC<PhoneTabProps> = ({
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-xs font-black text-[#1E293B]">
-                          {post.authorName}
-                        </span>
-                        <span
-                          className={`rounded px-1.5 py-0 text-[8.5px] font-extrabold uppercase ${
-                            post.category === 'leak'
-                              ? 'bg-rose-600 text-white'
-                              : post.category === 'politics'
-                              ? 'bg-emerald-100 text-[#15803D]'
-                              : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          {post.category === 'leak' ? 'Scandal Leak' : post.category}
-                        </span>
-                        {post.boosted && (
-                          <span className="rounded bg-[#FACC15] px-1.5 py-0 text-[8.5px] font-black uppercase text-[#1E293B]">
-                            Boosted
+                    <div className="flex items-start gap-2 min-w-0">
+                      <CharacterAvatar
+                        seed={post.authorName === state.playerName ? state.playerName : post.authorId || post.authorName}
+                        gender={post.authorGender}
+                        role={
+                          post.authorName === state.playerName
+                            ? state.office === 6
+                              ? 'president'
+                              : state.office >= 2
+                              ? 'politician'
+                              : 'citizen'
+                            : post.category === 'leak'
+                            ? 'rival'
+                            : 'citizen'
+                        }
+                        mood={post.category === 'leak' ? 'smug' : post.backlash ? 'angry' : 'neutral'}
+                        size={34}
+                      />
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-black text-[#1E293B]">
+                            {post.authorName}
                           </span>
-                        )}
-                        {post.authorName !== state.playerName &&
-                          (() => {
-                            const savedAuthor = findSavedByNameOrId(
-                              post.authorId,
-                              post.authorName
-                            );
-                            return savedAuthor ? (
-                              <button
-                                type="button"
-                                data-testid={`fb-post-call-${post.id}`}
-                                disabled={isLocked}
-                                onClick={() => {
-                                  const res = initiateOutgoingCall(state, savedAuthor.id);
-                                  if (res.ok) onUpdateState(res.state);
-                                  else setFeedback({ tone: 'amber', text: res.message });
-                                }}
-                                className="inline-flex items-center gap-1 rounded-md border border-[#15803D] bg-emerald-50 px-1.5 py-0.5 text-[9px] font-extrabold text-[#15803D] hover:bg-emerald-100 disabled:opacity-40"
-                              >
-                                <Phone className="h-2.5 w-2.5" />
-                                <span>Call · {savedAuthor.phoneNumber}</span>
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                data-testid={`fb-post-get-number-${post.id}`}
-                                disabled={isLocked}
-                                onClick={() => {
-                                  const res = saveFacebookCommenterContact(state, {
-                                    idHint: post.authorId,
-                                    name: post.authorName,
-                                    authorRole:
-                                      post.category === 'leak' ? 'Troll' : 'Citizen',
-                                    phoneNumber: post.authorPhoneNumber,
-                                    gender: post.authorGender,
-                                  });
-                                  setFeedback({ tone: 'emerald', text: res.message });
-                                  setSelectedContactId(res.contactId);
-                                  onUpdateState(res.state);
-                                }}
-                                className="inline-flex items-center gap-1 rounded-md border border-[#15803D]/35 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-extrabold text-[#15803D] hover:bg-emerald-100 disabled:opacity-40"
-                              >
-                                <UserPlus className="h-2.5 w-2.5" />
-                                <span>Get Number</span>
-                              </button>
-                            );
-                          })()}
+                          <span
+                            className={`rounded px-1.5 py-0 text-[8.5px] font-extrabold uppercase ${
+                              post.category === 'leak'
+                                ? 'bg-rose-600 text-white'
+                                : post.category === 'politics'
+                                ? 'bg-emerald-100 text-[#15803D]'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {post.category === 'leak' ? 'Scandal Leak' : post.category}
+                          </span>
+                          {post.boosted && (
+                            <span className="rounded bg-[#FACC15] px-1.5 py-0 text-[8.5px] font-black uppercase text-[#1E293B]">
+                              Boosted
+                            </span>
+                          )}
+                          {post.authorName !== state.playerName &&
+                            (() => {
+                              const savedAuthor = findSavedByNameOrId(
+                                post.authorId,
+                                post.authorName
+                              );
+                              return savedAuthor ? (
+                                <button
+                                  type="button"
+                                  data-testid={`fb-post-call-${post.id}`}
+                                  disabled={isLocked}
+                                  onClick={() => {
+                                    const res = initiateOutgoingCall(state, savedAuthor.id);
+                                    if (res.ok) onUpdateState(res.state);
+                                    else setFeedback({ tone: 'amber', text: res.message });
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-md border border-[#15803D] bg-emerald-50 px-1.5 py-0.5 text-[9px] font-extrabold text-[#15803D] hover:bg-emerald-100 disabled:opacity-40"
+                                >
+                                  <Phone className="h-2.5 w-2.5" />
+                                  <span>Call · {savedAuthor.phoneNumber}</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  data-testid={`fb-post-get-number-${post.id}`}
+                                  disabled={isLocked}
+                                  onClick={() => {
+                                    const res = saveFacebookCommenterContact(state, {
+                                      idHint: post.authorId,
+                                      name: post.authorName,
+                                      authorRole:
+                                        post.category === 'leak' ? 'Troll' : 'Citizen',
+                                      phoneNumber: post.authorPhoneNumber,
+                                      gender: post.authorGender,
+                                    });
+                                    setFeedback({ tone: 'emerald', text: res.message });
+                                    setSelectedContactId(res.contactId);
+                                    onUpdateState(res.state);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-md border border-[#15803D]/35 bg-emerald-50 px-1.5 py-0.5 text-[9px] font-extrabold text-[#15803D] hover:bg-emerald-100 disabled:opacity-40"
+                                >
+                                  <UserPlus className="h-2.5 w-2.5" />
+                                  <span>Get Number</span>
+                                </button>
+                              );
+                            })()}
+                        </div>
+                        <span className="text-[9.5px] text-slate-400">{post.timestamp}</span>
                       </div>
-                      <span className="text-[9.5px] text-slate-400">{post.timestamp}</span>
                     </div>
                     {post.category === 'leak' && post.authorName !== state.playerName && (
                       <button
@@ -1338,8 +1434,29 @@ export const PhoneTab: React.FC<PhoneTabProps> = ({
                         return (
                           <div
                             key={cm.id}
-                            className="rounded-xl bg-[#FAFAF9] px-2.5 py-1.5 text-[10px]"
+                            className="flex items-start gap-2 rounded-xl bg-[#FAFAF9] px-2.5 py-1.5 text-[10px]"
                           >
+                            <CharacterAvatar
+                              seed={cm.authorId || cm.authorName}
+                              gender={cm.authorGender}
+                              role={
+                                cm.authorRole === 'Rival'
+                                  ? 'rival'
+                                  : cm.authorRole === 'Ally'
+                                  ? 'ally'
+                                  : 'citizen'
+                              }
+                              mood={
+                                cm.sentiment === 'hostile'
+                                  ? 'angry'
+                                  : cm.sentiment === 'snark'
+                                  ? 'smug'
+                                  : 'happy'
+                              }
+                              size={26}
+                              className="mt-0.5"
+                            />
+                            <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-extrabold text-[#1E293B]">
                                 {cm.authorName}
@@ -1395,6 +1512,7 @@ export const PhoneTab: React.FC<PhoneTabProps> = ({
                               )}
                             </div>
                             <p className="mt-0.5 text-slate-600">{cm.text}</p>
+                            </div>
                           </div>
                         );
                       })}
@@ -1431,15 +1549,32 @@ export const PhoneTab: React.FC<PhoneTabProps> = ({
                     entry.isScandalOrDebt ? 'border-rose-300 bg-rose-50/30' : 'border-slate-200'
                   }`}
                 >
-                  <span
-                    className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl ${
-                      entry.isScandalOrDebt
-                        ? 'bg-rose-100 text-rose-700'
-                        : 'bg-emerald-100 text-[#15803D]'
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5" />
-                  </span>
+                  <div className="relative shrink-0">
+                    <CharacterAvatar
+                      seed={entry.callerName}
+                      role={
+                        entry.callerName.toLowerCase().includes('sheriff')
+                          ? 'sheriff'
+                          : entry.callerName.toLowerCase().includes('police')
+                          ? 'police'
+                          : entry.callerName.toLowerCase().includes('bank')
+                          ? 'bank'
+                          : 'ally'
+                      }
+                      mood={entry.isScandalOrDebt ? 'angry' : 'neutral'}
+                      size={36}
+                      shape="rounded"
+                    />
+                    <span
+                      className={`absolute -right-1 -bottom-1 flex h-4 w-4 items-center justify-center rounded-full border border-white ${
+                        entry.isScandalOrDebt
+                          ? 'bg-rose-600 text-white'
+                          : 'bg-[#15803D] text-white'
+                      }`}
+                    >
+                      <Icon className="h-2.5 w-2.5" />
+                    </span>
+                  </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-black text-[#1E293B]">

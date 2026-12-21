@@ -201,6 +201,8 @@ export const RankNeedsPanel: React.FC<RankNeedsPanelProps> = ({
 
       <CharacterSpeechCard
         kind="worker"
+        seed={`${state.homeWard}_resident`}
+        mood={resolvedCount === needs.length && needs.length > 0 ? 'happy' : 'worried'}
         speakerName="Ward Resident"
         speakerRole="Citizen Voice"
         quote={citizenVoice}

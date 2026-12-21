@@ -62,13 +62,23 @@ export const HeaderHUD: React.FC<HeaderHUDProps> = ({ state, onOpenSaveMenu }) =
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="relative shrink-0">
             <CharacterPortrait
+              seed={state.playerName}
               office={state.office}
               route={state.route}
               age={state.age}
+              mood={
+                state.inPrisonYears > 0
+                  ? 'worried'
+                  : state.crimeHeat >= 60
+                  ? 'stern'
+                  : state.stats.approval >= 70
+                  ? 'happy'
+                  : 'neutral'
+              }
               playerPartyId={state.playerPartyId}
               customParty={state.customParty}
               forceCareer={state.forceCareer}
-              className="h-12 w-12"
+              size={48}
             />
           </div>
 

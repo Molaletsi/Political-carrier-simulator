@@ -72,7 +72,9 @@ import {
   Users,
   XCircle,
 } from 'lucide-react';
+import { getPartyColorHex } from '../game/engine';
 import { PartyEmblemIcon } from './GameArtwork';
+import { CharacterAvatar } from './CharacterAvatar';
 
 interface PartyHQPanelProps {
   state: GameState;
@@ -1395,7 +1397,17 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <CharacterAvatar
+                        seed={slot.isPlayer ? state.playerName : slot.npcId || slot.holderName}
+                        role={slot.isPlayer && state.office === 6 ? 'president' : 'politician'}
+                        mood={slot.loyalty < 45 ? 'angry' : slot.isPlayer ? 'neutral' : 'stern'}
+                        partyColor={getPartyColorHex(state.playerPartyId, state.customParty)}
+                        size={36}
+                        shape="rounded"
+                        className="mt-0.5"
+                      />
+                      <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
                         {req && (
                           <span className="rounded bg-slate-200 px-1 py-0 text-[8.5px] font-extrabold text-slate-700">
@@ -1434,6 +1446,7 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
                           {congressOdds.isNewcomer ? ' · Newcomer penalty active' : ''}
                         </div>
                       )}
+                    </div>
                     </div>
                     <div className="flex shrink-0 flex-col gap-1">
                       {!slot.isPlayer && (

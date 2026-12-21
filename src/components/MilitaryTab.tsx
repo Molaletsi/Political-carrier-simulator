@@ -70,7 +70,11 @@ export const MilitaryTab: React.FC<MilitaryTabProps> = ({
             <ForceUniformAvatar
               branch="military"
               rankIndex={entrySpec.index}
-              className="h-14 w-14 shrink-0"
+              seed={state.playerName}
+              age={state.age}
+              mood="stern"
+              size={64}
+              className="shrink-0"
             />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -266,7 +270,11 @@ export const MilitaryTab: React.FC<MilitaryTabProps> = ({
               branch="military"
               rankIndex={career.rankIndex}
               earnedBadges={career.earnedBadges}
-              className="h-14 w-14 shrink-0"
+              seed={state.playerName}
+              age={state.age}
+              mood={stress >= 75 ? 'worried' : career.discipline >= 75 ? 'stern' : 'neutral'}
+              size={72}
+              className="shrink-0"
             />
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-1">

@@ -467,6 +467,8 @@ export const CampaignConsole: React.FC<CampaignConsoleProps> = ({
         {topRival && (
           <CharacterSpeechCard
             kind="rival"
+            seed={topRival.id || topRival.name}
+            mood={rivalDiff > 3 ? 'worried' : 'smug'}
             speakerName={topRival.name}
             speakerRole={`${topRival.partyId} Rival`}
             quote={rivalQuote}

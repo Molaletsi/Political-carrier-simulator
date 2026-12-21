@@ -57,8 +57,10 @@ import {
   savePhoneContact,
 } from '../game/engine';
 import { SportsLeaguePanel } from './SportsLeaguePanel';
-import { CharacterPortrait } from './CharacterPortrait';
-import type { GameState, HousingPropertyId, SecurityTier, WeddingTierId } from '../types/game';
+import { CharacterAvatar } from './CharacterAvatar';
+import { resolveAvatarMoodFromContext } from '../game/avatarTraits';
+import { PARTIES } from '../game/constants';
+import type { GameState, HousingPropertyId, PartyId, SecurityTier, WeddingTierId } from '../types/game';
 import { HomePlotDiorama } from './HomePlotDiorama';
 import {
   AlertTriangle,
@@ -620,13 +622,43 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
                     className="rounded-2xl border border-slate-200 bg-white p-3 shadow-xs space-y-2"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      {isAllyCard && (
-                        <CharacterPortrait
-                          kind="ally"
-                          wealthTier={wealthTier}
-                          size={44}
-                        />
-                      )}
+                      {(() => {
+                        const npcPartyCode = npc.partyCode as Exclude<PartyId, 'CUSTOM'> | undefined;
+                        const npcPartyColor =
+                          npcPartyCode && PARTIES[npcPartyCode]
+                            ? PARTIES[npcPartyCode].colorHex
+                            : '#2563EB';
+                        const isSpouseNpc = isPlayerSpouse(state, npc);
+                        const hasGrudgeNpc = Boolean(getNpcGrudge(state, npc));
+                        const hasDefaultedNpc = hasDefaultHistoryWithLender(state, npc.id, npc.name);
+                        const npcRole = isSpouseNpc
+                          ? 'spouse'
+                          : isPolitician
+                          ? 'politician'
+                          : isAllyCard
+                          ? 'ally'
+                          : npc.workerRoleFit
+                          ? 'worker'
+                          : 'citizen';
+                        return (
+                          <CharacterAvatar
+                            seed={npc.id}
+                            gender={npc.gender}
+                            age={npc.age}
+                            role={npcRole}
+                            mood={resolveAvatarMoodFromContext({
+                              trust: npc.trust,
+                              affection: npc.affection,
+                              hasGrudge: hasGrudgeNpc,
+                              hasDefaulted: hasDefaultedNpc,
+                            })}
+                            wealthTier={wealthTier}
+                            partyColor={npcPartyColor}
+                            size={44}
+                            shape="rounded"
+                          />
+                        );
+                      })()}
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <h4 className="text-xs font-extrabold text-[#1E293B]">{npc.name}</h4>
@@ -1976,15 +2008,31 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
               <div className="space-y-2.5">
                 <div className="rounded-xl border border-blue-200 bg-blue-50/60 p-2.5 space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#1E293B]">
-                        <Heart className="h-3.5 w-3.5 text-rose-500" />
-                        <span>{state.spouse.name}</span>
+                    <div className="flex items-center gap-2 min-w-0">
+                      <CharacterAvatar
+                        seed={state.spouse.name}
+                        role="spouse"
+                        mood={
+                          (state.spouse.happiness ?? state.spouse.loyalty) < 40
+                            ? 'worried'
+                            : (state.spouse.happiness ?? state.spouse.loyalty) >= 75
+                            ? 'happy'
+                            : 'neutral'
+                        }
+                        wealthTier="Wealthy"
+                        size={40}
+                        shape="rounded"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#1E293B]">
+                          <Heart className="h-3.5 w-3.5 text-rose-500" />
+                          <span className="truncate">{state.spouse.name}</span>
+                        </div>
+                        <p className="text-[11px] text-slate-600">
+                          {state.spouse.occupation} · Married {state.spouse.marriedYear}
+                          {state.spouse.weddingTier ? ` · ${state.spouse.weddingTier.toUpperCase()} Wedding` : ''}
+                        </p>
                       </div>
-                      <p className="text-[11px] text-slate-600">
-                        {state.spouse.occupation} · Married {state.spouse.marriedYear}
-                        {state.spouse.weddingTier ? ` · ${state.spouse.weddingTier.toUpperCase()} Wedding` : ''}
-                      </p>
                     </div>
                     <span className="font-mono-tabular text-[11px] font-extrabold text-[#15803D]">
                       Happy {state.spouse.happiness ?? state.spouse.loyalty}%

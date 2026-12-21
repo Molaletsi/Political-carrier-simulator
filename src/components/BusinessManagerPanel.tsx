@@ -18,6 +18,7 @@ import {
   sueManagerInCourt,
 } from '../game/engine';
 import type { BusinessOperationRecord, GameState } from '../types/game';
+import { CharacterAvatar } from './CharacterAvatar';
 
 interface BusinessManagerPanelProps {
   state: GameState;
@@ -105,22 +106,31 @@ export const BusinessManagerPanel: React.FC<BusinessManagerPanelProps> = ({
           {op.manager ? (
             <div className="rounded-xl border border-[#15803D]/40 bg-white p-2.5 space-y-2">
               <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1 text-[11px] font-extrabold text-[#1E293B]">
-                    <UserCheck className="h-3.5 w-3.5 text-[#15803D]" />
-                    <span>Manager: {op.manager.name}</span>
-                  </div>
-                  <div className="mt-0.5 text-[9.5px] font-semibold text-slate-600">
-                    {op.manager.trait} · {formatMoney(op.manager.annualSalary)}/yr
-                  </div>
-                  <div className="mt-1 flex flex-wrap gap-2 text-[9.5px] font-extrabold">
-                    <span className={op.manager.trust < 55 ? 'text-rose-700' : 'text-[#15803D]'}>
-                      Trust {op.manager.trust}%
-                    </span>
-                    <span className="text-slate-700">Competence {op.manager.competence}%</span>
-                    {op.manager.suspectFlag && (
-                      <span className="text-rose-700">Flagged: Missing Funds</span>
-                    )}
+                <div className="flex items-start gap-2 min-w-0">
+                  <CharacterAvatar
+                    seed={op.manager.id || op.manager.name}
+                    role="worker"
+                    mood={op.manager.suspectFlag ? 'smug' : op.manager.trust < 55 ? 'stern' : 'happy'}
+                    size={40}
+                    shape="rounded"
+                  />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1 text-[11px] font-extrabold text-[#1E293B]">
+                      <UserCheck className="h-3.5 w-3.5 text-[#15803D]" />
+                      <span>Manager: {op.manager.name}</span>
+                    </div>
+                    <div className="mt-0.5 text-[9.5px] font-semibold text-slate-600">
+                      {op.manager.trait} · {formatMoney(op.manager.annualSalary)}/yr
+                    </div>
+                    <div className="mt-1 flex flex-wrap gap-2 text-[9.5px] font-extrabold">
+                      <span className={op.manager.trust < 55 ? 'text-rose-700' : 'text-[#15803D]'}>
+                        Trust {op.manager.trust}%
+                      </span>
+                      <span className="text-slate-700">Competence {op.manager.competence}%</span>
+                      {op.manager.suspectFlag && (
+                        <span className="text-rose-700">Flagged: Missing Funds</span>
+                      )}
+                    </div>
                   </div>
                 </div>
                 <button
@@ -180,16 +190,25 @@ export const BusinessManagerPanel: React.FC<BusinessManagerPanelProps> = ({
                       key={cand.id}
                       className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
                     >
-                      <div className="min-w-0">
-                        <div className="truncate text-[10.5px] font-extrabold text-[#1E293B]">
-                          {cand.name}
-                        </div>
-                        <div className="text-[9px] font-semibold text-slate-600">
-                          {cand.trait} · Trust{' '}
-                          <strong className={cand.trust < 55 ? 'text-rose-700' : 'text-[#15803D]'}>
-                            {cand.trust}%
-                          </strong>{' '}
-                          · Skill <strong>{cand.competence}%</strong> · {formatMoney(cand.annualSalary)}/yr
+                      <div className="flex items-center gap-2 min-w-0">
+                        <CharacterAvatar
+                          seed={cand.id || cand.name}
+                          role="worker"
+                          mood={cand.trust < 55 ? 'stern' : 'neutral'}
+                          size={32}
+                          shape="rounded"
+                        />
+                        <div className="min-w-0">
+                          <div className="truncate text-[10.5px] font-extrabold text-[#1E293B]">
+                            {cand.name}
+                          </div>
+                          <div className="text-[9px] font-semibold text-slate-600">
+                            {cand.trait} · Trust{' '}
+                            <strong className={cand.trust < 55 ? 'text-rose-700' : 'text-[#15803D]'}>
+                              {cand.trust}%
+                            </strong>{' '}
+                            · Skill <strong>{cand.competence}%</strong> · {formatMoney(cand.annualSalary)}/yr
+                          </div>
                         </div>
                       </div>
                       <button
