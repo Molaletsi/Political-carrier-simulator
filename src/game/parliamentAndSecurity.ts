@@ -32,6 +32,8 @@ import {
   normalizePartySeats,
   syncSeatTotals,
 } from './hardcoreSystems';
+import { syncPoliticalRolesAndTitles } from './partyStructures';
+import { publishChronicleArticle } from './chronicleSystem';
 import { syncRivalsForTier } from './rebalanceSystems';
 
 const TABLOID_OUTLETS = [
@@ -198,6 +200,9 @@ export function createGeneralElectionTally(
   const rulingLeaderSlot = state.partyStructures?.[nextRulingPartyId]?.find(
     (s) => s.role === 'leader'
   );
+  const rulingVpSlot = state.partyStructures?.[nextRulingPartyId]?.find(
+    (s) => s.role === 'vice_president'
+  );
   const oppLeaderSlot = state.partyStructures?.[nextOfficialOppPartyId]?.find(
     (s) => s.role === 'leader'
   );
@@ -205,13 +210,22 @@ export function createGeneralElectionTally(
   const playerIsRulingLeader =
     state.playerPartyId === nextRulingPartyId &&
     (state.isPartyLeader || state.playerPartyRole === 'leader');
+  const playerIsRulingVp =
+    state.playerPartyId === nextRulingPartyId &&
+    state.playerPartyRole === 'vice_president' &&
+    !playerIsRulingLeader;
   const playerIsOppLeader =
+    state.office >= 3 &&
     state.playerPartyId === nextOfficialOppPartyId &&
     (state.isPartyLeader || state.playerPartyRole === 'leader');
 
   const presidentName = playerIsRulingLeader
     ? state.playerName
     : rulingLeaderSlot?.holderName ??
+      `${pickRandom(FIRST_NAMES, rng)} ${pickRandom(LAST_NAMES, rng)}`;
+  const vicePresidentName = playerIsRulingVp
+    ? state.playerName
+    : rulingVpSlot?.holderName ??
       `${pickRandom(FIRST_NAMES, rng)} ${pickRandom(LAST_NAMES, rng)}`;
   const leaderOfOppositionName = playerIsOppLeader
     ? state.playerName
@@ -224,7 +238,7 @@ export function createGeneralElectionTally(
 
   const summary = hungParliament
     ? `${rulingShort} led with ${rulingSeatCount}/${TOTAL_PARLIAMENT_SEATS} seats (short of ${PARLIAMENT_MAJORITY_SEATS} majority) — coalition talks ahead; ${oppShort} forms Official Opposition.`
-    : `${rulingShort} won a Parliamentary majority with ${rulingSeatCount}/${TOTAL_PARLIAMENT_SEATS} seats! ${presidentName} claims the Presidency; ${oppShort} (${finalSeats[nextOfficialOppPartyId]}) leads the Official Opposition.`;
+    : `${rulingShort} won a Parliamentary majority with ${rulingSeatCount}/${TOTAL_PARLIAMENT_SEATS} seats! ${presidentName} claims the Presidency${playerIsRulingVp ? ` (with ${state.playerName} elevated as Vice President)` : ''}; ${oppShort} (${finalSeats[nextOfficialOppPartyId]}) leads the Official Opposition.`;
 
   return {
     year: state.year,
@@ -238,8 +252,10 @@ export function createGeneralElectionTally(
     rulingPartyId: nextRulingPartyId,
     officialOppositionPartyId: nextOfficialOppPartyId,
     presidentName,
+    vicePresidentName,
     leaderOfOppositionName,
     playerBecamePresident: playerIsRulingLeader && !hungParliament,
+    playerBecameVicePresident: playerIsRulingVp && !hungParliament,
     playerBecameOppositionLeader: playerIsOppLeader,
     hungParliament,
     revealedDistrictCount: 1,
@@ -272,21 +288,32 @@ export function finalizeGeneralElectionTally(
   const synced = syncSeatTotals(tally.finalSeats, newRuling);
   const nextRoute = deriveRoute(state.playerPartyId, newRuling);
 
-  const playerWonPres =
-    tally.playerBecamePresident ||
-    (state.playerPartyId === newRuling &&
-      (state.isPartyLeader || state.playerPartyRole === 'leader') &&
-      synced.rulingSeats >= PARLIAMENT_MAJORITY_SEATS);
+  const playerIsRulingLeader =
+    state.playerPartyId === newRuling &&
+    (state.isPartyLeader || state.playerPartyRole === 'leader');
+  const playerIsRulingVp =
+    state.playerPartyId === newRuling &&
+    state.playerPartyRole === 'vice_president' &&
+    !playerIsRulingLeader;
+  const partyWonMajority = synced.rulingSeats >= PARLIAMENT_MAJORITY_SEATS;
 
-  const lostPresidency = state.office === 6 && newRuling !== state.playerPartyId;
+  const playerWonPres = playerIsRulingLeader && partyWonMajority;
+  const playerWonVp = playerIsRulingVp && partyWonMajority;
+
+  const lostPresidency = state.office === 6 && !playerWonPres;
+  const lostVp =
+    state.office === 5 && state.route === 'ruling' && !playerWonVp && !playerWonPres;
   let nextOffice = state.office;
   let nextMinistry = state.ministry;
 
   if (playerWonPres) {
     nextOffice = 6;
     nextMinistry = null;
-  } else if (lostPresidency) {
-    nextOffice = 3; // Demoted to Leader of Opposition / MP after losing National Election
+  } else if (playerWonVp) {
+    nextOffice = 5;
+    nextMinistry = null;
+  } else if (lostPresidency || lostVp) {
+    nextOffice = 3; // Demoted back to Parliament bench (and synced to Leader of Opposition if eligible)
     nextMinistry = null;
   }
 
@@ -304,57 +331,88 @@ export function finalizeGeneralElectionTally(
     formerLeaderSlot?.holderName ??
     `${pickRandom(FIRST_NAMES, rng)} ${pickRandom(LAST_NAMES, rng)}`;
 
-  return syncOfficialResidence(state, {
-    ...state,
-    office: nextOffice,
-    highestOffice: Math.max(state.highestOffice, nextOffice) as GameState['highestOffice'],
-    route: nextRoute,
-    ministry: nextMinistry,
-    lastGeneralElectionYear: state.year,
-    nextGeneralElectionYear: nextScheduleYear,
-    primaryWonForOffice: null,
-    activeModal: transferTrigger
-      ? { type: 'transfer_of_power', formerPresident }
-      : { type: 'none' },
-    rivals: syncRivalsForTier(
-      state.rivals,
-      state.playerPartyId,
-      nextOffice,
-      rng,
-      {
-        homeWard: state.homeWard,
-        homeVillage: state.homeVillage,
-        ministry: nextMinistry,
-        playerPartyRole: state.playerPartyRole,
-      }
-    ),
-    stateMetrics: {
-      ...state.stateMetrics,
-      rulingPartyId: newRuling,
-      ...synced,
-      rulingApproval: playerWonPres ? state.stats.approval : state.stateMetrics.rulingApproval,
-      coalitionFormed: !tally.hungParliament && state.stateMetrics.coalitionFormed,
+  let nextState = syncPoliticalRolesAndTitles(
+    {
+      ...state,
+      office: nextOffice,
+      highestOffice: Math.max(state.highestOffice, nextOffice) as GameState['highestOffice'],
+      route: nextRoute,
+      ministry: nextMinistry,
+      lastGeneralElectionYear: state.year,
+      nextGeneralElectionYear: nextScheduleYear,
+      primaryWonForOffice: null,
+      activeModal: transferTrigger
+        ? { type: 'transfer_of_power', formerPresident }
+        : { type: 'none' },
+      rivals: syncRivalsForTier(
+        state.rivals,
+        state.playerPartyId,
+        nextOffice,
+        rng,
+        {
+          homeWard: state.homeWard,
+          homeVillage: state.homeVillage,
+          ministry: nextMinistry,
+          playerPartyRole: state.playerPartyRole,
+        }
+      ),
+      stateMetrics: {
+        ...state.stateMetrics,
+        rulingPartyId: newRuling,
+        ...synced,
+        rulingApproval: playerWonPres ? state.stats.approval : state.stateMetrics.rulingApproval,
+        coalitionFormed: !tally.hungParliament && state.stateMetrics.coalitionFormed,
+      },
+      rumors: [
+        makeRumor(
+          state.year,
+          `ELECTION NIGHT VERDICT: ${tally.summary}`,
+          playerWonPres || playerWonVp || tally.playerBecameOppositionLeader ? 'positive' : 'snark',
+          rng
+        ),
+        ...state.rumors,
+      ].slice(0, 24),
+      logs: [
+        makeLog(
+          state.age,
+          state.year,
+          playerWonPres || playerWonVp ? 'victory' : lostPresidency || lostVp ? 'crisis' : 'news',
+          playerWonPres
+            ? `Sworn In as President (${getPartyShort(newRuling, state.customParty)} ${synced.rulingSeats}/${TOTAL_PARLIAMENT_SEATS})`
+            : playerWonVp
+            ? `Sworn In as Vice President (${getPartyShort(newRuling, state.customParty)} ${synced.rulingSeats}/${TOTAL_PARLIAMENT_SEATS})`
+            : `${state.year} General Election: ${getPartyShort(newRuling, state.customParty)} (${synced.rulingSeats}/${TOTAL_PARLIAMENT_SEATS} Seats)`,
+          `${tally.summary} Next General Election scheduled for ${nextScheduleYear}.`
+        ),
+        ...state.logs,
+      ].slice(0, 80),
     },
-    rumors: [
-      makeRumor(
-        state.year,
-        `ELECTION NIGHT VERDICT: ${tally.summary}`,
-        playerWonPres || tally.playerBecameOppositionLeader ? 'positive' : 'snark',
-        rng
-      ),
-      ...state.rumors,
-    ].slice(0, 24),
-    logs: [
-      makeLog(
-        state.age,
-        state.year,
-        playerWonPres ? 'victory' : lostPresidency ? 'crisis' : 'news',
-        `${state.year} General Election: ${getPartyShort(newRuling, state.customParty)} (${synced.rulingSeats}/${TOTAL_PARLIAMENT_SEATS} Seats)`,
-        `${tally.summary} Next General Election scheduled for ${nextScheduleYear}.`
-      ),
-      ...state.logs,
-    ].slice(0, 80),
-  });
+    rng
+  );
+
+  if (playerWonPres) {
+    nextState = publishChronicleArticle(nextState, {
+      year: nextState.year,
+      section: 'milestone',
+      kicker: 'State House Edition',
+      headline: `${nextState.playerName} Sworn In as President of the Republic`,
+      body: `${getPartyShort(newRuling, nextState.customParty)} captured ${synced.rulingSeats}/${TOTAL_PARLIAMENT_SEATS} seats in the General Election, elevating Party Leader ${nextState.playerName} to the Presidency.`,
+      isPlayerStory: true,
+      isLead: true,
+    });
+  } else if (playerWonVp) {
+    nextState = publishChronicleArticle(nextState, {
+      year: nextState.year,
+      section: 'milestone',
+      kicker: 'State House Edition',
+      headline: `${nextState.playerName} Elevated as Vice President`,
+      body: `Following ${getPartyShort(newRuling, nextState.customParty)}'s General Election victory (${synced.rulingSeats}/${TOTAL_PARLIAMENT_SEATS} seats), Party Vice President ${nextState.playerName} assumed the national Vice Presidency.`,
+      isPlayerStory: true,
+      isLead: true,
+    });
+  }
+
+  return syncOfficialResidence(state, nextState);
 }
 
 // --- PRESIDENTIAL INTELLIGENCE SERVICE (DIS) COVERT OPS ---

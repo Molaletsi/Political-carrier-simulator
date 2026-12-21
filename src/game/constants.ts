@@ -281,12 +281,12 @@ export const OFFICES: Record<OfficeId, OfficeSpec> = {
     minFollowing: 18000,
     minDeliveries: 14,
     salary: 54000,
-    description: 'Directs a core ministry; unlocks corporate donors & major sector tenders.',
+    description: 'Appointed from Parliament by State House; unlocks corporate donors & sector tenders.',
   },
   5: {
     id: 5,
     rulingTitle: 'Vice President',
-    oppositionTitle: 'Opposition Leader',
+    oppositionTitle: 'Leader of the Opposition',
     independentTitle: 'National Kingmaker',
     minAge: 39,
     minTermYears: 5,
@@ -298,7 +298,7 @@ export const OFFICES: Record<OfficeId, OfficeSpec> = {
     minFollowing: 52000,
     minDeliveries: 19,
     salary: 92000,
-    description: 'Party Leader commanding Shadow/Cabinet allies, coalitions & national campaigns.',
+    description: 'Derived from party hierarchy: Ruling Party VP on election victory, or Leader of the largest Opposition party in Parliament.',
   },
   6: {
     id: 6,
@@ -315,7 +315,7 @@ export const OFFICES: Record<OfficeId, OfficeSpec> = {
     minFollowing: 120000,
     minDeliveries: 24,
     salary: 175000,
-    description: 'Head of State, Commander-in-Chief, and custodian of the National Treasury.',
+    description: 'Head of State & Commander-in-Chief; claimed by the Party President of the General Election winning party.',
   },
 };
 

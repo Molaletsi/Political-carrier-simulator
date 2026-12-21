@@ -168,13 +168,28 @@ export const CrisisAndElectionModals: React.FC<CrisisAndElectionModalsProps> = (
                 <div className="text-slate-700">
                   President: <strong>{tally.presidentName}</strong>
                 </div>
+                {tally.vicePresidentName && (
+                  <div className="text-slate-700">
+                    Vice President: <strong>{tally.vicePresidentName}</strong>
+                    {tally.playerBecameVicePresident && (
+                      <span className="ml-1 rounded bg-[#FACC15] px-1 py-0 text-[9px] font-extrabold text-[#1E293B]">
+                        You
+                      </span>
+                    )}
+                  </div>
+                )}
                 <div className="text-slate-700">
                   Official Opposition:{' '}
                   <strong>
                     {getPartyShort(tally.officialOppositionPartyId, state.customParty)} (
                     {tally.finalSeats[tally.officialOppositionPartyId]})
                   </strong>{' '}
-                  · Leader: <strong>{tally.leaderOfOppositionName}</strong>
+                  · Leader of the Opposition: <strong>{tally.leaderOfOppositionName}</strong>
+                  {tally.playerBecameOppositionLeader && (
+                    <span className="ml-1 rounded bg-blue-600 px-1 py-0 text-[9px] font-extrabold text-white">
+                      You
+                    </span>
+                  )}
                 </div>
                 <div className="text-[10px] text-slate-600 pt-0.5">
                   Specially Elected MPs (6):{' '}

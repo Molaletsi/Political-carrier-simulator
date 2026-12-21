@@ -115,6 +115,7 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
     text: string;
   } | null>(null);
   const [selectedVenueNpcId, setSelectedVenueNpcId] = useState<string | null>(null);
+  const [peopleSearch, setPeopleSearch] = useState('');
 
   const ap = state.actionPoints;
   const locked = state.inPrisonYears > 0;
@@ -431,12 +432,22 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
         const citizens = allPeople.filter((p) => (p.directoryCategory ?? 'citizen') === 'citizen');
         const politicians = allPeople.filter((p) => p.directoryCategory === 'politician');
         const allies = allPeople.filter((p) => Boolean(p.isAlly));
-        const visiblePeople =
+        const baseVisiblePeople =
           peopleSubTab === 'allies'
             ? allies
             : peopleSubTab === 'politician'
             ? politicians
             : citizens;
+        const q = peopleSearch.trim().toLowerCase();
+        const visiblePeople = q
+          ? baseVisiblePeople.filter(
+              (p) =>
+                p.name.toLowerCase().includes(q) ||
+                p.roleTitle.toLowerCase().includes(q) ||
+                p.town.toLowerCase().includes(q) ||
+                (p.partyCode ?? '').toLowerCase().includes(q)
+            )
+          : baseVisiblePeople;
         const statusSummary = getDisplayedWealthAndStatus(state);
         const electionBonus = getPopularityElectionBonusPct(state);
         return (
@@ -504,6 +515,16 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
                 </button>
               ))}
             </div>
+
+            {/* Directory Search Filter */}
+            <input
+              type="text"
+              value={peopleSearch}
+              onChange={(e) => setPeopleSearch(e.target.value)}
+              placeholder={`Search ${peopleSubTab === 'allies' ? 'allies' : peopleSubTab === 'politician' ? 'politicians' : 'citizens'} by name, role, town or party...`}
+              aria-label="Search people directory"
+              className="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-[11px] font-semibold text-[#1E293B] placeholder:text-slate-400 focus:border-[#15803D] focus:outline-none"
+            />
 
             {peopleFeedback && (
               <div
@@ -951,6 +972,14 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
                               Owned Secondary
                             </span>
                           )}
+                          {isOwned && (state.inheritedHousingIds ?? []).includes(spec.id) && (
+                            <span
+                              data-testid={`inherited-house-badge-${spec.id}`}
+                              className="rounded border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[9.5px] font-extrabold text-[#92400E]"
+                            >
+                              Inherited
+                            </span>
+                          )}
                           {isRented && (
                             <span className="rounded bg-amber-200 px-1.5 py-0.5 text-[9.5px] font-extrabold text-[#92400E]">
                               Active Lease
@@ -1161,24 +1190,25 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
             </div>
           </section>
 
-          {/* Vehicles, Land Plot & Aviation (No duplicate houses) */}
+          {/* Vehicles, Land Plot & Aviation (Garage & Property) */}
           <div className="rounded-2xl border border-emerald-200 bg-white p-3 shadow-sm">
             <div className="flex items-center justify-between">
               <span className="text-xs font-extrabold text-[#15803D]">
-                Vehicles, Land Plot &amp; Aviation
+                Garage, Land Plot &amp; Aviation
               </span>
               <span className="font-mono-tabular text-[11px] font-bold text-slate-600">
                 Upkeep {formatMoney(otherAssetUpkeep)}/yr
               </span>
             </div>
             <p className="mt-0.5 text-[11px] text-slate-600">
-              Acquire armored SUVs, plots, private jets, or a private island to boost prestige
-              and personal security.
+              Acquire or sell cars, armored SUVs, plots, private jets, or a private island
+              (including inherited assets) for market value.
             </p>
           </div>
 
           {otherAssets.map((asset) => {
             const owned = state.ownedAssets.includes(asset.id);
+            const isInherited = owned && (state.inheritedAssetIds ?? []).includes(asset.id);
             const Icon =
               asset.id === 'asset_jet'
                 ? Plane
@@ -1197,13 +1227,21 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
               >
                 <div className="flex items-start justify-between gap-2.5">
                   <div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <Icon className="h-4 w-4 text-[#15803D]" />
                       <h3 className="text-xs font-extrabold text-[#1E293B]">
                         {asset.name}
                       </h3>
                       {owned && (
                         <CheckCircle2 className="h-3.5 w-3.5 text-[#15803D]" />
+                      )}
+                      {isInherited && (
+                        <span
+                          data-testid={`inherited-asset-badge-${asset.id}`}
+                          className="rounded border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[9.5px] font-extrabold text-[#92400E]"
+                        >
+                          Inherited
+                        </span>
                       )}
                     </div>
                     <p className="mt-0.5 text-[11px] text-slate-600">

@@ -70,7 +70,14 @@ import {
   getMutiOptionCost,
   getNextTenderMilestoneInfo,
   launchPartyRolePrimary,
+  launchSeatPrimary,
   PARTY_ROLE_REQUIREMENTS,
+  commitWardCampaignBudget,
+  computeCampaignEffortBonus,
+  deployCampaignCar,
+  distributeCampaignFliers,
+  generateLocalPartyRivals,
+  runAnnualSabotageTick,
   resolveTenderStrike,
   takeTenderBackedLoan,
   updateTenderOperations,
@@ -234,6 +241,11 @@ import {
   resolveProtestCrisis,
   stepRevealElectionTally,
   syncSeatTotals,
+  appointNpcToPartyRole,
+  resolvePlayerOfficeTitle,
+  syncPoliticalRolesAndTitles,
+  generateInitialPeople,
+  rotateSocialPeopleHalfYear,
 } from './engine';
 import {
   PARLIAMENT_ELECTED_SEATS,
@@ -465,11 +477,11 @@ test('settlements campaign, businesses, crime heat, cabinet duties, and One-Part
   assert.equal(minState.ministryWorkDoneThisYear, true);
 
   // Presidential policies + opposition presidency transfer + dynasty
-  const ready = {
+  const readyForMp = {
     ...s,
     age: 45,
-    office: 5 as const,
-    highestOffice: 5 as const,
+    office: 2 as const,
+    highestOffice: 2 as const,
     yearsInCurrentOffice: 5,
     homeWardTrust: 80,
     influence: 90,
@@ -479,15 +491,48 @@ test('settlements campaign, businesses, crime heat, cabinet duties, and One-Part
     stats: { approval: 85, integrity: 80, smarts: 80, loyalty: 85 },
     stateMetrics: { ...s.stateMetrics, coalitionFormed: true, treasury: 2000 },
   };
-  assert.equal(checkOfficeEligibility({ ...ready, yearsInCurrentOffice: 2 }).eligible, false);
-  assert.equal(checkOfficeEligibility(ready).eligible, true);
-  const preview = createElectionPreview(ready, 6, fixedRng(0.1));
-  assert.ok(computeElectionWinOdds(ready, preview, 'honest') > 40);
-  const afterWin = resolveElection(ready, preview, 'honest', (() => {
+  assert.equal(checkOfficeEligibility({ ...readyForMp, yearsInCurrentOffice: 2 }).eligible, false);
+  assert.equal(checkOfficeEligibility(readyForMp).eligible, true);
+  // Direct popular ballots end at MP (Tier 3)
+  assert.equal(checkOfficeEligibility({ ...readyForMp, office: 3, highestOffice: 3 }).eligible, false);
+  const mpPreview = createElectionPreview(readyForMp, 3, fixedRng(0.1));
+  assert.ok(computeElectionWinOdds(readyForMp, mpPreview, 'honest') > 40);
+  const wonMp = resolveElection(readyForMp, mpPreview, 'honest', (() => {
     const rolls = [0.05, 0.85, 0.2];
     let i = 0;
     return () => rolls[i++ % rolls.length];
   })());
+  assert.equal(wonMp.office, 3);
+
+  // Presidency (Tier 6) requires winning General Election as Party Leader
+  const oppLeaderMp = {
+    ...wonMp,
+    playerPartyId: 'BNF' as const,
+    isPartyLeader: true,
+    playerPartyRole: 'leader' as const,
+    stateMetrics: { ...wonMp.stateMetrics, rulingPartyId: 'BDP' as const, coalitionFormed: true, treasury: 2000 },
+  };
+  const winSeats = { ...oppLeaderMp.stateMetrics.partySeats, BNF: 40, BDP: 15, BCP: 6, AP: 6 };
+  const afterWin = finalizeGeneralElectionTally(oppLeaderMp, {
+    year: oppLeaderMp.year,
+    totalSeats: TOTAL_PARLIAMENT_SEATS,
+    electedTotal: PARLIAMENT_ELECTED_SEATS,
+    speciallyElectedTotal: SPECIALLY_ELECTED_SEATS,
+    majorityThreshold: PARLIAMENT_MAJORITY_SEATS,
+    districtResults: [],
+    revealedDistrictCount: 0,
+    finalized: true,
+    hungParliament: false,
+    finalSeats: winSeats,
+    speciallyElectedSplit: { BNF: 4, BDP: 1, BCP: 1, AP: 0, IND: 0, CUSTOM: 0 },
+    rulingPartyId: 'BNF',
+    officialOppositionPartyId: 'BDP',
+    presidentName: oppLeaderMp.playerName,
+    leaderOfOppositionName: 'Old Guard Leader',
+    playerBecamePresident: true,
+    playerBecameOppositionLeader: false,
+    summary: 'BNF won Parliamentary majority.',
+  }, fixedRng(0.2));
   assert.equal(afterWin.office, 6);
   assert.equal(afterWin.activeModal.type, 'transfer_of_power');
 
@@ -1027,13 +1072,18 @@ test('bank collateral repossession, test-the-waters early election, scoped dutie
   assert.ok(broke.logs.some((l) => l.headline.includes('COURT SUMMONS')));
   assert.ok(broke.logs.some((l) => l.headline.includes('BANK REPOSSESSION')));
 
-  // Test the Waters early election for President from Citizen
-  const earlyPrev = createElectionPreview(s, 6, fixedRng(0.5));
+  // Test the Waters early election for MP (highest popular-ballot tier) from Citizen
+  const earlyPrev = createElectionPreview(s, 3, fixedRng(0.5));
   assert.equal(earlyPrev.testTheWaters, true);
   assert.ok(computeElectionWinOdds(s, earlyPrev, 'honest') < 25);
   const earlyLoss = resolveElection({ ...s, bankBalance: 10000 }, earlyPrev, 'honest', fixedRng(0.99));
   assert.ok(earlyLoss.nameRecognition >= 6);
   assert.ok(earlyLoss.bankDebt > 0);
+  // Direct popular ballot for Presidency (Tier 6) is blocked
+  const blockedPresPreview = createElectionPreview(s, 6, fixedRng(0.5));
+  assert.equal(blockedPresPreview.baseProbability, 0);
+  const blockedPresRes = resolveElection({ ...s, bankBalance: 900000 }, blockedPresPreview, 'honest', fixedRng(0.01));
+  assert.equal(blockedPresRes.office, 0);
 
   // Scoped ministry & global duties
   const finDuties = getDutiesForOffice(4, 'finance');
@@ -3594,6 +3644,556 @@ test('41. Property Switching, Renting & Selling (Including Mortgages and Inherit
   assert.equal(assetState.bankBalance, balBeforeSuvSale + 45000);
   assert.ok(assetState.bankStatement?.some((s) => s.note.includes('Sold Asset: Armored Campaign SUV')));
 });
+
+test('42. Inherited Houses, Vehicles & Land Plots Flagging, Rental Yield & Full Market Selling', () => {
+  const start = createInitialGameState({
+    playerName: 'Dynasty Builder',
+    countryId: 'kalahari',
+    route: 'ruling',
+    rng: fixedRng(0.4),
+  });
+
+  // Parent acquires 2 houses, a car, and a land plot, plus an heir child
+  let parent: typeof start = {
+    ...start,
+    bankBalance: 8000000,
+    bankDebt: 0,
+    actionPoints: 10,
+    children: [{ id: 'heir_1', name: 'Thabo Dynasty', age: 22, gender: 'Son', smarts: 78, isHeir: true }],
+  };
+  parent = buyHousingProperty(parent, 'house_townhouse', 'cash').state;
+  parent = buyHousingProperty(parent, 'house_suburban', 'cash').state;
+  // Switch back to townhouse and rent out suburban before aging
+  parent = setPrimaryOwnedHouse(parent, 'house_townhouse').state;
+  parent = toggleRentOutPrivateHome(parent, 'house_suburban').state;
+  parent = buyLifestyleAsset(parent, 'asset_sedan');
+  parent = buyLifestyleAsset(parent, 'asset_plot');
+
+  // Advance one year -> verify rental yield logs to bankStatement
+  parent = ageUpYear(parent, fixedRng(0.45));
+  assert.ok(
+    parent.bankStatement?.some(
+      (stmt) => stmt.category === 'property' && stmt.note.includes('Rental Property Yield')
+    )
+  );
+
+  // Parent dies and heir continues
+  parent = triggerDeath(parent, 'Natural causes', fixedRng(0.5));
+  let heir = continueAsHeir(parent, fixedRng(0.5));
+
+  // Verify inherited housing and inherited asset flags are populated
+  assert.ok(heir.inheritedHousingIds?.includes('house_townhouse'));
+  assert.ok(heir.inheritedHousingIds?.includes('house_suburban'));
+  assert.ok(heir.inheritedAssetIds?.includes('asset_sedan'));
+  assert.ok(heir.inheritedAssetIds?.includes('asset_plot'));
+
+  // Heir can switch primary residence to inherited House 2, rent out House 1, and sell inherited House 1
+  const sw = setPrimaryOwnedHouse(heir, 'house_suburban');
+  assert.equal(sw.ok, true);
+  heir = sw.state;
+  assert.equal(heir.primaryHousingId, 'house_suburban');
+
+  const rentInherited = toggleRentOutPrivateHome(heir, 'house_townhouse');
+  assert.equal(rentInherited.ok, true);
+  heir = rentInherited.state;
+  assert.ok(heir.rentedOutHousingIds?.includes('house_townhouse'));
+
+  const balBeforeHouseSell = heir.bankBalance;
+  const sellInheritedHouse = sellHousingProperty(heir, 'house_townhouse');
+  assert.equal(sellInheritedHouse.ok, true);
+  heir = sellInheritedHouse.state;
+  assert.equal(heir.ownedHousingIds?.includes('house_townhouse'), false);
+  assert.equal(heir.inheritedHousingIds?.includes('house_townhouse'), false);
+  assert.equal(heir.rentedOutHousingIds?.includes('house_townhouse'), false);
+  assert.equal(heir.bankBalance, balBeforeHouseSell + 280000);
+
+  // Heir can also sell remaining primary inherited house, inherited car, and inherited land plot
+  const balBeforeSuburbanSell = heir.bankBalance;
+  const sellSuburban = sellHousingProperty(heir, 'house_suburban');
+  assert.equal(sellSuburban.ok, true);
+  heir = sellSuburban.state;
+  assert.equal(heir.ownedHousingIds?.includes('house_suburban'), false);
+  assert.equal(heir.inheritedHousingIds?.includes('house_suburban'), false);
+  assert.equal(heir.bankBalance, balBeforeSuburbanSell + 580000);
+
+  const balBeforeCarSell = heir.bankBalance;
+  const sellCar = sellLifestyleAsset(heir, 'asset_sedan');
+  assert.equal(sellCar.ok, true);
+  heir = sellCar.state;
+  assert.equal(heir.ownedAssets.includes('asset_sedan'), false);
+  assert.equal(heir.inheritedAssetIds?.includes('asset_sedan'), false);
+  assert.equal(heir.bankBalance, balBeforeCarSell + 6500);
+
+  const balBeforePlotSell = heir.bankBalance;
+  const sellPlot = sellLifestyleAsset(heir, 'asset_plot');
+  assert.equal(sellPlot.ok, true);
+  heir = sellPlot.state;
+  assert.equal(heir.ownedAssets.includes('asset_plot'), false);
+  assert.equal(heir.inheritedAssetIds?.includes('asset_plot'), false);
+  assert.equal(heir.bankBalance, balBeforePlotSell + 14000);
+});
+
+test('43. Dynamic People Pool (50-80+), Aging/Half-Year Rotation & Ally Wipe on Death/Heir', () => {
+  const initialPool = generateInitialPeople('Gaborone', fixedRng(0.35), 2026, false);
+  assert.ok(initialPool.length >= 50 && initialPool.length <= 80);
+  assert.equal(initialPool.filter((p) => p.isAlly).length, 0);
+
+  let state = createInitialGameState({
+    playerName: 'Pool Tester',
+    countryId: 'kalahari',
+    route: 'ruling',
+    rng: fixedRng(0.35),
+  });
+  state = {
+    ...state,
+    bankBalance: 500000,
+    actionPoints: 10,
+    children: [{ id: 'heir_p', name: 'Kabo Pool', age: 21, gender: 'Son' as const, smarts: 70, isHeir: true }],
+  };
+  assert.ok((state.people?.length ?? 0) >= 50);
+
+  // Promote a citizen to an Ally and mark a personnel NPC as a political friend
+  const targetCitizen = state.people!.find((p) => p.directoryCategory === 'citizen')!;
+  const hireRes = hireSocialNpc(state, targetCitizen.id, 'aide');
+  assert.equal(hireRes.ok, true);
+  state = hireRes.state;
+  assert.ok(state.people!.some((p) => p.id === targetCitizen.id && p.isAlly));
+
+  state = {
+    ...state,
+    personnel: state.personnel.map((p, idx) => (idx === 0 ? { ...p, isFriend: true } : p)),
+  };
+
+  // Half-year rotation keeps allies while rotating casual pool entries
+  const firstCasualId = state.people!.find((p) => !p.isAlly)!.id;
+  const rotatedHalf = rotateSocialPeopleHalfYear(state, fixedRng(0.6));
+  assert.ok(rotatedHalf.length >= 50);
+  assert.ok(rotatedHalf.some((p) => p.id === targetCitizen.id && p.isAlly));
+  assert.equal(rotatedHalf.some((p) => p.id === firstCasualId), false);
+
+  // Advance 80+ years -> casual NPCs retire past max lifespan and never become frozen 100-year-olds
+  let agedState = { ...state, bankBalance: 5000000 };
+  for (let yr = 0; yr < 40; yr++) {
+    const res = ageSocialPeopleYear(agedState, fixedRng(((yr % 9) + 1) / 10));
+    agedState = {
+      ...agedState,
+      year: agedState.year + 1,
+      age: agedState.age + 1,
+      people: res.people,
+    };
+  }
+  const casualMaxAge = Math.max(
+    0,
+    ...(agedState.people ?? []).filter((p) => !p.isAlly).map((p) => p.age)
+  );
+  assert.ok(casualMaxAge < 80, `Expected casual NPCs under 80, got ${casualMaxAge}`);
+  assert.ok((agedState.people?.length ?? 0) >= 50);
+
+  // Check advanceHalfYear halfYear 0 -> 1 rotates people automatically
+  let halfState: typeof state = { ...state, halfYear: 0 };
+  const preCasualIds = halfState.people!.filter((p) => !p.isAlly).map((p) => p.id);
+  halfState = advanceHalfYear(halfState, fixedRng(0.45));
+  assert.equal(halfState.halfYear, 1);
+  assert.equal(halfState.people!.some((p) => p.id === preCasualIds[0]), false);
+  assert.ok(halfState.people!.some((p) => p.id === targetCitizen.id && p.isAlly));
+
+  // Death completely erases Allies
+  const deadState = triggerDeath(state, 'Old age', fixedRng(0.5));
+  assert.equal((deadState.people ?? []).filter((p) => p.isAlly).length, 0);
+  assert.equal(deadState.personnel.filter((p) => p.isFriend).length, 0);
+
+  // Continuing as heir starts with empty Allies list and fresh young/working cohorts (no 100yo NPCs)
+  const heirState = continueAsHeir(deadState, fixedRng(0.5));
+  assert.equal((heirState.people ?? []).filter((p) => p.isAlly).length, 0);
+  assert.equal(heirState.personnel.filter((p) => p.isFriend).length, 0);
+  assert.ok((heirState.people?.length ?? 0) >= 50);
+  const maxHeirCohortAge = Math.max(...(heirState.people ?? []).map((p) => p.age));
+  const maxHeirPoliticianAge = Math.max(...heirState.personnel.map((p) => p.age));
+  assert.ok(maxHeirCohortAge <= 65, `Expected fresh people cohort <=65, got ${maxHeirCohortAge}`);
+  assert.ok(maxHeirPoliticianAge <= 60, `Expected fresh personnel cohort <=60, got ${maxHeirPoliticianAge}`);
+});
+
+test('party-derived leadership boundaries and automatic Leader of the Opposition sync', () => {
+  const base = createInitialGameState({
+    playerName: 'Lesego Dube',
+    countryId: 'kalahari',
+    route: 'opposition',
+    partyId: 'BNF',
+    rng: fixedRng(0.4),
+  });
+
+  // 1. Direct popular-ballot & primary boundaries end at MP (Tier 3)
+  assert.equal(shouldTriggerPrimary(base, 2), true);
+  assert.equal(shouldTriggerPrimary(base, 3), true);
+  assert.equal(shouldTriggerPrimary(base, 4), false);
+  assert.equal(shouldTriggerPrimary(base, 5), false);
+  assert.equal(shouldTriggerPrimary(base, 6), false);
+
+  for (const blockedTier of [4, 5, 6] as const) {
+    const prev = createElectionPreview({ ...base, bankBalance: 2000000 }, blockedTier, fixedRng(0.1));
+    assert.equal(prev.baseProbability, 0);
+    const blockedAfter = resolveElection(
+      { ...base, office: 3, bankBalance: 2000000 },
+      prev,
+      'honest',
+      fixedRng(0.01)
+    );
+    assert.equal(blockedAfter.office, 3);
+  }
+
+  // 2. Non-leader MP in winning party does NOT become President; Party Leader DOES become President
+  const nonLeaderMp: typeof base = {
+    ...base,
+    office: 3,
+    highestOffice: 3,
+    isPartyLeader: false,
+    playerPartyRole: 'secretary_general',
+  };
+  const winSeats = { BNF: 39, BDP: 18, BCP: 6, AP: 4, IND: 0, CUSTOM: 0 };
+  const nonLeaderAfterGen = finalizeGeneralElectionTally(
+    nonLeaderMp,
+    {
+      year: nonLeaderMp.year,
+      totalSeats: TOTAL_PARLIAMENT_SEATS,
+      electedTotal: PARLIAMENT_ELECTED_SEATS,
+      speciallyElectedTotal: SPECIALLY_ELECTED_SEATS,
+      majorityThreshold: PARLIAMENT_MAJORITY_SEATS,
+      districtResults: [],
+      revealedDistrictCount: 0,
+      finalized: true,
+      hungParliament: false,
+      finalSeats: winSeats,
+      speciallyElectedSplit: { BNF: 4, BDP: 1, BCP: 1, AP: 0, IND: 0, CUSTOM: 0 },
+      rulingPartyId: 'BNF',
+      officialOppositionPartyId: 'BDP',
+      presidentName: 'Party President NPC',
+      leaderOfOppositionName: 'Old Guard Leader',
+      playerBecamePresident: false,
+      playerBecameOppositionLeader: false,
+      summary: 'BNF won Parliamentary majority.',
+    },
+    fixedRng(0.3)
+  );
+  assert.notEqual(nonLeaderAfterGen.office, 6);
+  assert.equal(nonLeaderAfterGen.route, 'ruling');
+  assert.equal(nonLeaderAfterGen.office, 3);
+
+  // 3. Party Vice President is NOT VP before winning general election, and DOES become VP on winning ticket
+  const vpMp: typeof base = {
+    ...base,
+    office: 3,
+    highestOffice: 3,
+    isPartyLeader: false,
+    playerPartyRole: 'vice_president',
+  };
+  const preElecVpSynced = syncPoliticalRolesAndTitles(vpMp);
+  assert.equal(preElecVpSynced.office, 3);
+  assert.notEqual(resolvePlayerOfficeTitle(preElecVpSynced), 'Vice President');
+
+  const vpTally = createGeneralElectionTally(vpMp, fixedRng(0.2));
+  const finalizedVp = finalizeGeneralElectionTally(
+    vpMp,
+    {
+      ...vpTally,
+      finalized: true,
+      hungParliament: false,
+      finalSeats: winSeats,
+      rulingPartyId: 'BNF',
+      officialOppositionPartyId: 'BDP',
+      playerBecamePresident: false,
+      playerBecameVicePresident: true,
+      vicePresidentName: vpMp.playerName,
+    },
+    fixedRng(0.2)
+  );
+  assert.equal(finalizedVp.office, 5);
+  assert.equal(finalizedVp.route, 'ruling');
+  assert.equal(resolvePlayerOfficeTitle(finalizedVp), 'Vice President');
+  assert.equal(finalizedVp.officialResidence, 'state_house');
+
+  // 4. Leader of the Opposition: requires BOTH largest opposition party leadership AND Parliament seat (office >= 3)
+  const oppSeats = { BDP: 36, BNF: 19, BCP: 8, AP: 4, IND: 0, CUSTOM: 0 };
+  const citizenOppLeader = syncPoliticalRolesAndTitles({
+    ...base,
+    office: 0,
+    playerPartyId: 'BNF',
+    isPartyLeader: true,
+    playerPartyRole: 'leader',
+    stateMetrics: {
+      ...base.stateMetrics,
+      rulingPartyId: 'BDP',
+      ...syncSeatTotals(oppSeats, 'BDP'),
+    },
+  });
+  assert.equal(citizenOppLeader.office, 0);
+  assert.notEqual(resolvePlayerOfficeTitle(citizenOppLeader), 'Leader of the Opposition');
+  assert.notEqual(
+    getParliamentLeadershipInfo(citizenOppLeader).leaderOfOppositionName,
+    citizenOppLeader.playerName
+  );
+
+  // Winning MP while leading largest opposition party auto-syncs Leader of the Opposition globally
+  const readyForMp = {
+    ...citizenOppLeader,
+    office: 2 as const,
+    bankBalance: 600000,
+    stats: { approval: 85, integrity: 80, smarts: 80, loyalty: 88 },
+    homeWardTrust: 80,
+    influence: 80,
+    following: 50000,
+    deliveriesCompleted: 12,
+  };
+  const mpPrev = createElectionPreview(readyForMp, 3, fixedRng(0.1));
+  const afterMpWin = resolveElection(readyForMp, mpPrev, 'honest', (() => {
+    const rolls = [0.05, 0.9, 0.2];
+    let i = 0;
+    return () => rolls[i++ % rolls.length];
+  })());
+  assert.equal(afterMpWin.office, 5);
+  assert.equal(afterMpWin.route, 'opposition');
+  assert.equal(resolvePlayerOfficeTitle(afterMpWin), 'Leader of the Opposition');
+  assert.equal(getParliamentLeadershipInfo(afterMpWin).leaderOfOppositionName, afterMpWin.playerName);
+  assert.ok(
+    (afterMpWin.chronicleArticles ?? []).some((a) =>
+      a.headline.includes('Leader of the Opposition')
+    )
+  );
+
+  // Replacing player's party leader slot automatically demotes back to Opposition MP
+  const candidate = afterMpWin.personnel.find((p) => p.alive && !p.retired)!;
+  const afterReplaced = appointNpcToPartyRole(
+    { ...afterMpWin, isPartyLeader: true },
+    'leader',
+    candidate.id
+  );
+  assert.equal(afterReplaced.office, 3);
+  assert.equal(afterReplaced.playerPartyRole, null);
+  assert.equal(afterReplaced.isPartyLeader, false);
+  assert.equal(resolvePlayerOfficeTitle(afterReplaced), 'Opposition MP');
+
+  // Losing largest opposition party seat lead also demotes back to Opposition MP; stale state sync restores it
+  const staleOppMp = {
+    ...afterMpWin,
+    office: 3 as const,
+  };
+  const syncedStale = syncPoliticalRolesAndTitles(staleOppMp);
+  assert.equal(syncedStale.office, 5);
+  assert.equal(resolvePlayerOfficeTitle(syncedStale), 'Leader of the Opposition');
+
+  const overtakenSeats = { BDP: 34, BNF: 10, BCP: 19, AP: 4, IND: 0, CUSTOM: 0 };
+  const afterOvertaken = syncPoliticalRolesAndTitles({
+    ...syncedStale,
+    stateMetrics: {
+      ...syncedStale.stateMetrics,
+      rulingPartyId: 'BDP',
+      ...syncSeatTotals(overtakenSeats, 'BDP'),
+    },
+  });
+  assert.equal(afterOvertaken.office, 3);
+  assert.equal(resolvePlayerOfficeTitle(afterOvertaken), 'Opposition MP');
+});
+
+test('45. Independent Candidate Limits, Ward Campaign Engine & Tough Primaries with Trust Penalty and Sabotage', () => {
+  // 1. Independent candidate restrictions: allowed VDC/Councillor/MP, blocked from Party Leadership, VP, President, Leader of the Opposition
+  const indBase = createInitialGameState({
+    playerName: 'Kagiso Solo',
+    countryId: 'kalahari',
+    partyId: 'IND',
+    rng: fixedRng(0.42),
+  });
+  assert.equal(checkOfficeEligibility({ ...indBase, office: 3 }).eligible, false);
+  assert.ok(
+    checkOfficeEligibility({ ...indBase, office: 3 }).reasons[0].includes('Independent')
+  );
+  assert.equal(canContestParliamentSeat({ ...indBase, office: 2 }).allowed, true);
+  assert.equal(
+    resolvePlayerOfficeTitle({
+      ...indBase,
+      office: 6,
+      isPartyLeader: true,
+      playerPartyRole: 'leader',
+    }),
+    'Independent MP'
+  );
+  const indSynced = syncPoliticalRolesAndTitles({
+    ...indBase,
+    office: 5,
+    ministry: 'finance',
+    isPartyLeader: true,
+    playerPartyRole: 'leader',
+  });
+  assert.equal(indSynced.office, 3);
+  assert.equal(indSynced.ministry, null);
+  assert.equal(indSynced.isPartyLeader, false);
+  assert.equal(launchPartyRolePrimary(indBase, 'leader', fixedRng(0.4)).ok, false);
+
+  const indPrev = createElectionPreview({ ...indBase, office: 3 }, 6, fixedRng(0.2));
+  assert.equal(indPrev.baseProbability, 0);
+  assert.ok((indPrev.eligibilityWarnings ?? []).some((w) => w.includes('Independent')));
+
+  // 2. Named local party rivals & Ward Campaign Console with diminishing returns + bank ledger outflows
+  const base = createInitialGameState({
+    playerName: 'Mpho Kgosi',
+    countryId: 'kalahari',
+    route: 'ruling',
+    partyId: 'BDP',
+    rng: fixedRng(0.42),
+  });
+  const rivals = generateLocalPartyRivals(base, fixedRng(0.3));
+  assert.ok(rivals.some((r) => r.areaKind === 'ward'));
+  assert.ok(rivals.some((r) => r.areaKind === 'village'));
+  assert.ok(rivals.some((r) => r.areaKind === 'town'));
+  assert.ok(rivals.every((r) => r.partyId !== 'BDP' && r.supportPct >= 14 && r.supportPct <= 62));
+  assert.ok(rivals.some((r) => Boolean(r.sourcePersonId)));
+
+  let campState: typeof base = {
+    ...base,
+    bankBalance: 250000,
+    homeWardTrust: 62,
+    stats: { approval: 66, integrity: 70, smarts: 68, loyalty: 70 },
+    wardCampaign: { ...base.wardCampaign!, localRivals: rivals },
+  };
+  const preview = createElectionPreview(campState, 1, fixedRng(0.2));
+  const oddsBefore = computeElectionWinOdds(campState, preview, 'honest');
+
+  const budgetRes = commitWardCampaignBudget(campState, 15000, fixedRng(0.3));
+  assert.equal(budgetRes.ok, true);
+  assert.ok(budgetRes.state.following > campState.following);
+  assert.ok(budgetRes.state.homeWardTrust > campState.homeWardTrust);
+  assert.ok(
+    budgetRes.state.bankStatement?.some(
+      (s) => s.category === 'political' && s.note.includes('Campaign Budget')
+    )
+  );
+  campState = budgetRes.state;
+
+  const carRes = deployCampaignCar(campState, 2, fixedRng(0.3));
+  assert.equal(carRes.ok, true);
+  assert.equal(carRes.state.wardCampaign?.carsDeployed, 2);
+  assert.ok(
+    carRes.state.bankStatement?.some(
+      (s) => s.category === 'political' && s.note.includes('Campaign Cars')
+    )
+  );
+  campState = carRes.state;
+
+  const flierRes = distributeCampaignFliers(campState, 'ward_blitz', fixedRng(0.3));
+  assert.equal(flierRes.ok, true);
+  assert.equal(flierRes.state.wardCampaign?.flierTier, 'ward_blitz');
+  assert.ok(
+    flierRes.state.bankStatement?.some(
+      (s) => s.category === 'political' && s.note.includes('Campaign Fliers')
+    )
+  );
+  campState = flierRes.state;
+
+  const oddsAfter = computeElectionWinOdds(campState, preview, 'honest');
+  assert.ok(oddsAfter > oddsBefore, `Expected odds boost (${oddsBefore} -> ${oddsAfter})`);
+  assert.ok(
+    campState.wardCampaign!.localRivals[0].supportPct < rivals[0].supportPct,
+    'Campaign spend should erode rival local support'
+  );
+
+  // Diminishing returns: extreme spend never guarantees 100%
+  const extremeBonus = computeCampaignEffortBonus({
+    budgetSpent: 5_000_000,
+    carSpend: 28_000,
+    carsDeployed: 8,
+    flierSpend: 200_000,
+    flierTier: 'saturation',
+    lastAreaName: 'Central Ward, Maun',
+    localRivals: rivals,
+  });
+  assert.equal(extremeBonus.diminishingReturnsActive, true);
+  assert.ok(extremeBonus.totalOddsBonus <= 26);
+  const extremeOdds = computeElectionWinOdds(
+    { ...campState, wardCampaign: { ...campState.wardCampaign!, budgetSpent: 5_000_000 } },
+    preview,
+    'honest'
+  );
+  assert.ok(extremeOdds <= 94);
+
+  // 3. Tough primaries, immediate trust penalty BEFORE vote, and sabotage after failed higher-role challenge
+  const loyalBeforeSeat = campState.stats.loyalty;
+  const eldersBeforeSeat = campState.eldersGoodwill ?? 35;
+  const launchedSeat = launchSeatPrimary({ ...campState, office: 2 }, 3, fixedRng(0.5));
+  assert.equal(launchedSeat.activeModal.type, 'primary_election');
+  assert.ok(launchedSeat.stats.loyalty < loyalBeforeSeat, 'Seat challenge must drop loyalty immediately');
+  assert.ok((launchedSeat.eldersGoodwill ?? 0) < eldersBeforeSeat, 'Seat challenge must drop elders goodwill immediately');
+  if (launchedSeat.activeModal.type === 'primary_election') {
+    assert.ok((launchedSeat.activeModal.primary.incumbentStrength ?? 0) >= 60);
+  }
+
+  // Higher-role party primary challenge -> immediate trust drop BEFORE ballot
+  const challengerBase: typeof base = {
+    ...campState,
+    office: 3,
+    playerPartyId: 'BDP',
+    playerPartyRole: 'additional_member',
+    partyMembershipYears: 8,
+    bankBalance: 600000,
+    eldersGoodwill: 70,
+    influence: 80,
+    stats: { approval: 70, integrity: 70, smarts: 70, loyalty: 88 },
+    partyMemberships: { ...campState.partyMemberships, BDP: 'member' as const },
+  };
+  const roleLaunch = launchPartyRolePrimary(challengerBase, 'leader', fixedRng(0.5));
+  assert.equal(roleLaunch.ok, true);
+  assert.ok(roleLaunch.state.stats.loyalty < challengerBase.stats.loyalty);
+  assert.equal(roleLaunch.state.activeModal.type, 'primary_election');
+
+  // Force defeat on the higher-role challenge -> activates leadership sabotage & blocks wing_endorsement tactic
+  const toughPrimary =
+    roleLaunch.state.activeModal.type === 'primary_election'
+      ? {
+          ...roleLaunch.state.activeModal.primary,
+          candidates: roleLaunch.state.activeModal.primary.candidates.map((c) =>
+            c.isPlayer ? { ...c, strength: 10 } : { ...c, strength: 98 }
+          ),
+        }
+      : null;
+  assert.ok(toughPrimary);
+  const afterLoss = resolvePrimaryBallot(roleLaunch.state, toughPrimary!, fixedRng(0.95));
+  assert.equal(afterLoss.leadershipSabotage?.active, true);
+  assert.equal(afterLoss.leadershipSabotage?.endorsementsBlocked, true);
+  assert.ok((afterLoss.leadershipSabotage?.backingPenaltyPct ?? 0) > 0);
+  assert.ok(
+    (afterLoss.chronicleArticles ?? []).some(
+      (a) => a.headline.includes('RETALIATION') || a.headline.includes('FEUD') || a.headline.includes('SABOTAGE')
+    )
+  );
+
+  // Sabotage blocks wing_endorsement tactic and drags election odds down
+  const blockedTactic = applyPrimaryTactic(
+    afterLoss,
+    { ...toughPrimary!, tacticsUsed: [] },
+    'wing_endorsement',
+    fixedRng(0.5)
+  );
+  assert.ok(blockedTactic.primary.summary.toLowerCase().includes('sabotage'));
+  const oddsWithoutSab = computeElectionWinOdds(
+    { ...afterLoss, leadershipSabotage: null },
+    preview,
+    'honest'
+  );
+  const oddsWithSab = computeElectionWinOdds(afterLoss, preview, 'honest');
+  assert.ok(oddsWithSab < oddsWithoutSab);
+
+  // Annual sabotage tick generates retaliation incident and clears when switching to Independent / another party
+  const sabTick = runAnnualSabotageTick(afterLoss, afterLoss.year + 1, fixedRng(0.2));
+  assert.ok(sabTick.extraLogs.length > 0);
+  assert.ok(sabTick.newArticles.length > 0);
+  assert.ok(sabTick.loyaltyDelta < 0);
+
+  const switchedOut = runAnnualSabotageTick(
+    { ...afterLoss, playerPartyId: 'IND' },
+    afterLoss.year + 1,
+    fixedRng(0.2)
+  );
+  assert.equal(switchedOut.leadershipSabotage, null);
+});
+
+
 
 
 

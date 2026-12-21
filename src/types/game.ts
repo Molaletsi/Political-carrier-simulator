@@ -410,6 +410,44 @@ export interface PrimaryElectionState {
   finished: boolean;
   won: boolean;
   summary: string;
+  trustPenaltyApplied?: number;
+  incumbentName?: string;
+  incumbentStrength?: number;
+}
+
+export interface LocalPartyRival {
+  id: string;
+  name: string;
+  partyId: Exclude<PartyId, 'IND' | 'CUSTOM'>;
+  areaKind: 'ward' | 'village' | 'town';
+  areaName: string;
+  supportPct: number;
+  sourcePersonId?: string;
+}
+
+export type FlierTierId = 'none' | 'basic' | 'ward_blitz' | 'saturation';
+
+export interface WardCampaignState {
+  budgetSpent: number;
+  carsDeployed: number;
+  flierTier: FlierTierId;
+  flierSpend: number;
+  carSpend: number;
+  lastAreaName: string;
+  localRivals: LocalPartyRival[];
+}
+
+export interface LeadershipSabotageState {
+  active: boolean;
+  offenderName: string;
+  offenderRoleTitle: string;
+  partyId: PartyId;
+  challengedRoleTitle: string;
+  yearsRemaining: number;
+  endorsementsBlocked: boolean;
+  backingPenaltyPct: number;
+  lastIncident: string | null;
+  startedYear: number;
 }
 
 export type ManifestoPromiseId =
@@ -1424,8 +1462,10 @@ export interface ElectionNightTallyState {
   rulingPartyId: PartyId;
   officialOppositionPartyId: PartyId;
   presidentName: string;
+  vicePresidentName?: string;
   leaderOfOppositionName: string;
   playerBecamePresident: boolean;
+  playerBecameVicePresident?: boolean;
   playerBecameOppositionLeader: boolean;
   hungParliament: boolean;
   revealedDistrictCount: number;
@@ -1684,6 +1724,8 @@ export interface GameState {
   rentArrears?: number;
   rentedHousingId?: HousingPropertyId | null;
   ownedHousingIds?: HousingPropertyId[];
+  inheritedHousingIds?: HousingPropertyId[];
+  inheritedAssetIds?: string[];
   rentedOutHousingIds?: HousingPropertyId[];
   primaryHousingId?: HousingPropertyId | null;
   officialResidence?: OfficialResidenceTier;
@@ -1700,6 +1742,8 @@ export interface GameState {
   soccerLeague?: SoccerLeagueState;
   teamSponsorships?: TeamSponsorshipRecord[];
   leagueSponsorship?: LeagueSponsorshipRecord | null;
+  wardCampaign?: WardCampaignState;
+  leadershipSabotage?: LeadershipSabotageState | null;
 }
 
 export type OfficialResidenceTier =

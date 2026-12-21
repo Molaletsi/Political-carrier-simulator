@@ -30,6 +30,11 @@ import type {
 } from '../types/game';
 import { clamp, formatMoney, makeLog, makeRumor, type Rng } from './engine';
 import {
+  isPlayerLeaderOfOpposition,
+  syncPoliticalRolesAndTitles,
+} from './partyStructures';
+import { syncOfficialResidence } from './housingSystems';
+import {
   canUseForeignBacker,
   getTierEarningCap,
   syncRivalsForTier,
@@ -166,14 +171,9 @@ export function getParliamentLeadershipInfo(state: GameState): {
     (s) => s.role === 'leader'
   );
 
-  const playerIsRulingLeader =
-    state.office === 6 ||
-    (state.playerPartyId === rulingPartyId &&
-      (state.isPartyLeader || state.playerPartyRole === 'leader'));
+  const playerIsRulingLeader = state.office === 6;
   const playerIsOppLeader =
-    state.playerPartyId === officialOppositionPartyId &&
-    state.playerPartyId !== 'IND' &&
-    (state.isPartyLeader || state.playerPartyRole === 'leader');
+    state.office >= 3 && isPlayerLeaderOfOpposition(state);
 
   return {
     totalSeats: TOTAL_PARLIAMENT_SEATS,
@@ -185,12 +185,16 @@ export function getParliamentLeadershipInfo(state: GameState): {
     hasMajority: rulingSeats >= PARLIAMENT_MAJORITY_SEATS,
     presidentName: playerIsRulingLeader
       ? state.playerName
-      : rulingLeaderSlot?.holderName ?? 'Sitting President',
+      : rulingLeaderSlot && !rulingLeaderSlot.isPlayer
+      ? rulingLeaderSlot.holderName
+      : 'Sitting President',
     officialOppositionPartyId,
     officialOppositionSeats,
     leaderOfOppositionName: playerIsOppLeader
       ? state.playerName
-      : oppLeaderSlot?.holderName ?? 'Opposition Leader',
+      : oppLeaderSlot && !oppLeaderSlot.isPlayer
+      ? oppLeaderSlot.holderName
+      : 'Leader of the Opposition',
   };
 }
 
@@ -296,58 +300,64 @@ export function switchParty(
   const lostLeadership =
     targetPartyId === 'CUSTOM' ? true : oldParty === targetPartyId ? state.isPartyLeader : false;
 
-  return {
-    ...state,
-    playerPartyId: targetPartyId,
-    route: nextRoute,
-    bankBalance: state.bankBalance + patronageCash,
-    personnel: nextPersonnel,
-    partyStructures: nextPartyStructures,
-    playerPartyRole: null,
-    isPartyLeader: lostLeadership,
-    primaryWonForOffice: null,
-    primaryBlockedOffice: null,
-    partyMemberships: nextMemberships,
-    rivals: syncRivalsForTier(
-      state.rivals,
-      targetPartyId,
-      state.office,
-      rng,
+  return syncOfficialResidence(
+    state,
+    syncPoliticalRolesAndTitles(
       {
-        homeWard: state.homeWard,
-        homeVillage: state.homeVillage,
-        ministry: state.ministry,
+        ...state,
+        playerPartyId: targetPartyId,
+        route: nextRoute,
+        bankBalance: state.bankBalance + patronageCash,
+        personnel: nextPersonnel,
+        partyStructures: nextPartyStructures,
         playerPartyRole: null,
-      }
-    ),
-    stateMetrics: {
-      ...state.stateMetrics,
-      ...seatSummary,
-      coalitionFormed: false,
-    },
-    stats: {
-      ...state.stats,
-      approval: clamp(state.stats.approval + approvalDelta),
-      integrity: clamp(state.stats.integrity + integrityDelta),
-      loyalty: clamp(isJoiningRuling ? 44 : 52),
-    },
-    unreadChronicle: (state.unreadChronicle ?? 0) + 1,
-    unreadWhatsApp: (state.unreadWhatsApp ?? 0) + 1,
-    rumors: [
-      makeRumor(state.year, exColleagueRumor, 'scandal', rng),
-      ...state.rumors,
-    ].slice(0, 24),
-    logs: [
-      makeLog(
-        state.age,
-        state.year,
-        strippedRoleTitle ? 'scandal' : 'career',
-        headline,
-        detail
-      ),
-      ...state.logs,
-    ].slice(0, 80),
-  };
+        isPartyLeader: lostLeadership,
+        primaryWonForOffice: null,
+        primaryBlockedOffice: null,
+        partyMemberships: nextMemberships,
+        rivals: syncRivalsForTier(
+          state.rivals,
+          targetPartyId,
+          state.office,
+          rng,
+          {
+            homeWard: state.homeWard,
+            homeVillage: state.homeVillage,
+            ministry: state.ministry,
+            playerPartyRole: null,
+          }
+        ),
+        stateMetrics: {
+          ...state.stateMetrics,
+          ...seatSummary,
+          coalitionFormed: false,
+        },
+        stats: {
+          ...state.stats,
+          approval: clamp(state.stats.approval + approvalDelta),
+          integrity: clamp(state.stats.integrity + integrityDelta),
+          loyalty: clamp(isJoiningRuling ? 44 : 52),
+        },
+        unreadChronicle: (state.unreadChronicle ?? 0) + 1,
+        unreadWhatsApp: (state.unreadWhatsApp ?? 0) + 1,
+        rumors: [
+          makeRumor(state.year, exColleagueRumor, 'scandal', rng),
+          ...state.rumors,
+        ].slice(0, 24),
+        logs: [
+          makeLog(
+            state.age,
+            state.year,
+            strippedRoleTitle ? 'scandal' : 'career',
+            headline,
+            detail
+          ),
+          ...state.logs,
+        ].slice(0, 80),
+      },
+      rng
+    )
+  );
 }
 
 export function openCoalitionModal(state: GameState): GameState {
@@ -492,36 +502,39 @@ export function resolveCoalitionDeal(
     newRulingSeats = Math.max(16, TOTAL_PARLIAMENT_SEATS - newOppSeats - m.independentSeats);
   }
 
-  return {
-    ...state,
-    actionPoints: Math.max(0, state.actionPoints - 1),
-    bankBalance: state.bankBalance - cost,
-    activeModal: { type: 'none' },
-    stateMetrics: {
-      ...m,
-      partySeats: normalizePartySeats(seats),
-      rulingSeats: newRulingSeats,
-      oppositionSeats: newOppSeats,
-      coalitionFormed: true,
-      partyUnity: clamp(m.partyUnity - 4),
-      oppositionTrust: clamp(m.oppositionTrust + 10),
-    },
-    stats: {
-      ...state.stats,
-      loyalty: clamp(state.stats.loyalty + 8),
-      approval: clamp(state.stats.approval + 4),
-    },
-    logs: [
-      makeLog(
-        state.age,
-        state.year,
-        'victory',
-        `Signed Coalition Pact with ${opt.partnerName}`,
-        `${opt.conditionText}. Coalition secured (+${opt.seatsAdded} allied seats, ${formatMoney(cost)} spent).`
-      ),
-      ...state.logs,
-    ],
-  };
+  return syncOfficialResidence(
+    state,
+    syncPoliticalRolesAndTitles({
+      ...state,
+      actionPoints: Math.max(0, state.actionPoints - 1),
+      bankBalance: state.bankBalance - cost,
+      activeModal: { type: 'none' },
+      stateMetrics: {
+        ...m,
+        partySeats: normalizePartySeats(seats),
+        rulingSeats: newRulingSeats,
+        oppositionSeats: newOppSeats,
+        coalitionFormed: true,
+        partyUnity: clamp(m.partyUnity - 4),
+        oppositionTrust: clamp(m.oppositionTrust + 10),
+      },
+      stats: {
+        ...state.stats,
+        loyalty: clamp(state.stats.loyalty + 8),
+        approval: clamp(state.stats.approval + 4),
+      },
+      logs: [
+        makeLog(
+          state.age,
+          state.year,
+          'victory',
+          `Signed Coalition Pact with ${opt.partnerName}`,
+          `${opt.conditionText}. Coalition secured (+${opt.seatsAdded} allied seats, ${formatMoney(cost)} spent).`
+        ),
+        ...state.logs,
+      ],
+    })
+  );
 }
 
 // --- NATIONAL BUDGET ALLOCATION SLIDERS & HEMICYCLE VOTE ---
@@ -929,49 +942,57 @@ export function registerBreakawayParty(
     return p;
   });
 
-  return {
-    ...state,
-    bankBalance: state.bankBalance - check.fee,
-    playerPartyId: 'CUSTOM',
-    route: 'opposition',
-    customParty,
-    isPartyLeader: true,
-    formerPartyId: oldParty,
-    formerPartyWarYears: 3,
-    personnel: nextPersonnel,
-    rivals: syncRivalsForTier(state.rivals, 'CUSTOM', state.office, rng),
-    activeModal: { type: 'none' },
-    stateMetrics: {
-      ...state.stateMetrics,
-      ...synced,
-      coalitionFormed: false,
-      rulingApproval: clamp(state.stateMetrics.rulingApproval - 6),
-    },
-    stats: {
-      ...state.stats,
-      approval: clamp(state.stats.approval + 8),
-      loyalty: clamp(78),
-    },
-    rumors: [
-      makeRumor(
-        state.year,
-        `EARTHQUAKE SPLIT: ${state.playerName} registered ${cleanName} (${cleanShort})—old party declares all-out war!`,
-        'positive',
-        rng
-      ),
-      ...state.rumors,
-    ].slice(0, 24),
-    logs: [
-      makeLog(
-        state.age,
-        state.year,
-        'victory',
-        `Registered Breakaway Party: ${cleanName} (${cleanShort})`,
-        `Paid ${formatMoney(check.fee)} fee. Poached ${poachedSeats} MPs & loyalists. Warning: ${getPartyShort(oldParty, null)} launched a 3-year smear & tax audit war!`
-      ),
-      ...state.logs,
-    ],
-  };
+  return syncOfficialResidence(
+    state,
+    syncPoliticalRolesAndTitles(
+      {
+        ...state,
+        bankBalance: state.bankBalance - check.fee,
+        playerPartyId: 'CUSTOM',
+        route: 'opposition',
+        ministry: null,
+        customParty,
+        isPartyLeader: true,
+        playerPartyRole: 'leader',
+        formerPartyId: oldParty,
+        formerPartyWarYears: 3,
+        personnel: nextPersonnel,
+        rivals: syncRivalsForTier(state.rivals, 'CUSTOM', state.office, rng),
+        activeModal: { type: 'none' },
+        stateMetrics: {
+          ...state.stateMetrics,
+          ...synced,
+          coalitionFormed: false,
+          rulingApproval: clamp(state.stateMetrics.rulingApproval - 6),
+        },
+        stats: {
+          ...state.stats,
+          approval: clamp(state.stats.approval + 8),
+          loyalty: clamp(78),
+        },
+        rumors: [
+          makeRumor(
+            state.year,
+            `EARTHQUAKE SPLIT: ${state.playerName} registered ${cleanName} (${cleanShort})—old party declares all-out war!`,
+            'positive',
+            rng
+          ),
+          ...state.rumors,
+        ].slice(0, 24),
+        logs: [
+          makeLog(
+            state.age,
+            state.year,
+            'victory',
+            `Registered Breakaway Party: ${cleanName} (${cleanShort})`,
+            `Paid ${formatMoney(check.fee)} fee. Poached ${poachedSeats} MPs & loyalists. Warning: ${getPartyShort(oldParty, null)} launched a 3-year smear & tax audit war!`
+          ),
+          ...state.logs,
+        ],
+      },
+      rng
+    )
+  );
 }
 
 // --- REBEL GROUP / INSURGENCY HQ ---
@@ -1148,45 +1169,52 @@ export function performRebelOp(
     seats[state.stateMetrics.rulingPartyId] = 11;
     const synced = syncSeatTotals(seats, takePid);
 
-    return {
-      ...state,
-      office: 6,
-      highestOffice: 6,
-      route: 'ruling',
-      playerPartyId: takePid,
-      isPartyLeader: true,
-      treasonWarrantActive: false,
-      activeModal: { type: 'none' },
-      rebel: { ...r, active: false },
-      stateMetrics: {
-        ...state.stateMetrics,
-        rulingPartyId: takePid,
-        ...synced,
-        gdp: Number(Math.max(10, state.stateMetrics.gdp * 0.86).toFixed(1)),
-        inflationRate: Number(
-          Math.min(45, state.stateMetrics.inflationRate + 8.5).toFixed(1)
-        ),
-        sanctionsActive: true,
-        rulingApproval: 34,
-        militaryStrength: clamp(state.stateMetrics.militaryStrength - 18),
-      },
-      stats: {
-        ...state.stats,
-        approval: 38,
-        loyalty: 48,
-        integrity: clamp(state.stats.integrity - 18),
-      },
-      logs: [
-        makeLog(
-          state.age,
-          state.year,
-          'crisis',
-          'ARMED REVOLUTION SUCCEEDED — Seized Presidential Palace!',
-          'Insurgent columns captured State House. Economy battered (-14% GDP, +8.5% Inflation, International Sanctions!).'
-        ),
-        ...state.logs,
-      ],
-    };
+    return syncOfficialResidence(
+      state,
+      syncPoliticalRolesAndTitles(
+        {
+          ...state,
+          office: 6,
+          highestOffice: 6,
+          route: 'ruling',
+          playerPartyId: takePid,
+          isPartyLeader: true,
+          playerPartyRole: 'leader',
+          treasonWarrantActive: false,
+          activeModal: { type: 'none' },
+          rebel: { ...r, active: false },
+          stateMetrics: {
+            ...state.stateMetrics,
+            rulingPartyId: takePid,
+            ...synced,
+            gdp: Number(Math.max(10, state.stateMetrics.gdp * 0.86).toFixed(1)),
+            inflationRate: Number(
+              Math.min(45, state.stateMetrics.inflationRate + 8.5).toFixed(1)
+            ),
+            sanctionsActive: true,
+            rulingApproval: 34,
+            militaryStrength: clamp(state.stateMetrics.militaryStrength - 18),
+          },
+          stats: {
+            ...state.stats,
+            approval: 38,
+            loyalty: 48,
+            integrity: clamp(state.stats.integrity - 18),
+          },
+          logs: [
+            makeLog(
+              state.age,
+              state.year,
+              'crisis',
+              'ARMED REVOLUTION SUCCEEDED — Seized Presidential Palace!',
+              'Insurgent columns captured State House. Economy battered (-14% GDP, +8.5% Inflation, International Sanctions!).'
+            ),
+            ...state.logs,
+          ],
+        },
+        rng
+      )
+    );
   }
 
   // Failed Armed Takeover: 65% fatal execution, 35% stripped life sentence/exile

@@ -1,6 +1,6 @@
 import React from 'react';
 import { OFFICES } from '../game/constants';
-import { formatMoney, getOfficeTitle, getPartyShort } from '../game/engine';
+import { formatMoney, getPartyShort, resolvePlayerOfficeTitle } from '../game/engine';
 import type { GameState } from '../types/game';
 import { Flame, Lock, MapPin, Save } from 'lucide-react';
 import { CharacterPortrait, PartyEmblemIcon } from './GameArtwork';
@@ -11,7 +11,7 @@ interface HeaderHUDProps {
 }
 
 export const HeaderHUD: React.FC<HeaderHUDProps> = ({ state, onOpenSaveMenu }) => {
-  const officeTitle = getOfficeTitle(state.office, state.route);
+  const officeTitle = resolvePlayerOfficeTitle(state);
   const partyShort = getPartyShort(state.playerPartyId, state.customParty);
   const minTerm = OFFICES[state.office].minTermYears;
 

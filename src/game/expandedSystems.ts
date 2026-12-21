@@ -20,7 +20,8 @@ import type {
   RumorItem,
 } from '../types/game';
 import { applyForJob, isActiveInPolitics } from './realismSystems';
-import { clamp, formatMoney, getOfficeTitle, makeLog, makeRumor, pickRandom, type Rng } from './engine';
+import { clamp, formatMoney, makeLog, makeRumor, pickRandom, type Rng } from './engine';
+import { resolvePlayerOfficeTitle, syncPoliticalRolesAndTitles } from './partyStructures';
 import { syncSeatTotals } from './hardcoreSystems';
 import { syncOfficialResidence } from './housingSystems';
 
@@ -401,7 +402,7 @@ export function resignFromPolitics(
     return pendingJobId ? applyForJob(returned, pendingJobId) : returned;
   }
 
-  const oldOfficeTitle = getOfficeTitle(state.office, state.route);
+  const oldOfficeTitle = resolvePlayerOfficeTitle(state);
   const wasPresident = state.office === 6;
   const unsealedCount = wasPresident ? state.sealedIndictments : 0;
 
@@ -450,7 +451,7 @@ export function resignFromPolitics(
     );
   }
 
-  let nextState: GameState = {
+  let nextState: GameState = syncPoliticalRolesAndTitles({
     ...state,
     office: 0,
     ministry: null,
@@ -472,7 +473,7 @@ export function resignFromPolitics(
     unreadWhatsApp: (state.unreadWhatsApp ?? 0) + extraRumors.length,
     logs: [...extraLogs, ...state.logs].slice(0, 80),
     rumors: [...extraRumors, ...state.rumors].slice(0, 24),
-  };
+  });
 
   if (pendingJobId && nextState.inPrisonYears === 0) {
     nextState = applyForJob({ ...nextState, actionPoints: Math.max(1, nextState.actionPoints) }, pendingJobId);

@@ -47,12 +47,13 @@ import {
   createInitialRivalTycoons,
   createInitialSoccerLeague,
   bribeChronicleEditor,
-  createPrimaryElection,
+  ensureWardCampaignState,
   generateCandidatesForCompany,
   generateInitialChronicle,
   generateInitialPeople,
   generateMemberTreasuryRequests,
   getActiveTenders,
+  launchSeatPrimary,
   shouldTriggerPrimary,
   designateHeir,
   donateToHomeVillage,
@@ -105,6 +106,7 @@ import {
   resolveNoConfidenceMotion,
   resolveOppositionArrest,
   resolveParliamentaryVote,
+  resolvePlayerOfficeTitle,
   resolvePlotRumour,
   resolvePressConference,
   resolveSovereignDefault,
@@ -118,6 +120,8 @@ import {
   submitNationalBudget,
   switchParty,
   switchRoute,
+  syncOfficialResidence,
+  syncPoliticalRolesAndTitles,
   syncRivalsForTier,
   syncSeatTotals,
   toggleStateGuardBeefUp,
@@ -156,7 +160,7 @@ function loadSavedState(): GameState | null {
       Array.isArray(parsed.rivals) &&
       Array.isArray(parsed.dutiesDoneThisYear)
     ) {
-      return {
+      const hydrated: GameState = {
         ...parsed,
         nextPrimaryYear: typeof parsed.nextPrimaryYear === 'number' ? parsed.nextPrimaryYear : parsed.year + 4,
         nextGeneralElectionYear: typeof parsed.nextGeneralElectionYear === 'number' ? parsed.nextGeneralElectionYear : parsed.year + 8,
@@ -183,6 +187,8 @@ function loadSavedState(): GameState | null {
         rentArrears: typeof parsed.rentArrears === 'number' ? parsed.rentArrears : 0,
         rentedHousingId: parsed.rentedHousingId ?? null,
         ownedHousingIds: Array.isArray(parsed.ownedHousingIds) ? parsed.ownedHousingIds : [],
+        inheritedHousingIds: Array.isArray(parsed.inheritedHousingIds) ? parsed.inheritedHousingIds : [],
+        inheritedAssetIds: Array.isArray(parsed.inheritedAssetIds) ? parsed.inheritedAssetIds : [],
         rentedOutHousingIds: Array.isArray(parsed.rentedOutHousingIds) ? parsed.rentedOutHousingIds : [],
         primaryHousingId: parsed.primaryHousingId ?? null,
         officialResidence: parsed.officialResidence ?? 'none',
@@ -387,6 +393,17 @@ function loadSavedState(): GameState | null {
           annualUpkeep: parsed.rebel.annualUpkeep ?? 0,
         },
       };
+      const hydratedWithCampaign: GameState = {
+        ...hydrated,
+        wardCampaign: parsed.wardCampaign,
+        leadershipSabotage: parsed.leadershipSabotage ?? null,
+      };
+      const syncedHydrated = syncPoliticalRolesAndTitles(hydratedWithCampaign);
+      const ensured = {
+        ...syncedHydrated,
+        wardCampaign: ensureWardCampaignState(syncedHydrated),
+      };
+      return syncOfficialResidence(hydrated, ensured);
     }
   } catch {
     // Ignore corrupted or incompatible storage
@@ -487,6 +504,14 @@ export default function App() {
   const handleRunForOffice = (targetOffice: OfficeId) => {
     if (!gameState) return;
     const officeTitle = getOfficeTitle(targetOffice, gameState.route);
+    if (targetOffice > 3) {
+      setBlockedRunAlert({
+        title: `${officeTitle} Cannot Be Contested by Direct Ballot`,
+        message:
+          'Only VDC Member, Councillor, and MP are elected via direct citizen vote. Cabinet Minister is earned via MP lobbying, Vice President & Leader of the Opposition come from Party/Parliament hierarchy, and President requires winning the General Election as Party President / Leader.',
+      });
+      return;
+    }
     if (gameState.job === null && targetOffice >= 3) {
       const mpGate = canContestParliamentSeat(gameState);
       if (!mpGate.allowed) {
@@ -563,13 +588,7 @@ export default function App() {
           playerPartyRole: prev.playerPartyRole,
         });
         const refreshed = { ...prev, enteredPolitics: true, rivals: syncedRivals };
-        return {
-          ...refreshed,
-          activeModal: {
-            type: 'primary_election',
-            primary: createPrimaryElection(refreshed, targetOffice),
-          },
-        };
+        return launchSeatPrimary(refreshed, targetOffice);
       }
       const syncedRivals = syncRivalsForTier(prev.rivals, prev.playerPartyId, targetOffice, Math.random, {
         homeWard: prev.homeWard,
@@ -638,7 +657,7 @@ export default function App() {
           pendingJobId: '',
           officeTitle:
             prev.office >= 1
-              ? getOfficeTitle(prev.office, prev.route)
+              ? resolvePlayerOfficeTitle(prev)
               : 'Active Politics',
         },
       };
@@ -677,7 +696,7 @@ export default function App() {
           activeModal: {
             type: 'resign_from_politics',
             pendingJobId: jobId,
-            officeTitle: getOfficeTitle(prev.office, prev.route),
+            officeTitle: resolvePlayerOfficeTitle(prev),
           },
         };
       }
@@ -1315,17 +1334,11 @@ export default function App() {
                           if (!prev || prev.activeModal.type !== 'resign_to_run') return prev;
                           const targetOffice = prev.activeModal.targetOffice;
                           const resigned = { ...resignFromJob(prev), enteredPolitics: true };
-                          if (targetOffice === 0) {
+                          if (targetOffice === 0 || targetOffice > 3) {
                             return { ...resigned, activeModal: { type: 'none' } };
                           }
                           if (shouldTriggerPrimary(resigned, targetOffice)) {
-                            return {
-                              ...resigned,
-                              activeModal: {
-                                type: 'primary_election',
-                                primary: createPrimaryElection(resigned, targetOffice),
-                              },
-                            };
+                            return launchSeatPrimary(resigned, targetOffice);
                           }
                           const preview = createElectionPreview(resigned, targetOffice);
                           return {

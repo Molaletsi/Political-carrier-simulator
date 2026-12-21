@@ -26,8 +26,10 @@ import {
   getPoachCost,
   getRequiredDutiesTarget,
   isActiveInPolitics,
+  isPlayerLeaderOfOpposition,
   lobbyForCabinetMinistry,
   performDisOperation,
+  resolvePlayerOfficeTitle,
 } from '../game/engine';
 import type { SecurityActionId } from './StateTab';
 import type {
@@ -223,6 +225,48 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
       {/* SUBTAB 1: POLITICAL CAREER LADDER, TERM, PRIMARY STATUS & RESIGN */}
       {activeSubTab === 'ladder' && inPolitics && (
         <div className="space-y-3">
+          {state.playerPartyId === 'IND' && (
+            <div className="flex items-start gap-2 rounded-2xl border-2 border-[#EAB308] bg-amber-50 p-3 text-[11px] font-bold text-[#92400E]">
+              <Lock className="h-4 w-4 shrink-0 mt-0.5 text-[#B45309]" />
+              <div>
+                <div className="font-extrabold uppercase text-[#1E293B]">
+                  Independent Candidate Ballot Limits
+                </div>
+                <p className="mt-0.5 font-semibold text-[#92400E]">
+                  Independent candidates may only contest <strong>VDC Member</strong>,{' '}
+                  <strong>Ward Councillor</strong>, and <strong>MP</strong>.{' '}
+                  <strong>Party Leadership</strong>, <strong>Vice President</strong>,{' '}
+                  <strong>President</strong>, and <strong>Leader of the Opposition</strong>{' '}
+                  require a registered political party.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {state.leadershipSabotage?.active &&
+            state.leadershipSabotage.partyId === state.playerPartyId && (
+              <div className="flex items-start gap-2 rounded-2xl border-2 border-rose-300 bg-rose-50 p-3 text-[11px] text-rose-800">
+                <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5 text-rose-600" />
+                <div>
+                  <div className="font-extrabold uppercase text-rose-900">
+                    Leadership Sabotage Active ({state.leadershipSabotage.yearsRemaining} yr left)
+                  </div>
+                  <p className="mt-0.5 font-semibold">
+                    {state.leadershipSabotage.offenderName} is retaliating after your failed{' '}
+                    <strong>{state.leadershipSabotage.challengedRoleTitle}</strong> bid — endorsements blocked and backing slashed by{' '}
+                    <span className="font-mono-tabular">
+                      -{state.leadershipSabotage.backingPenaltyPct}%
+                    </span>.
+                  </p>
+                  {state.leadershipSabotage.lastIncident && (
+                    <p className="mt-1 text-[10px] font-bold text-rose-700">
+                      Latest: {state.leadershipSabotage.lastIncident}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+
           {/* Primary / Election Status & Term Countdown */}
           <section className="rounded-2xl border-2 border-[#EAB308] bg-white p-3 shadow-xs space-y-2">
             <div className="flex items-center justify-between gap-2">
@@ -231,7 +275,7 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
                   Political Career Status
                 </div>
                 <div className="text-xs font-extrabold text-[#1E293B]">
-                  {getOfficeTitle(state.office, state.route)} · {getPartyShort(state.playerPartyId, state.customParty)}
+                  {resolvePlayerOfficeTitle(state)} · {getPartyShort(state.playerPartyId, state.customParty)}
                 </div>
               </div>
               <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-mono-tabular text-[10px] font-extrabold text-[#15803D]">
@@ -344,7 +388,7 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
               <div className="flex items-center gap-1.5 min-w-0">
                 <ClipboardCheck className="h-4 w-4 shrink-0 text-[#15803D]" />
                 <h2 className="truncate text-xs font-extrabold text-[#15803D] uppercase">
-                  Yearly Office Duties ({getOfficeTitle(state.office, state.route)})
+                  Yearly Office Duties ({resolvePlayerOfficeTitle(state)})
                 </h2>
               </div>
               <span
@@ -589,10 +633,14 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
             <div className="space-y-2">
               {([1, 2, 3, 4, 5, 6] as OfficeId[]).map((officeId) => {
                 const spec = OFFICES[officeId];
-                const title = getOfficeTitle(officeId, state.route);
+                const title =
+                  officeId === state.office
+                    ? resolvePlayerOfficeTitle(state)
+                    : getOfficeTitle(officeId, state.route);
                 const isCurrent = state.office === officeId;
                 const isPassed = state.office > officeId;
                 const isNext = state.office + 1 === officeId;
+                const isDirectBallotTier = officeId <= 3;
 
                 return (
                   <div
@@ -600,7 +648,7 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
                     className={`rounded-2xl border p-3 shadow-xs ${
                       isCurrent
                         ? 'border-[#15803D] bg-emerald-50'
-                        : isNext
+                        : isNext && isDirectBallotTier
                         ? 'border-[#EAB308] bg-white shadow-sm'
                         : 'border-slate-200 bg-white/85 opacity-85'
                     }`}
@@ -629,20 +677,24 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
                             <span>Salary {formatMoney(spec.salary)}/yr</span>
                             <span>· Age {spec.minAge}+</span>
                             <span>· Term {spec.minTermYears}y</span>
-                            <span>· Appr {spec.minApproval}%</span>
-                            <span>· Ward {spec.minWardTrust}%</span>
-                            <span>· Back {spec.minBacking}%</span>
-                            <span>· Infl {spec.minInfluence}</span>
-                            <span>· Fol {spec.minFollowing.toLocaleString('en-US')}</span>
-                            <span>· Deliv {spec.minDeliveries}</span>
-                            <span className="font-bold text-[#1E293B]">
-                              · Cost {formatMoney(spec.minCost)}
-                            </span>
+                            {isDirectBallotTier && (
+                              <>
+                                <span>· Appr {spec.minApproval}%</span>
+                                <span>· Ward {spec.minWardTrust}%</span>
+                                <span>· Back {spec.minBacking}%</span>
+                                <span>· Infl {spec.minInfluence}</span>
+                                <span>· Fol {spec.minFollowing.toLocaleString('en-US')}</span>
+                                <span>· Deliv {spec.minDeliveries}</span>
+                                <span className="font-bold text-[#1E293B]">
+                                  · Cost {formatMoney(spec.minCost)}
+                                </span>
+                              </>
+                            )}
                           </div>
                         </div>
                       </div>
 
-                      {officeId > state.office && (
+                      {officeId > state.office && isDirectBallotTier && (
                         <button
                           type="button"
                           disabled={state.inPrisonYears > 0 || state.treasonWarrantActive}
@@ -658,6 +710,24 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
                         </button>
                       )}
 
+                      {officeId > state.office && !isDirectBallotTier && (
+                        <span className="shrink-0 rounded-xl border border-slate-300 bg-slate-100 px-2 py-1 text-right text-[9.5px] font-extrabold text-slate-700">
+                          {state.playerPartyId === 'IND'
+                            ? 'Requires Party'
+                            : officeId === 4
+                            ? state.route === 'ruling'
+                              ? 'Cabinet Lobby'
+                              : 'Party Appointment'
+                            : officeId === 5
+                            ? state.route === 'ruling'
+                              ? 'Party VP + Gen Win'
+                              : state.office >= 3 && isPlayerLeaderOfOpposition(state)
+                              ? 'Majority Opp Leader'
+                              : 'Party / Opp Role'
+                            : 'Party Leader + Gen Win'}
+                        </span>
+                      )}
+
                       {isPassed && (
                         <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold text-[#15803D]">
                           Held
@@ -665,14 +735,29 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
                       )}
                     </div>
 
-                    {isNext && !eligibility.eligible && (
+                    {isNext && isDirectBallotTier && !eligibility.eligible && (
                       <p className="mt-2 rounded-lg bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700">
                         Needs (or Test Waters at brutal odds): {eligibility.reasons.join(' · ')}
                       </p>
                     )}
-                    {officeId > state.office + 1 && (
+                    {isDirectBallotTier && officeId > state.office + 1 && (
                       <p className="mt-1.5 text-[10px] font-semibold text-amber-800">
                         Skipping ahead risks massive cash loss &amp; debt — grants +6 Name Recognition on defeat.
+                      </p>
+                    )}
+                    {officeId === 4 && officeId > state.office && (
+                      <p className="mt-1.5 text-[10px] font-semibold text-slate-600">
+                        No direct ballot — win an MP seat first, then lobby State House for a Cabinet Ministry.
+                      </p>
+                    )}
+                    {officeId === 5 && officeId > state.office && (
+                      <p className="mt-1.5 text-[10px] font-semibold text-slate-600">
+                        Party-derived — win the General Election while holding Party Vice President, or hold an MP seat as Leader of the largest opposition party.
+                      </p>
+                    )}
+                    {officeId === 6 && officeId > state.office && (
+                      <p className="mt-1.5 text-[10px] font-semibold text-slate-600">
+                        Party-derived — cannot be won via standalone vote. Become Party President / Leader and win a National General Election majority.
                       </p>
                     )}
                   </div>
@@ -754,7 +839,7 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
                   Draft Election Team &amp; Poach Sitting MPs
                 </h2>
                 <p className="text-[10px] text-slate-600">
-                  Recruit loyal operatives (+2.5% odds each) or poach sitting MPs from rival parties. Reaching {PARLIAMENT_MAJORITY_SEATS} seats as party leader/custom founder auto-wins the Presidency!
+                  Recruit loyal operatives (+2.5% odds each) or poach sitting MPs from rival parties. Reaching {PARLIAMENT_MAJORITY_SEATS} seats as Party President / Leader or custom founder commands a Parliamentary majority and wins the Presidency!
                 </p>
               </div>
               <span className="shrink-0 rounded-lg bg-amber-100 px-2 py-0.5 font-mono-tabular text-[10px] font-extrabold text-amber-900">

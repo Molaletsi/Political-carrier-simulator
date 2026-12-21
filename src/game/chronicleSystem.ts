@@ -283,7 +283,8 @@ export function rollPlayerLeak(
 ): { leaked: boolean; finalChance: number; suppressedBy?: string } {
   const pressTies = state.pressTies ?? 20;
   const editorBribed = (state.editorBribedYears ?? 0) > 0;
-  const stateHouseMedia = state.office >= 5;
+  const stateHouseMedia =
+    state.office === 6 || (state.office === 5 && state.route === 'ruling');
 
   let modifier = 1.0;
   let suppressedBy: string | undefined;
@@ -371,12 +372,17 @@ export function isChronicleWorthyHeadline(
     h.includes('tabloid') ||
     h.includes('muti scandal') ||
     h.includes('president') ||
+    h.includes('vice president') ||
     h.includes('general election') ||
     h.includes('leader of the opposition') ||
     h.includes('cabinet') ||
     h.includes('appointed minister') ||
     h.includes('survived coup') ||
     h.includes('coup') ||
+    h.includes('sabotage') ||
+    h.includes('retaliation') ||
+    h.includes('leadership feud') ||
+    h.includes('expulsion warning') ||
     h.includes('crossed the floor');
 
   if (!isMajorOverride && routinePatterns.some((p) => h.includes(p))) {
@@ -386,6 +392,7 @@ export function isChronicleWorthyHeadline(
   // Historic constitutional milestones (always publish)
   if (
     h.includes('sworn in as president') ||
+    h.includes('sworn in as vice president') ||
     h.includes('became president') ||
     h.includes('won general election') ||
     h.includes('leader of the opposition') ||
@@ -397,6 +404,16 @@ export function isChronicleWorthyHeadline(
     h.includes('impeach')
   ) {
     return { worthy: true, section: 'milestone', kicker: 'Historic Edition', alwaysPublish: true };
+  }
+
+  // Leadership retaliation & sabotage (always publish)
+  if (
+    h.includes('sabotage') ||
+    h.includes('expulsion warning') ||
+    h.includes('leadership feud') ||
+    h.includes('leaked brief')
+  ) {
+    return { worthy: true, section: 'scandal', kicker: 'Party Crisis', alwaysPublish: true };
   }
 
   // Investigations & lawsuits

@@ -18,6 +18,7 @@ import type {
 } from '../types/game';
 import { syncSeatTotals } from './hardcoreSystems';
 import { syncRivalsForTier } from './rebalanceSystems';
+import { syncPoliticalRolesAndTitles } from './partyStructures';
 import { clamp, formatMoney, makeLog, makeRumor, type Rng } from './engine';
 import {
   getWorkContactPoliticalBonus,
@@ -228,58 +229,61 @@ export function lobbyForCabinetMinistry(
     };
   }
 
-  return {
-    ...state,
-    actionPoints: state.actionPoints - 1,
-    bankBalance: state.bankBalance - check.cost,
-    office: 4,
-    highestOffice: Math.max(state.highestOffice, 4) as GameState['highestOffice'],
-    yearsInCurrentOffice: 0,
-    dutiesDoneThisYear: [],
-    ministry,
-    ministerQualified: check.qualified,
-    ministryWorkDoneThisYear: false,
-    influence: clamp(state.influence + 7),
-    following: state.following + 9000,
-    rivals: syncRivalsForTier(
-      state.rivals,
-      state.playerPartyId,
-      4,
-      rng,
-      {
-        homeWard: state.homeWard,
-        homeVillage: state.homeVillage,
-        ministry,
-        playerPartyRole: state.playerPartyRole,
-      }
-    ),
-    stats: {
-      ...state.stats,
-      approval: clamp(state.stats.approval + 6),
-      loyalty: clamp(state.stats.loyalty + 4),
+  return syncPoliticalRolesAndTitles(
+    {
+      ...state,
+      actionPoints: state.actionPoints - 1,
+      bankBalance: state.bankBalance - check.cost,
+      office: 4,
+      highestOffice: Math.max(state.highestOffice, 4) as GameState['highestOffice'],
+      yearsInCurrentOffice: 0,
+      dutiesDoneThisYear: [],
+      ministry,
+      ministerQualified: check.qualified,
+      ministryWorkDoneThisYear: false,
+      influence: clamp(state.influence + 7),
+      following: state.following + 9000,
+      rivals: syncRivalsForTier(
+        state.rivals,
+        state.playerPartyId,
+        4,
+        rng,
+        {
+          homeWard: state.homeWard,
+          homeVillage: state.homeVillage,
+          ministry,
+          playerPartyRole: state.playerPartyRole,
+        }
+      ),
+      stats: {
+        ...state.stats,
+        approval: clamp(state.stats.approval + 6),
+        loyalty: clamp(state.stats.loyalty + 4),
+      },
+      rumors: [
+        makeRumor(
+          state.year,
+          `CABINET RESHUFFLE: MP ${state.playerName} sworn in as Minister of ${portfolioName}${check.qualified ? ' (merit appointment)!' : '!'}`,
+          'positive',
+          rng
+        ),
+        ...state.rumors,
+      ].slice(0, 24),
+      logs: [
+        makeLog(
+          state.age,
+          state.year,
+          'victory',
+          `Appointed Cabinet Minister: ${portfolioName}!`,
+          check.qualified
+            ? `Your matching qualifications convinced the President to elevate you to Cabinet (${check.chancePct}% odds).`
+            : `Swept into ${portfolioName} through loyalty lobbying (${check.chancePct}% odds) — deliver fast to avoid scrutiny!`
+        ),
+        ...state.logs,
+      ].slice(0, 80),
     },
-    rumors: [
-      makeRumor(
-        state.year,
-        `CABINET RESHUFFLE: MP ${state.playerName} sworn in as Minister of ${portfolioName}${check.qualified ? ' (merit appointment)!' : '!'}`,
-        'positive',
-        rng
-      ),
-      ...state.rumors,
-    ].slice(0, 24),
-    logs: [
-      makeLog(
-        state.age,
-        state.year,
-        'victory',
-        `Appointed Cabinet Minister: ${portfolioName}!`,
-        check.qualified
-          ? `Your matching qualifications convinced the President to elevate you to Cabinet (${check.chancePct}% odds).`
-          : `Swept into ${portfolioName} through loyalty lobbying (${check.chancePct}% odds) — deliver fast to avoid scrutiny!`
-      ),
-      ...state.logs,
-    ].slice(0, 80),
-  };
+    rng
+  );
 }
 
 export function resignFromJob(state: GameState): GameState {
@@ -782,61 +786,68 @@ export function poachMpForParty(
   const rulingId = hitMajority ? targetPartyId : state.stateMetrics.rulingPartyId;
   const synced = syncSeatTotals(nextSeats, rulingId);
 
-  return {
-    ...state,
-    actionPoints: state.actionPoints - 1,
-    bankBalance: state.bankBalance - cost,
-    influence: clamp(state.influence + 5),
-    following: state.following + 1400,
-    office: hitMajority ? 6 : state.office,
-    highestOffice: hitMajority ? 6 : state.highestOffice,
-    route: hitMajority ? 'ruling' : state.route,
-    isPartyLeader: hitMajority ? true : state.isPartyLeader,
-    draftedTeamIds: state.draftedTeamIds.includes(targetNpcId)
-      ? state.draftedTeamIds
-      : [...state.draftedTeamIds, targetNpcId],
-    personnel: state.personnel.map((n) =>
-      n.id === targetNpcId
-        ? {
-            ...n,
-            partyId: targetPartyId,
-            loyalty: clamp(n.loyalty + 24),
-            isFriend: true,
-            mood: 'Loyal' as const,
-          }
-        : n
-    ),
-    stateMetrics: {
-      ...state.stateMetrics,
-      rulingPartyId: rulingId,
-      ...synced,
-    },
-    rumors: [
-      makeRumor(
-        state.year,
-        hitMajority
-          ? `HISTORIC FLOOR CROSSING: ${target.name} gave ${state.playerName}'s party ${PARLIAMENT_MAJORITY_SEATS} seats — AUTOMATIC PRESIDENCY!`
-          : `FLOOR CROSSING: Veteran MP ${target.name} defected from ${oldParty} to ${targetPartyId}!`,
-        'positive',
-        rng
-      ),
-      ...state.rumors,
-    ].slice(0, 24),
-    logs: [
-      makeLog(
-        state.age,
-        state.year,
-        'victory',
-        hitMajority
-          ? `MAJORITY REACHED — Sworn In as President!`
-          : `Poached Sitting MP ${target.name} (${oldParty} → ${targetPartyId})`,
-        hitMajority
-          ? `High-roller defection of ${target.name} pushed your party past ${PARLIAMENT_MAJORITY_SEATS} seats. You claimed the Presidency directly!`
-          : `Paid ${formatMoney(cost)} signing & constituency package (+1 Parliament seat, +1,400 Followers).`
-      ),
-      ...state.logs,
-    ].slice(0, 80),
-  };
+  return syncOfficialResidence(
+    state,
+    syncPoliticalRolesAndTitles(
+      {
+        ...state,
+        actionPoints: state.actionPoints - 1,
+        bankBalance: state.bankBalance - cost,
+        influence: clamp(state.influence + 5),
+        following: state.following + 1400,
+        office: hitMajority ? 6 : state.office,
+        highestOffice: hitMajority ? 6 : state.highestOffice,
+        route: hitMajority ? 'ruling' : state.route,
+        isPartyLeader: hitMajority ? true : state.isPartyLeader,
+        playerPartyRole: hitMajority ? 'leader' : state.playerPartyRole,
+        draftedTeamIds: state.draftedTeamIds.includes(targetNpcId)
+          ? state.draftedTeamIds
+          : [...state.draftedTeamIds, targetNpcId],
+        personnel: state.personnel.map((n) =>
+          n.id === targetNpcId
+            ? {
+                ...n,
+                partyId: targetPartyId,
+                loyalty: clamp(n.loyalty + 24),
+                isFriend: true,
+                mood: 'Loyal' as const,
+              }
+            : n
+        ),
+        stateMetrics: {
+          ...state.stateMetrics,
+          rulingPartyId: rulingId,
+          ...synced,
+        },
+        rumors: [
+          makeRumor(
+            state.year,
+            hitMajority
+              ? `HISTORIC FLOOR CROSSING: ${target.name} gave ${state.playerName}'s party ${PARLIAMENT_MAJORITY_SEATS} seats — AUTOMATIC PRESIDENCY!`
+              : `FLOOR CROSSING: Veteran MP ${target.name} defected from ${oldParty} to ${targetPartyId}!`,
+            'positive',
+            rng
+          ),
+          ...state.rumors,
+        ].slice(0, 24),
+        logs: [
+          makeLog(
+            state.age,
+            state.year,
+            'victory',
+            hitMajority
+              ? `MAJORITY REACHED — Sworn In as President!`
+              : `Poached Sitting MP ${target.name} (${oldParty} → ${targetPartyId})`,
+            hitMajority
+              ? `High-roller defection of ${target.name} pushed your party past ${PARLIAMENT_MAJORITY_SEATS} seats. You claimed the Presidency directly!`
+              : `Paid ${formatMoney(cost)} signing & constituency package (+1 Parliament seat, +1,400 Followers).`
+          ),
+          ...state.logs,
+        ].slice(0, 80),
+      },
+      rng
+    )
+  );
 }
 
 // --- DEEP REBEL TRAINING, CAMP SECURITY & ANTI-DISCOVERY BRIBES ---

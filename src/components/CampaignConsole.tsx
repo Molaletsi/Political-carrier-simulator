@@ -1,0 +1,346 @@
+import React, { useMemo, useState } from 'react';
+import {
+  CAMPAIGN_BUDGET_PRESETS,
+  CAMPAIGN_CAR_COST,
+  FLIER_TIERS,
+  MAX_CAMPAIGN_CARS,
+  PARTY_BADGE_COLORS,
+  commitWardCampaignBudget,
+  computeCampaignEffortBonus,
+  deployCampaignCar,
+  distributeCampaignFliers,
+  ensureWardCampaignState,
+  formatMoney,
+} from '../game/engine';
+import type { FlierTierId, GameState, LocalPartyRival } from '../types/game';
+import {
+  Car,
+  FileText,
+  MapPin,
+  Megaphone,
+  ShieldAlert,
+  TrendingUp,
+  Users,
+  Wallet,
+} from 'lucide-react';
+
+interface CampaignConsoleProps {
+  state: GameState;
+  onUpdateState: (next: GameState) => void;
+}
+
+type AreaFilter = 'all' | 'ward' | 'village' | 'town';
+
+export const CampaignConsole: React.FC<CampaignConsoleProps> = ({
+  state,
+  onUpdateState,
+}) => {
+  const [budgetDraft, setBudgetDraft] = useState<number>(5000);
+  const [areaFilter, setAreaFilter] = useState<AreaFilter>('all');
+  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const campaign = useMemo(
+    () => state.wardCampaign ?? ensureWardCampaignState(state),
+    [state]
+  );
+  const effort = computeCampaignEffortBonus(campaign);
+  const locked = state.inPrisonYears > 0;
+  const sabotageActive =
+    Boolean(state.leadershipSabotage?.active) &&
+    state.leadershipSabotage?.partyId === state.playerPartyId;
+
+  const filteredRivals: LocalPartyRival[] =
+    areaFilter === 'all'
+      ? campaign.localRivals
+      : campaign.localRivals.filter((r) => r.areaKind === areaFilter);
+
+  const townName =
+    state.settlements.find((s) => s.kind === 'Town')?.name ??
+    state.settlements.find((s) => s.id !== state.settlements[0]?.id)?.name ??
+    'Regional Town';
+
+  const handleCommitBudget = () => {
+    const res = commitWardCampaignBudget(state, budgetDraft);
+    setNotice({ ok: res.ok, text: res.message });
+    if (res.ok) onUpdateState(res.state);
+  };
+
+  const handleDeployCar = () => {
+    const res = deployCampaignCar(state, 1);
+    setNotice({ ok: res.ok, text: res.message });
+    if (res.ok) onUpdateState(res.state);
+  };
+
+  const handleDistributeFliers = (tierId: Exclude<FlierTierId, 'none'>) => {
+    const res = distributeCampaignFliers(state, tierId);
+    setNotice({ ok: res.ok, text: res.message });
+    if (res.ok) onUpdateState(res.state);
+  };
+
+  return (
+    <section className="rounded-2xl border-2 border-[#15803D]/35 bg-white p-3.5 shadow-sm space-y-3">
+      {/* Header & Effort Summary */}
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1.5 text-[10px] font-extrabold tracking-wider text-[#15803D] uppercase">
+            <Megaphone className="h-3.5 w-3.5" />
+            <span>Ward Campaign Console</span>
+          </div>
+          <h3 className="truncate text-xs font-extrabold text-[#1E293B]">
+            {state.homeWard}, {state.homeVillage} · {townName}
+          </h3>
+        </div>
+        <div className="shrink-0 text-right">
+          <div className="rounded-lg bg-emerald-100 px-2 py-0.5 font-mono-tabular text-[10px] font-extrabold text-[#15803D]">
+            +{effort.totalOddsBonus}% Vote Odds
+          </div>
+          <div className="mt-0.5 font-mono-tabular text-[9.5px] font-bold text-slate-500">
+            Spent {formatMoney(effort.totalSpend)}
+          </div>
+        </div>
+      </div>
+
+      {/* Breakdown Strip */}
+      <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/60 p-2 text-center">
+        <div>
+          <div className="text-[9px] font-bold uppercase text-slate-500">Budget</div>
+          <div className="font-mono-tabular text-[11px] font-extrabold text-[#15803D]">
+            +{effort.budgetBonus}%
+          </div>
+        </div>
+        <div>
+          <div className="text-[9px] font-bold uppercase text-slate-500">
+            Cars ({campaign.carsDeployed}/{MAX_CAMPAIGN_CARS})
+          </div>
+          <div className="font-mono-tabular text-[11px] font-extrabold text-[#15803D]">
+            +{effort.carBonus}%
+          </div>
+        </div>
+        <div>
+          <div className="text-[9px] font-bold uppercase text-slate-500">Fliers</div>
+          <div className="font-mono-tabular text-[11px] font-extrabold text-[#15803D]">
+            +{effort.flierBonus}%
+          </div>
+        </div>
+      </div>
+
+      {effort.diminishingReturnsActive && (
+        <div className="flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[10px] font-bold text-[#92400E]">
+          <TrendingUp className="h-3.5 w-3.5 shrink-0" />
+          <span>
+            Diminishing returns active — extra cash still helps, but money alone cannot guarantee 100%.
+          </span>
+        </div>
+      )}
+
+      {sabotageActive && state.leadershipSabotage && (
+        <div className="flex items-start gap-2 rounded-xl border border-rose-300 bg-rose-50 px-2.5 py-2 text-[10px] font-bold text-rose-800">
+          <ShieldAlert className="h-3.5 w-3.5 shrink-0 mt-0.5 text-rose-600" />
+          <div>
+            <span className="font-extrabold">Leadership Sabotage Active:</span>{' '}
+            {state.leadershipSabotage.offenderName} is slashing your backing by{' '}
+            <span className="font-mono-tabular">-{state.leadershipSabotage.backingPenaltyPct}%</span>{' '}
+            ({state.leadershipSabotage.yearsRemaining} yr left). Endorsements blocked.
+          </div>
+        </div>
+      )}
+
+      {notice && (
+        <div
+          className={`rounded-xl border px-2.5 py-1.5 text-[10.5px] font-bold ${
+            notice.ok
+              ? 'border-emerald-300 bg-emerald-50 text-[#15803D]'
+              : 'border-rose-300 bg-rose-50 text-rose-700'
+          }`}
+        >
+          {notice.text}
+        </div>
+      )}
+
+      {/* 1. Set Campaign Budget */}
+      <div className="rounded-xl border border-slate-200 bg-[#FAFAF9] p-2.5 space-y-2">
+        <div className="flex items-center justify-between text-[11px] font-extrabold text-[#1E293B]">
+          <span className="inline-flex items-center gap-1">
+            <Wallet className="h-3.5 w-3.5 text-[#15803D]" />
+            Set Campaign Budget
+          </span>
+          <span className="font-mono-tabular text-[#15803D]">
+            {formatMoney(budgetDraft)}
+          </span>
+        </div>
+        <input
+          type="range"
+          min={1000}
+          max={100000}
+          step={1000}
+          value={budgetDraft}
+          disabled={locked}
+          onChange={(e) => setBudgetDraft(Number(e.target.value))}
+          aria-label="Campaign Budget Slider"
+          className="w-full accent-[#15803D]"
+        />
+        <div className="flex flex-wrap gap-1">
+          {CAMPAIGN_BUDGET_PRESETS.map((preset) => (
+            <button
+              key={preset}
+              type="button"
+              onClick={() => setBudgetDraft(preset)}
+              className={`rounded-lg border px-2 py-1 font-mono-tabular text-[9.5px] font-extrabold transition-colors ${
+                budgetDraft === preset
+                  ? 'border-[#15803D] bg-[#15803D] text-white'
+                  : 'border-slate-300 bg-white text-slate-700 hover:border-[#15803D]'
+              }`}
+            >
+              {formatMoney(preset)}
+            </button>
+          ))}
+        </div>
+        <button
+          type="button"
+          disabled={locked || state.bankBalance < budgetDraft}
+          onClick={handleCommitBudget}
+          className="btn-civic w-full rounded-xl border border-[#1E293B] bg-[#FACC15] py-2 text-[11px] font-extrabold text-[#1E293B] hover:brightness-105 disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400"
+        >
+          Commit {formatMoney(budgetDraft)} (Ledger Deducted)
+        </button>
+      </div>
+
+      {/* 2. Deploy Campaign Cars */}
+      <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-[#FAFAF9] p-2.5">
+        <div className="min-w-0">
+          <div className="flex items-center gap-1 text-[11px] font-extrabold text-[#1E293B]">
+            <Car className="h-3.5 w-3.5 text-[#15803D]" />
+            <span>Deploy Campaign Cars</span>
+          </div>
+          <div className="text-[10px] text-slate-600">
+            {campaign.carsDeployed}/{MAX_CAMPAIGN_CARS} active · Door-to-door &amp; convoy reach
+          </div>
+        </div>
+        <button
+          type="button"
+          disabled={
+            locked ||
+            campaign.carsDeployed >= MAX_CAMPAIGN_CARS ||
+            state.bankBalance < CAMPAIGN_CAR_COST
+          }
+          onClick={handleDeployCar}
+          className="btn-civic shrink-0 rounded-xl border border-[#15803D] bg-emerald-50 px-3 py-1.5 text-[10.5px] font-extrabold text-[#15803D] hover:bg-emerald-100 disabled:opacity-45"
+        >
+          {campaign.carsDeployed >= MAX_CAMPAIGN_CARS
+            ? 'Fleet Full'
+            : `+1 Car (${formatMoney(CAMPAIGN_CAR_COST)})`}
+        </button>
+      </div>
+
+      {/* 3. Print & Distribute Fliers */}
+      <div className="rounded-xl border border-slate-200 bg-[#FAFAF9] p-2.5 space-y-1.5">
+        <div className="flex items-center justify-between text-[11px] font-extrabold text-[#1E293B]">
+          <span className="inline-flex items-center gap-1">
+            <FileText className="h-3.5 w-3.5 text-[#15803D]" />
+            Print &amp; Distribute Fliers
+          </span>
+          <span className="text-[9.5px] font-bold uppercase text-slate-500">
+            Tier: {campaign.flierTier === 'none' ? 'None' : campaign.flierTier.replace('_', ' ')}
+          </span>
+        </div>
+        <div className="grid grid-cols-3 gap-1.5">
+          {FLIER_TIERS.map((tier) => (
+            <button
+              key={tier.id}
+              type="button"
+              disabled={locked || state.bankBalance < tier.cost}
+              onClick={() => handleDistributeFliers(tier.id)}
+              className="btn-civic rounded-xl border border-slate-300 bg-white p-2 text-left hover:border-[#15803D] disabled:opacity-45"
+            >
+              <div className="text-[10px] font-extrabold text-[#1E293B]">
+                {tier.label}
+              </div>
+              <div className="font-mono-tabular text-[10px] font-extrabold text-[#15803D]">
+                {formatMoney(tier.cost)}
+              </div>
+              <div className="text-[9px] text-slate-500">{tier.printCount}</div>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 4. Local Party Rivals */}
+      <div className="space-y-2 pt-1 border-t border-slate-200">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1 text-[11px] font-extrabold text-[#1E293B]">
+            <Users className="h-3.5 w-3.5 text-[#15803D]" />
+            <span>Named Local Party Rivals</span>
+          </div>
+          <span className="font-mono-tabular text-[9.5px] font-bold text-slate-500">
+            {filteredRivals.length} active
+          </span>
+        </div>
+
+        <div className="grid grid-cols-4 gap-1 rounded-lg bg-slate-100 p-0.5">
+          {(['all', 'ward', 'village', 'town'] as AreaFilter[]).map((f) => (
+            <button
+              key={f}
+              type="button"
+              onClick={() => setAreaFilter(f)}
+              className={`rounded-md py-1 text-[9.5px] font-extrabold capitalize transition-colors ${
+                areaFilter === f
+                  ? 'bg-white text-[#15803D] shadow-xs'
+                  : 'text-slate-600 hover:text-[#1E293B]'
+              }`}
+            >
+              {f}
+            </button>
+          ))}
+        </div>
+
+        <div className="space-y-1.5">
+          {filteredRivals.map((rival) => {
+            const badgeColor =
+              PARTY_BADGE_COLORS[
+                rival.partyId as keyof typeof PARTY_BADGE_COLORS
+              ] ?? '#475569';
+            return (
+              <div
+                key={rival.id}
+                className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-[#FAFAF9] px-2.5 py-2"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      className="shrink-0 rounded px-1.5 py-0.5 text-[9px] font-extrabold text-white"
+                      style={{ backgroundColor: badgeColor }}
+                    >
+                      {rival.partyId}
+                    </span>
+                    <span className="truncate text-[11px] font-extrabold text-[#1E293B]">
+                      {rival.name}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 flex items-center gap-1 text-[9.5px] text-slate-500">
+                    <MapPin className="h-2.5 w-2.5" />
+                    <span className="capitalize">{rival.areaKind}:</span>
+                    <span className="truncate font-semibold">{rival.areaName}</span>
+                  </div>
+                </div>
+                <div className="shrink-0 text-right">
+                  <div className="font-mono-tabular text-[11px] font-extrabold text-[#1E293B]">
+                    {rival.supportPct}%
+                  </div>
+                  <div className="h-1.5 w-14 overflow-hidden rounded-full bg-slate-200">
+                    <div
+                      className="h-full rounded-full transition-all duration-300"
+                      style={{
+                        width: `${Math.min(100, rival.supportPct)}%`,
+                        backgroundColor: badgeColor,
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  );
+};

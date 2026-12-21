@@ -230,6 +230,24 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
 
   return (
     <div className="space-y-3">
+      {isInd && (
+        <section className="flex items-start gap-2.5 rounded-2xl border-2 border-[#EAB308] bg-amber-50 p-3.5 text-[11px] text-[#92400E] shadow-xs">
+          <Lock className="h-4 w-4 shrink-0 mt-0.5 text-[#B45309]" />
+          <div className="space-y-1">
+            <div className="text-[11px] font-extrabold uppercase text-[#1E293B]">
+              Independent Candidate Restrictions
+            </div>
+            <p className="font-semibold leading-relaxed">
+              As an Independent, you can only contest <strong>VDC Member</strong>,{' '}
+              <strong>Ward Councillor</strong>, and <strong>MP</strong> elections.{' '}
+              <strong>Party Leadership</strong>, <strong>Vice President</strong>,{' '}
+              <strong>President</strong>, and <strong>Leader of the Opposition</strong> are
+              locked until you join a political party below.
+            </p>
+          </div>
+        </section>
+      )}
+
       {/* Party Fleet & Treasury Banner */}
       <section className="rounded-2xl border-2 border-[#15803D]/30 bg-white p-3.5 shadow-xs space-y-2.5">
         <div className="flex items-center justify-between">
@@ -559,9 +577,9 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
                   {state.partyConfidence ?? 70}%
                 </span>{' '}
                 · Tenure {state.partyMembershipYears ?? 0} yr(s)
-                {isPlayerLeaderOfOpposition(state) && (
+                {state.office >= 3 && isPlayerLeaderOfOpposition(state) && (
                   <span className="ml-1.5 rounded bg-[#FACC15] px-1.5 py-0.5 text-[8.5px] font-extrabold text-[#1E293B] uppercase">
-                    Leader of Opposition
+                    Leader of the Opposition
                   </span>
                 )}
               </div>
@@ -614,6 +632,32 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
           </div>
         </section>
       )}
+
+      {/* Leadership Sabotage Warning above 10-Role Structure */}
+      {!isInd &&
+        state.leadershipSabotage?.active &&
+        state.leadershipSabotage.partyId === state.playerPartyId && (
+          <div className="flex items-start gap-2 rounded-2xl border-2 border-rose-300 bg-rose-50 p-3 text-[10.5px] text-rose-800">
+            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-rose-600" />
+            <div>
+              <div className="font-extrabold uppercase text-rose-900">
+                Retaliation &amp; Sabotage ({state.leadershipSabotage.yearsRemaining} yr left)
+              </div>
+              <p className="mt-0.5 font-semibold">
+                {state.leadershipSabotage.offenderName} is blocking endorsements and cutting campaign backing by{' '}
+                <span className="font-mono-tabular">
+                  -{state.leadershipSabotage.backingPenaltyPct}%
+                </span>{' '}
+                after your failed <strong>{state.leadershipSabotage.challengedRoleTitle}</strong> challenge.
+              </p>
+              {state.leadershipSabotage.lastIncident && (
+                <p className="mt-1 text-[10px] font-bold text-rose-700">
+                  {state.leadershipSabotage.lastIncident}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
 
       {/* FULL 10-ROLE PARTY STRUCTURE HIERARCHY (EASIEST -> HARDEST) */}
       {!isInd && (

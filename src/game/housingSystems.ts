@@ -217,8 +217,8 @@ export function getPrimaryOwnedHousingSpec(state: GameState): HousingPropertySpe
 
 export function getEligibleOfficialResidence(state: GameState): OfficialResidenceTier {
   if (state.inPrisonYears > 0) return 'none';
-  if (state.office >= 5) return 'state_house';
-  if (state.office === 3 || state.office === 4) return 'mp_residence';
+  if (state.office === 6 || (state.office === 5 && state.route === 'ruling')) return 'state_house';
+  if (state.office >= 3) return 'mp_residence';
   if (state.job && inferJobSector(state) === 'Government/Civil Service') {
     return 'gov_house';
   }
@@ -751,6 +751,8 @@ export function buyHousingProperty(
     bankDebt: state.bankDebt + mortgageAdded,
     loans: nextLoans,
     ownedHousingIds: nextOwned,
+    inheritedHousingIds: (state.inheritedHousingIds ?? []).filter((id) => id !== spec.id),
+    inheritedAssetIds: (state.inheritedAssetIds ?? []).filter((a) => a !== spec.legacyAssetId),
     ownedAssets: nextAssets,
     primaryHousingId: spec.id,
     isRentingHouse: false,
@@ -917,8 +919,15 @@ export function sellHousingProperty(
   const netProceeds = Math.max(0, grossPrice - mortgagePayoff);
   const nextBankDebt = getNonTenderDebtTotal(nextLoans);
 
-  const nextOwnedHousing = (state.ownedHousingIds ?? []).filter((id) => id !== houseId);
+  const nextOwnedHousing = owned.filter((id) => id !== houseId);
   const nextOwnedAssets = state.ownedAssets.filter((a) => {
+    if (houseId === 'house_townhouse' && a === 'asset_townhouse') return false;
+    if (houseId === 'house_mansion' && a === 'asset_estate') return false;
+    if (spec.legacyAssetId && a === spec.legacyAssetId) return false;
+    return true;
+  });
+  const nextInheritedHousing = (state.inheritedHousingIds ?? []).filter((id) => id !== houseId);
+  const nextInheritedAssets = (state.inheritedAssetIds ?? []).filter((a) => {
     if (houseId === 'house_townhouse' && a === 'asset_townhouse') return false;
     if (houseId === 'house_mansion' && a === 'asset_estate') return false;
     if (spec.legacyAssetId && a === spec.legacyAssetId) return false;
@@ -945,6 +954,8 @@ export function sellHousingProperty(
     loans: nextLoans,
     bankDebt: nextBankDebt,
     ownedHousingIds: nextOwnedHousing,
+    inheritedHousingIds: nextInheritedHousing,
+    inheritedAssetIds: nextInheritedAssets,
     ownedAssets: nextOwnedAssets,
     rentedOutHousingIds: nextRentedOut,
     primaryHousingId: nextPrimaryId,
@@ -958,7 +969,24 @@ export function sellHousingProperty(
     ? `Sold ${spec.name} for ${formatMoney(grossPrice)} (Mortgage settled: -${formatMoney(mortgagePayoff)}, Net: +${formatMoney(netProceeds)})`
     : `Sold Property: ${spec.name} (+${formatMoney(grossPrice)})`;
 
-  let curState = logBankTransaction(intermediateState, netProceeds, 'inflow', 'property', note);
+  let curState = netProceeds > 0
+    ? logBankTransaction(intermediateState, netProceeds, 'inflow', 'property', note)
+    : {
+        ...intermediateState,
+        bankStatement: [
+          {
+            id: `stmt_${state.year}_${state.halfYear ?? 0}_${Math.random().toString(36).slice(2, 7)}`,
+            year: state.year,
+            halfYear: state.halfYear ?? 0,
+            category: 'property',
+            type: 'inflow' as const,
+            amount: 0,
+            balanceAfter: intermediateState.bankBalance,
+            note,
+          },
+          ...(intermediateState.bankStatement ?? []),
+        ].slice(0, 200),
+      };
 
   const msg = mortgagePayoff > 0
     ? `Sold ${spec.name} for ${formatMoney(grossPrice)}! Mortgage of ${formatMoney(mortgagePayoff)} settled in full; net ${formatMoney(netProceeds)} credited to your bank account.`
@@ -1004,6 +1032,7 @@ export function sellLifestyleAsset(
   if (!spec) return { state, ok: false, message: 'Asset not found.' };
 
   const nextOwnedAssets = state.ownedAssets.filter((a) => a !== assetId);
+  const nextInheritedAssets = (state.inheritedAssetIds ?? []).filter((a) => a !== assetId);
   const nextWardTrust = assetId === 'asset_plot'
     ? clamp(state.homeWardTrust - 10)
     : state.homeWardTrust;
@@ -1011,6 +1040,7 @@ export function sellLifestyleAsset(
   const intermediateState: GameState = {
     ...state,
     ownedAssets: nextOwnedAssets,
+    inheritedAssetIds: nextInheritedAssets,
     homeWardTrust: nextWardTrust,
     stats: {
       ...state.stats,

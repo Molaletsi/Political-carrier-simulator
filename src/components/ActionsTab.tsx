@@ -12,12 +12,12 @@ import {
   filterGrievancesForRole,
   formatMoney,
   getCourseSpec,
-  getOfficeTitle,
   getTierEarningCap,
   getWorkContactPoliticalBonus,
   inferJobSector,
   isActiveInPolitics,
   performWorkAction,
+  resolvePlayerOfficeTitle,
   syncOfficialResidence,
 } from '../game/engine';
 import type {
@@ -239,6 +239,29 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
             </div>
           )}
 
+          {state.leadershipSabotage?.active &&
+            state.leadershipSabotage.partyId === state.playerPartyId && (
+              <div className="flex items-start gap-2 rounded-2xl border-2 border-rose-300 bg-rose-50 px-3 py-2.5 text-[10.5px] text-rose-800">
+                <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5 text-rose-600" />
+                <div>
+                  <div className="font-extrabold uppercase text-rose-900">
+                    Leadership Sabotage Alert · {state.leadershipSabotage.yearsRemaining} yr left
+                  </div>
+                  <p className="mt-0.5 font-semibold">
+                    {state.leadershipSabotage.offenderName} is blocking endorsements and slashing your campaign backing by{' '}
+                    <span className="font-mono-tabular">
+                      -{state.leadershipSabotage.backingPenaltyPct}%
+                    </span>.
+                  </p>
+                  {state.leadershipSabotage.lastIncident && (
+                    <p className="mt-1 font-bold text-rose-700">
+                      {state.leadershipSabotage.lastIncident}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+
           {inPolitics ? (
             <section className="rounded-2xl border-2 border-[#15803D]/35 bg-white p-3.5 shadow-sm space-y-2.5">
               <div className="flex items-center justify-between">
@@ -247,7 +270,7 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
                     Currently In Public Life
                   </div>
                   <h3 className="text-sm font-extrabold text-[#1E293B]">
-                    {getOfficeTitle(state.office, state.route)}
+                    {resolvePlayerOfficeTitle(state)}
                   </h3>
                 </div>
                 <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 font-mono-tabular text-[10px] font-extrabold text-[#15803D]">

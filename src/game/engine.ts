@@ -47,6 +47,7 @@ import {
   ageSocialPeopleYear,
   generateInitialPeople,
   getPopularityElectionBonusPct,
+  rotateSocialPeopleHalfYear,
 } from './peopleSystem';
 import { processAnnualPrivateClientsTick } from './privateClients';
 import {
@@ -100,8 +101,16 @@ import {
 import {
   createInitialPartyStructures,
   generateMemberTreasuryRequests,
+  launchSeatPrimary,
+  resolvePlayerOfficeTitle,
   runAnnualTreasurerTurn,
+  syncPoliticalRolesAndTitles,
 } from './partyStructures';
+import {
+  computeCampaignEffortBonus,
+  ensureWardCampaignState,
+  runAnnualSabotageTick,
+} from './wardCampaign';
 import {
   advanceMultiCourseStudyYear,
   generateJobVacancies,
@@ -123,6 +132,7 @@ import {
   canUpgradeHomeSecurityNow,
   getEffectivePersonalProtectionPct,
   getHousingBillingSummary,
+  getHousingSpec,
   getOwnedHousingIds,
   syncOfficialResidence,
 } from './housingSystems';
@@ -617,6 +627,8 @@ export function createInitialGameState(params: {
     rentArrears: 0,
     rentedHousingId: null,
     ownedHousingIds: [],
+    inheritedHousingIds: [],
+    inheritedAssetIds: [],
     rentedOutHousingIds: [],
     primaryHousingId: null,
     officialResidence: 'none',
@@ -625,7 +637,7 @@ export function createInitialGameState(params: {
     jobContacts: [],
     bannedFromGovJobs: false,
     health: 88,
-    people: generateInitialPeople(origin.name),
+    people: generateInitialPeople(origin.name, rng, 2026, false),
     popularityScore: 14,
     pressTies: 22,
     editorBribedYears: 0,
@@ -634,11 +646,17 @@ export function createInitialGameState(params: {
     teamSponsorships: [],
     leagueSponsorship: null,
   };
-  const withNews = {
+  const seededCampaign = ensureWardCampaignState(state, rng);
+  const stateWithCampaign: GameState = {
     ...state,
-    chronicleArticles: generateInitialChronicle(state, rng),
+    wardCampaign: seededCampaign,
+    leadershipSabotage: null,
   };
-  return withNews;
+  const withNews = {
+    ...stateWithCampaign,
+    chronicleArticles: generateInitialChronicle(stateWithCampaign, rng),
+  };
+  return syncOfficialResidence(withNews, syncPoliticalRolesAndTitles(withNews, rng));
 }
 
 export interface EligibilityResult {
@@ -650,6 +668,20 @@ export interface EligibilityResult {
 export function checkOfficeEligibility(state: GameState): EligibilityResult {
   if (state.office >= 6) {
     return { eligible: false, reasons: ['Already Head of State'], nextOffice: null };
+  }
+  if (state.office >= 3) {
+    return {
+      eligible: false,
+      reasons:
+        state.playerPartyId === 'IND'
+          ? [
+              'Independent candidates can only contest VDC Member, Ward Councillor, and MP. Join a political party to pursue Party Leadership, Vice President, President, or Leader of the Opposition.',
+            ]
+          : [
+              'Direct public ballots end at MP — advance via Cabinet Lobbying (Tier 4), Party VP / Leader of the Opposition (Tier 5), or General Election as Party President (Tier 6).',
+            ],
+      nextOffice: null,
+    };
   }
   const nextId = (state.office + 1) as OfficeId;
   const spec = OFFICES[nextId];
@@ -879,6 +911,10 @@ export function buyLifestyleAsset(state: GameState, assetId: string): GameState 
     actionPoints: state.actionPoints - 1,
     ownedAssets: [...state.ownedAssets, assetId],
     ownedHousingIds: nextOwnedHomes,
+    inheritedAssetIds: (state.inheritedAssetIds ?? []).filter((id) => id !== assetId),
+    inheritedHousingIds: mappedHomeId
+      ? (state.inheritedHousingIds ?? []).filter((id) => id !== mappedHomeId)
+      : state.inheritedHousingIds,
     primaryHousingId: mappedHomeId ?? state.primaryHousingId,
     isRentingHouse: boughtHome ? false : state.isRentingHouse,
     rentedHousingId: boughtHome ? null : state.rentedHousingId,
@@ -1106,16 +1142,26 @@ export function createElectionPreview(
   const popTurnoutBonus = Math.round(getPopularityElectionBonusPct(state));
   const turnout = clamp(46 + targetOffice * 5 + popTurnoutBonus + Math.floor(rng() * 20), 40, 95);
 
+  const isDirectPopularRace = targetOffice >= 1 && targetOffice <= 3;
   const eligibility = checkOfficeEligibility(state);
   const isJumpingAhead = targetOffice > state.office + 1;
   const eligibilityWarnings: string[] = [];
-  if (isJumpingAhead) {
-    eligibilityWarnings.push(`Skipping directly from ${OFFICES[state.office].rulingTitle} to ${spec.rulingTitle}`);
+  if (!isDirectPopularRace) {
+    eligibilityWarnings.push(
+      state.playerPartyId === 'IND'
+        ? 'Independent candidates can only contest VDC Member, Ward Councillor, and MP. Join a political party for Party Leadership, Vice President, President, or Leader of the Opposition.'
+        : 'Direct public ballots only contest VDC Member, Councillor, and MP. Tiers 4–6 are derived from Cabinet appointment, party hierarchy, and National General Elections.'
+    );
+  } else {
+    if (isJumpingAhead) {
+      eligibilityWarnings.push(`Skipping directly from ${OFFICES[state.office].rulingTitle} to ${spec.rulingTitle}`);
+    }
+    if (!eligibility.eligible && targetOffice === state.office + 1) {
+      eligibilityWarnings.push(...eligibility.reasons);
+    }
   }
-  if (!eligibility.eligible && targetOffice === state.office + 1) {
-    eligibilityWarnings.push(...eligibility.reasons);
-  }
-  const testTheWaters = isJumpingAhead || (!eligibility.eligible && targetOffice > state.office);
+  const testTheWaters =
+    !isDirectPopularRace || isJumpingAhead || (!eligibility.eligible && targetOffice > state.office);
 
   const preview: ElectionPreview = {
     targetOffice,
@@ -1130,7 +1176,9 @@ export function createElectionPreview(
     testTheWaters,
     eligibilityWarnings,
   };
-  preview.baseProbability = computeElectionWinOdds(state, preview, 'honest');
+  preview.baseProbability = isDirectPopularRace
+    ? computeElectionWinOdds(state, preview, 'honest')
+    : 0;
   return preview;
 }
 
@@ -1195,6 +1243,20 @@ export function computeElectionWinOdds(
   prob += getPopularityElectionBonusPct(state);
   prob += Math.min(12, (state.draftedTeamIds?.length ?? 0) * 2.5);
 
+  // Local ward/village/constituency campaign spend & vehicles (diminishing returns)
+  const campaignEffort = computeCampaignEffortBonus(state.wardCampaign);
+  if (campaignEffort.totalOddsBonus > 0) {
+    prob += campaignEffort.totalOddsBonus;
+  }
+
+  // Ongoing leadership sabotage penalty after failed higher-role challenge
+  if (
+    state.leadershipSabotage?.active &&
+    state.leadershipSabotage.partyId === state.playerPartyId
+  ) {
+    prob -= state.leadershipSabotage.backingPenaltyPct;
+  }
+
   // Degree credibility edge
   if (state.degree) prob += 3;
 
@@ -1230,6 +1292,22 @@ export function resolveElection(
   tactic: ElectionTactic,
   rng: Rng = Math.random
 ): GameState {
+  if (preview.targetOffice > 3) {
+    return {
+      ...state,
+      activeModal: { type: 'none' },
+      logs: [
+        makeLog(
+          state.age,
+          state.year,
+          'career',
+          'Blocked: Direct Ballot Restricted to VDC, Councillor & MP',
+          'Cabinet Minister, Vice President / Leader of the Opposition, and President are earned via Cabinet appointment, party hierarchy, and national general elections — never standalone direct citizen votes.'
+        ),
+        ...state.logs,
+      ],
+    };
+  }
   if (tactic === 'rig_count' && state.route !== 'ruling') {
     return state;
   }
@@ -1457,7 +1535,8 @@ export function resolveElection(
     };
   }
 
-  return syncOfficialResidence(state, next);
+  const synced = syncPoliticalRolesAndTitles(next, rng);
+  return syncOfficialResidence(state, synced);
 }
 
 export function resolveTransferOfPower(
@@ -2409,13 +2488,16 @@ export function resolveNoConfidenceMotion(
     }
 
     if (caughtBribing) {
-      return {
+      const stingResult: GameState = {
         ...state,
         bankBalance: state.bankBalance - costCash,
         crimeHeat: clamp(state.crimeHeat + heatAdd),
         sealedIndictments: state.sealedIndictments + indictAdd,
         inPrisonYears: 1,
         office: 0,
+        ministry: null,
+        isPartyLeader: false,
+        playerPartyRole: null,
         activeModal: { type: 'none' },
         stats: {
           ...state.stats,
@@ -2433,6 +2515,7 @@ export function resolveNoConfidenceMotion(
           ...state.logs,
         ],
       };
+      return syncOfficialResidence(state, syncPoliticalRolesAndTitles(stingResult, rng));
     }
 
     const won = support >= motion.neededVotes;
@@ -2445,7 +2528,7 @@ export function resolveNoConfidenceMotion(
       ? syncSeatTotals(motionSeatsCopy, state.stateMetrics.rulingPartyId)
       : null;
 
-    return {
+    const motionResult: GameState = {
       ...state,
       bankBalance: state.bankBalance - costCash,
       crimeHeat: clamp(state.crimeHeat + heatAdd),
@@ -2479,6 +2562,7 @@ export function resolveNoConfidenceMotion(
         ...state.logs,
       ],
     };
+    return syncOfficialResidence(state, syncPoliticalRolesAndTitles(motionResult, rng));
   }
 
   // Player is President defending against a bitter rival's No Confidence Vote
@@ -2495,11 +2579,12 @@ export function resolveNoConfidenceMotion(
 
   const survived = surviveScore >= motion.neededVotes;
   if (!survived) {
-    return syncOfficialResidence(state, {
+    const oustedState: GameState = {
       ...state,
       office: 3,
       ministry: null,
       isPartyLeader: false,
+      playerPartyRole: null,
       activeModal: { type: 'none' },
       stats: {
         ...state.stats,
@@ -2516,7 +2601,8 @@ export function resolveNoConfidenceMotion(
         ),
         ...state.logs,
       ],
-    });
+    };
+    return syncOfficialResidence(state, syncPoliticalRolesAndTitles(oustedState, rng));
   }
 
   return {
@@ -3573,9 +3659,12 @@ export function resolveCrackdown(
   rng: Rng = Math.random
 ): GameState {
   if (choice === 'defect') {
-    return {
+    const defectedState: GameState = {
       ...state,
       route: 'ruling',
+      playerPartyId: state.stateMetrics.rulingPartyId,
+      isPartyLeader: false,
+      playerPartyRole: null,
       office: Math.max(state.office, 4) as OfficeId,
       highestOffice: Math.max(state.highestOffice, 4) as OfficeId,
       ministry: state.ministry ?? 'mines',
@@ -3598,6 +3687,7 @@ export function resolveCrackdown(
         ...state.logs,
       ],
     };
+    return syncOfficialResidence(state, syncPoliticalRolesAndTitles(defectedState, rng));
   }
 
   const jailed = rng() < 0.55;
@@ -3823,10 +3913,12 @@ export function resolveCoup(
 
   if (choice === 'exile') {
     const keptFunds = Math.round(state.bankBalance * 0.65);
-    return syncOfficialResidence(state, {
+    const exiledState: GameState = {
       ...state,
       office: 0,
+      ministry: null,
       isPartyLeader: false,
+      playerPartyRole: null,
       bankBalance: keptFunds,
       activeModal: { type: 'none' },
       stats: { ...state.stats, approval: clamp(state.stats.approval - 25) },
@@ -3840,7 +3932,8 @@ export function resolveCoup(
         ),
         ...state.logs,
       ],
-    });
+    };
+    return syncOfficialResidence(state, syncPoliticalRolesAndTitles(exiledState, rng));
   }
 
   const armyChief = state.personnel.find(
@@ -4109,10 +4202,10 @@ export function resolveDilemma(
 
 export function stepDownAndRetire(
   state: GameState,
-  _rng: Rng = Math.random
+  rng: Rng = Math.random
 ): GameState {
   if (state.office === 0) return state;
-  const oldTitle = getOfficeTitle(state.office, state.route);
+  const oldTitle = resolvePlayerOfficeTitle(state);
   const wasPresident = state.office === 6;
 
   let next: GameState = {
@@ -4121,6 +4214,7 @@ export function stepDownAndRetire(
     yearsInCurrentOffice: 0,
     ministry: null,
     isPartyLeader: false,
+    playerPartyRole: null,
     militaryEscortActive: false,
     logs: [
       makeLog(
@@ -4158,7 +4252,7 @@ export function stepDownAndRetire(
       ],
     };
   }
-  return syncOfficialResidence(state, next);
+  return syncOfficialResidence(state, syncPoliticalRolesAndTitles(next, rng));
 }
 
 export function triggerDeath(
@@ -4193,6 +4287,8 @@ export function triggerDeath(
     screen: 'gameover',
     deathSummary: summary,
     activeModal: { type: 'legacy', summary },
+    people: (state.people ?? []).filter((p) => !p.isAlly),
+    personnel: state.personnel.map((p) => ({ ...p, isFriend: false })),
     logs: [
       makeLog(state.age, state.year, 'crisis', `Died at age ${state.age}`, cause),
       ...state.logs,
@@ -4214,22 +4310,50 @@ export function continueAsHeir(
   const inheritedPresidency = state.stateMetrics.onePartyState;
   const heirAge = Math.max(18, heir.age);
 
-  const inheritedPersonnel = state.personnel.map((npc) =>
-    npc.bitter
-      ? {
-          ...npc,
-          loyalty: clamp(npc.loyalty - 8),
-          thought: `Never forgave the ${heir.name.split(' ').slice(-1)[0]} dynasty.`,
-        }
-      : npc
-  );
+  // Fresh political cast for heir's generation: zero inherited allies/friends, no 100-year-old NPCs
+  const freshPersonnel: NpcCharacter[] = SEEDED_NPCS.map((s, idx) => {
+    const first = pickRandom(FIRST_NAMES, rng);
+    const last = pickRandom(LAST_NAMES, rng);
+    const titlePrefix =
+      s.role === 'MP'
+        ? 'MP '
+        : s.role === 'Minister'
+        ? 'Min. '
+        : s.role === 'General'
+        ? 'Gen. '
+        : s.role === 'Intel'
+        ? 'Dir. '
+        : s.role === 'Police'
+        ? 'Insp. '
+        : '';
+    return {
+      ...s,
+      id: `npc_heir_${state.generation + 1}_${idx + 1}`,
+      name: `${titlePrefix}${first} ${last}`,
+      age: 28 + Math.floor(rng() * 28),
+      loyalty: clamp(46 + Math.floor(rng() * 22)),
+      bitter: false,
+      isFriend: false,
+      isPlotting: s.isPlotting && rng() < 0.4,
+      plotDiscovered: false,
+      intelBought: false,
+      alive: true,
+      retired: false,
+      mood: 'Neutral',
+    };
+  });
+
+  const inheritedHomes = getOwnedHousingIds(state);
+  const inheritedAssets = [...state.ownedAssets];
+  const freshPeopleCohort = generateInitialPeople(state.homeVillage, rng, state.year, true);
+  const freshPartyStructures = createInitialPartyStructures(freshPersonnel, rng);
 
   const heirTenders = getActiveTenders(TENDER_POOL, rng, {
     year: state.year,
     excludeTemplateIds: state.recentTenderIds,
   });
 
-  return {
+  const heirState: GameState = {
     ...state,
     screen: 'playing',
     playerName: heir.name,
@@ -4258,7 +4382,8 @@ export function continueAsHeir(
         demandNoticeSent: false,
         courtSummonsIssued: false,
       })),
-    ownedAssets: [...state.ownedAssets],
+    ownedAssets: inheritedAssets,
+    inheritedAssetIds: inheritedAssets,
     businesses: state.businesses.map((b) => ({ ...b })),
     companies: state.companies.map((c) => ({
       ...c,
@@ -4277,12 +4402,14 @@ export function continueAsHeir(
     inSchoolYears: 0,
     criminalRecord: [],
     nameRecognition: inheritedPresidency ? 40 : 0,
+    popularityScore: inheritedPresidency ? 28 : 12,
     draftedTeamIds: [],
     enteredPolitics: inheritedPresidency,
     halfYear: 0,
     crimeHeat: 0,
     treasonWarrantActive: false,
-    personnel: inheritedPersonnel,
+    personnel: freshPersonnel,
+    people: freshPeopleCohort,
     stats: {
       approval: inheritedPresidency ? 32 : 24,
       integrity: inheritedPresidency ? 40 : 62,
@@ -4318,8 +4445,8 @@ export function continueAsHeir(
     ),
     unansweredComplaints: 0,
     annualDuesPaid: 0,
-    partyStructures: state.partyStructures,
-    playerPartyRole: null,
+    partyStructures: freshPartyStructures,
+    playerPartyRole: inheritedPresidency ? 'leader' : null,
     treasuryRequests: generateMemberTreasuryRequests(state.year, inheritedPresidency ? 'BDP' : state.playerPartyId, rng),
     treasurerEmbezzledTotal: 0,
     primaryWonForOffice: null,
@@ -4349,9 +4476,13 @@ export function continueAsHeir(
     annualRentCost: ANNUAL_HOUSE_RENT,
     rentArrears: 0,
     rentedHousingId: null,
-    ownedHousingIds: getOwnedHousingIds(state),
+    ownedHousingIds: inheritedHomes,
+    inheritedHousingIds: inheritedHomes,
     rentedOutHousingIds: [],
-    primaryHousingId: state.primaryHousingId ?? (getOwnedHousingIds(state)[0] ?? null),
+    primaryHousingId:
+      state.primaryHousingId && inheritedHomes.includes(state.primaryHousingId)
+        ? state.primaryHousingId
+        : (inheritedHomes[0] ?? null),
     officialResidence: inheritedPresidency ? 'state_house' : 'none',
     housingNotice: inheritedPresidency
       ? 'Inherited State House (Official Presidential Compound) with Maximum Security.'
@@ -4370,11 +4501,12 @@ export function continueAsHeir(
           : `Generation ${state.generation + 1}: Inherited Family Estate as ${heir.name}`,
         inheritedPresidency
           ? `Assumed office under One-Party decree with ${formatMoney(inheritedCash)} & ${formatMoney(inheritedDebt)} dynasty debt.`
-          : `Inherited ONLY money (${formatMoney(inheritedCash)} after 20% estate tax), ${state.ownedAssets.length} asset(s), ${state.businesses.length} business(es), and ${formatMoney(inheritedDebt)} debt. Start your own education, job, and career path!`
+          : `Inherited ONLY money (${formatMoney(inheritedCash)} after 20% estate tax), ${inheritedAssets.length} asset(s), ${inheritedHomes.length} home(s), ${state.businesses.length} business(es), and ${formatMoney(inheritedDebt)} debt. Fresh Citizens & Politicians cohort — Allies reset to 0!`
       ),
       ...state.logs.slice(0, 12),
     ],
   };
+  return syncPoliticalRolesAndTitles(heirState, rng);
 }
 
 export function ageUpYear(
@@ -4473,7 +4605,14 @@ export function ageUpYear(
     curState = logBankTransaction(curState, Math.abs(bizProfit), 'outflow', 'business', `Business Downturn Loss (${formatMoney(bizProfit)})`);
   }
   if (rentalIncome > 0) {
-    curState = logBankTransaction(curState, rentalIncome, 'inflow', 'property', `Rental Property Yield (${formatMoney(rentalIncome)})`);
+    const rentedLabels = (state.rentedOutHousingIds ?? [])
+      .map((id) => getHousingSpec(id)?.name)
+      .filter((n): n is string => Boolean(n));
+    const rentalNote =
+      rentedLabels.length > 0
+        ? `Rental Property Yield (${rentedLabels.join(', ')}): +${formatMoney(rentalIncome)}`
+        : `Rental Property Yield (${formatMoney(rentalIncome)})`;
+    curState = logBankTransaction(curState, rentalIncome, 'inflow', 'property', rentalNote);
   }
   let newOverdraftAdded = 0;
   const housingUpkeepTotal = propertyUpkeep + assetUpkeep + securityUpkeep + rentCharge;
@@ -4696,7 +4835,7 @@ export function ageUpYear(
     if (!npc.alive || npc.retired) return npc;
 
     const aged = npc.age + 1;
-    if (aged >= 70 && rng() < 0.3) {
+    if (aged >= 78 || (aged >= 70 && rng() < 0.3)) {
       return {
         ...npc,
         age: aged,
@@ -5226,6 +5365,28 @@ export function ageUpYear(
   const finalHeat = treasurerTurn.statePatch.crimeHeat ?? nextHeat;
   const finalStats = treasurerTurn.statePatch.stats ?? nextStats;
 
+  // Ongoing leadership sabotage retaliation after failed higher-role challenge
+  const sabotageTurn = runAnnualSabotageTick(
+    {
+      ...state,
+      age: nextAge,
+      year: nextYear,
+      playerPartyId: finalPlayerParty,
+      route: finalRoute,
+      isPartyLeader: finalIsPartyLeader,
+      playerPartyRole: finalPlayerPartyRole,
+      partyConfidence:
+        treasurerTurn.statePatch.partyConfidence ?? state.partyConfidence ?? 70,
+      stats: finalStats,
+    },
+    nextYear,
+    rng
+  );
+  extraLogs.push(...sabotageTurn.extraLogs);
+  newRumors.push(...sabotageTurn.extraRumors);
+  finalStats.loyalty = clamp(finalStats.loyalty + sabotageTurn.loyaltyDelta);
+  finalStats.approval = clamp(finalStats.approval + sabotageTurn.approvalDelta);
+
   const nextMutiShield = Math.max(0, (state.mutiCoupShieldYears ?? 0) - 1);
 
   const seatCopy = { ...m.partySeats };
@@ -5322,7 +5483,13 @@ export function ageUpYear(
     homeWardTrust: nextWardTrust,
     influence: nextInfluence,
     playerName: multiStudyTurn.playerName,
-    following: state.following + studyTurn.followingDelta + multiStudyTurn.followingDelta,
+    following: Math.max(
+      0,
+      state.following +
+        studyTurn.followingDelta +
+        multiStudyTurn.followingDelta +
+        sabotageTurn.followingDelta
+    ),
     degree: multiStudyTurn.degree ?? studyTurn.degree,
     studyingField: studyTurn.studyingField,
     inSchoolYears: multiStudyTurn.activeCourse
@@ -5368,7 +5535,13 @@ export function ageUpYear(
     partyCashLoyaltyGained: treasurerTurn.statePatch.partyCashLoyaltyGained ?? 0,
     treasuryRequests: finalTreasuryRequests,
     primaryWonForOffice: null,
-    primaryBlockedOffice: null,
+    primaryBlockedOffice: sabotageTurn.primaryBlockedOffice,
+    eldersGoodwill: clamp((state.eldersGoodwill ?? 35) + sabotageTurn.eldersDelta),
+    leadershipSabotage: sabotageTurn.leadershipSabotage,
+    wardCampaign: ensureWardCampaignState(
+      { ...state, year: nextYear, age: nextAge },
+      rng
+    ),
     ...(() => {
       const nextEditionArticles = generateAnnualChronicleEdition(
         {
@@ -5388,6 +5561,9 @@ export function ageUpYear(
       );
       const leakedPlayerArticles = [];
       for (const entry of extraLogs) {
+        if (sabotageTurn.newArticles.some((a) => a.headline === entry.headline)) {
+          continue;
+        }
         const verdict = isChronicleWorthyHeadline(entry.category, entry.headline);
         if (!verdict) continue;
         if (!verdict.alwaysPublish) {
@@ -5407,13 +5583,16 @@ export function ageUpYear(
         });
       }
       const nextChronicle = [
+        ...sabotageTurn.newArticles,
         ...leakedPlayerArticles,
         ...nextEditionArticles,
         ...(state.chronicleArticles ?? []),
       ].slice(0, 64);
       return {
         chronicleArticles: nextChronicle,
-        unreadChronicle: (state.unreadChronicle ?? 0) + (leakedPlayerArticles.length > 0 ? 1 : 0),
+        unreadChronicle:
+          (state.unreadChronicle ?? 0) +
+          (leakedPlayerArticles.length > 0 || sabotageTurn.newArticles.length > 0 ? 1 : 0),
         editorBribedYears: Math.max(0, (state.editorBribedYears ?? 0) - 1),
         people: socialAge.people,
         popularityScore: clamp(socialAge.popularityScore + soccerTurn.popularityDelta),
@@ -5808,7 +5987,7 @@ export function ageUpYear(
     }
   }
 
-  return nextState;
+  return syncOfficialResidence(state, syncPoliticalRolesAndTitles(nextState, rng));
 }
 
 // --- LIVE PRESS CONFERENCE / AMBUSH INTERVIEW (10s TIMER) ---
@@ -6112,7 +6291,7 @@ export function bribeNpcToDefect(
   seatsCopy[state.playerPartyId] = (seatsCopy[state.playerPartyId] ?? 0) + shift;
   const seatSummary = syncSeatTotals(seatsCopy, state.stateMetrics.rulingPartyId);
 
-  return {
+  const defectedState: GameState = {
     ...state,
     actionPoints: state.actionPoints - 1,
     bankBalance: state.bankBalance - cost,
@@ -6156,6 +6335,7 @@ export function bribeNpcToDefect(
       ...state.logs,
     ],
   };
+  return syncOfficialResidence(state, syncPoliticalRolesAndTitles(defectedState, rng));
 }
 
 // --- SECURITY APPARATUS & PERSONAL SECURITY ---
@@ -6596,6 +6776,22 @@ export function resolveElectionRiggingChallenge(
   choice: 'observers' | 'leak_tallies' | 'high_court' | 'mass_protests',
   rng: Rng = Math.random
 ): GameState {
+  if (challenge.preview.targetOffice > 3) {
+    return {
+      ...state,
+      activeModal: { type: 'none' },
+      logs: [
+        makeLog(
+          state.age,
+          state.year,
+          'career',
+          'Blocked: Direct Ballot Restricted to VDC, Councillor & MP',
+          'Cabinet Minister, Vice President / Leader of the Opposition, and President cannot be won via standalone popular vote.'
+        ),
+        ...state.logs,
+      ],
+    };
+  }
   const winChance =
     choice === 'leak_tallies'
       ? 64 + (state.stats.smarts - 50) * 0.4
@@ -6633,16 +6829,9 @@ export function resolveElectionRiggingChallenge(
     state.highestOffice,
     challenge.preview.targetOffice
   ) as OfficeId;
-  const isOppPres =
-    challenge.preview.targetOffice === 6 && state.route === 'opposition';
-  const assignedMinistry: MinistryId | null =
-    challenge.preview.targetOffice === 4
-      ? pickRandom(['finance', 'defense', 'education', 'mines'] as const, rng)
-      : challenge.preview.targetOffice === 6
-      ? null
-      : state.ministry;
+  const assignedMinistry: MinistryId | null = state.ministry;
 
-  let next: GameState = {
+  const next: GameState = {
     ...state,
     office: challenge.preview.targetOffice,
     highestOffice: newHighest,
@@ -6650,7 +6839,6 @@ export function resolveElectionRiggingChallenge(
     dutiesDoneThisYear: [],
     ministry: assignedMinistry,
     ministryWorkDoneThisYear: false,
-    isPartyLeader: challenge.preview.targetOffice >= 5 ? true : state.isPartyLeader,
     influence: clamp(state.influence + 6),
     following: state.following + 2500,
     rivals: syncRivalsForTier(
@@ -6692,32 +6880,7 @@ export function resolveElectionRiggingChallenge(
     ],
   };
 
-  if (isOppPres) {
-    const formerPres = `${pickRandom(FIRST_NAMES, rng)} ${pickRandom(LAST_NAMES, rng)}`;
-    const nextRulingPid: PartyId =
-      next.playerPartyId === 'IND' ? 'BNF' : next.playerPartyId;
-    const seatsCopy = { ...next.stateMetrics.partySeats };
-    seatsCopy[nextRulingPid] = 38;
-    seatsCopy[next.stateMetrics.rulingPartyId] = 17;
-    const synced = syncSeatTotals(seatsCopy, nextRulingPid);
-    next = {
-      ...next,
-      playerPartyId: nextRulingPid,
-      route: 'ruling',
-      isPartyLeader: true,
-      stateMetrics: {
-        ...next.stateMetrics,
-        rulingPartyId: nextRulingPid,
-        treasury: Math.max(160, Math.round(next.stateMetrics.treasury * 0.25)),
-        nationalDebt: Math.round(next.stateMetrics.nationalDebt * 1.18),
-        ...synced,
-        rulingApproval: next.stats.approval,
-      },
-      stats: { ...next.stats, loyalty: clamp(44) },
-      activeModal: { type: 'transfer_of_power', formerPresident: formerPres },
-    };
-  }
-  return next;
+  return syncOfficialResidence(state, syncPoliticalRolesAndTitles(next, rng));
 }
 
 // --- EXTRA ALIVE-WORLD CURVEBALL RESOLVERS ---
@@ -6800,7 +6963,7 @@ export function resolveByElection(
     seatsCopy[oppPid] = clamp(seatsCopy[oppPid] - seatShift, 2, 48);
   }
   const syncedByElec = syncSeatTotals(seatsCopy, state.stateMetrics.rulingPartyId);
-  return {
+  const byElecState: GameState = {
     ...state,
     bankBalance: state.bankBalance - cost,
     activeModal: { type: 'none' },
@@ -6824,6 +6987,7 @@ export function resolveByElection(
       ...state.logs,
     ],
   };
+  return syncOfficialResidence(state, syncPoliticalRolesAndTitles(byElecState, rng));
 }
 
 // --- NATIONAL ECONOMY, REVENUE & DEBT MANAGEMENT ---
@@ -7281,6 +7445,7 @@ export function advanceHalfYear(
       halfYear: 1,
       actionPoints: state.maxActionPoints,
       partyAssets: refreshedAssets,
+      people: rotateSocialPeopleHalfYear(state, rng),
       unreadChronicle: (state.unreadChronicle ?? 0) + 1,
       logs: [
         makeLog(state.age, state.year, activePol ? 'career' : 'news', headline, detail),
@@ -7444,14 +7609,32 @@ export {
   isPlayerLeaderOfOpposition,
   isPlayerPartyTreasurer,
   launchPartyRolePrimary,
+  launchSeatPrimary,
   performPartyRoleDuty,
   requestFromPartyTreasury,
+  resolvePlayerOfficeTitle,
   resolvePrimaryBallot,
   runAnnualTreasurerTurn,
   runForPartyRole,
   shouldTriggerPrimary,
   skimPartyTreasury,
+  syncPoliticalRolesAndTitles,
 } from './partyStructures';
+
+export {
+  CAMPAIGN_BUDGET_PRESETS,
+  CAMPAIGN_CAR_COST,
+  FLIER_TIERS,
+  MAX_CAMPAIGN_CARS,
+  PARTY_BADGE_COLORS,
+  commitWardCampaignBudget,
+  computeCampaignEffortBonus,
+  deployCampaignCar,
+  distributeCampaignFliers,
+  ensureWardCampaignState,
+  generateLocalPartyRivals,
+  runAnnualSabotageTick,
+} from './wardCampaign';
 
 export {
   COURSE_CATALOG,
@@ -7557,6 +7740,7 @@ export {
   getWeddingCost,
   hireSocialNpc,
   partyWithSocialNpc,
+  rotateSocialPeopleHalfYear,
   shouldPromoteToAlly,
   spendTimeWithSpouse,
 } from './peopleSystem';

@@ -125,13 +125,23 @@ export function getWeddingCost(npc: SocialNpc, tier: WeddingTierId): number {
 const ROTATE_FIRST = [
   'Boitumelo', 'Kagiso', 'Goitseone', 'Phenyo', 'Lerato', 'Tshepo', 'Oatile', 'Tlotlo',
   'Amantle', 'Rethabile', 'Lesedi', 'Kelebogile', 'Gorata', 'Tumi', 'Kabelo', 'Mpho',
+  'Katlego', 'Oratile', 'Bontle', 'Khumo', 'Thabo', 'Gomolemo', 'Itumeleng', 'Ponego',
+  'Refilwe', 'Masego', 'Keabetswe', 'Letlotlo', 'Botho', 'Koketso', 'Ontiretse', 'Dineo',
 ];
 const ROTATE_LAST = [
   'Mogae', 'Masire', 'Kebonang', 'Motsumi', 'Kgosiemang', 'Dintwa', 'Seleka', 'Naledi',
   'Phiri', 'Rampa', 'Tau', 'Moeng', 'Molefe', 'Khumalo', 'Moyo', 'Nkosi',
+  'Gaolathe', 'Morake', 'Sebego', 'Mothibi', 'Tlou', 'Setlhare', 'Letsatsi', 'Rantao',
+  'Modise', 'Kgosi', 'Sechele', 'Motlhagodi', 'Radibe', 'Moroka', 'Dikgang', 'Mokalake',
 ];
-const ROTATE_TOWNS = ['Gaborone', 'Francistown', 'Maun', 'Serowe', 'Palapye', 'Lobatse', 'Kanye', 'Broadhurst'];
+const ROTATE_TOWNS = ['Gaborone', 'Francistown', 'Maun', 'Serowe', 'Palapye', 'Lobatse', 'Kanye', 'Broadhurst', 'Phakalane', 'Molepolole', 'Mahalapye', 'Kasane'];
 const ROTATE_PARTIES = ['BDP', 'BNF', 'BCP', 'AP'];
+
+const TARGET_CITIZEN_POOL = 44;
+const TARGET_POLITICIAN_POOL = 20;
+const MAX_CASUAL_CITIZEN_AGE = 78;
+const MAX_CASUAL_POLITICIAN_AGE = 74;
+const MAX_ALLY_LIFESPAN = 90;
 
 function clamp(n: number, min = 0, max = 100): number {
   return Math.max(min, Math.min(max, n));
@@ -188,8 +198,15 @@ export function shouldPromoteToAlly(npc: SocialNpc): boolean {
   );
 }
 
-export function generateInitialPeople(homeTown = 'Gaborone'): SocialNpc[] {
-  return [
+export function generateInitialPeople(
+  homeTown = 'Gaborone',
+  rng: PeopleRng = Math.random,
+  baseYear = 2026,
+  freshCohortOnly = false
+): SocialNpc[] {
+  const signatureCast: SocialNpc[] = freshCohortOnly
+    ? []
+    : [
     // --- CITIZENS (Allies starts strictly EMPTY!) ---
     {
       id: 'npc_social_thato',
@@ -425,16 +442,47 @@ export function generateInitialPeople(homeTown = 'Gaborone'): SocialNpc[] {
       bio: 'Popular municipal powerbroker who shapes district development contracts.',
     },
   ];
+
+  const existingNames = new Set(signatureCast.map((p) => p.name));
+  const citizenTarget = TARGET_CITIZEN_POOL;
+  const politicianTarget = TARGET_POLITICIAN_POOL;
+  const existingCitizens = signatureCast.filter((p) => p.directoryCategory !== 'politician').length;
+  const existingPoliticians = signatureCast.filter((p) => p.directoryCategory === 'politician').length;
+
+  const extraCitizens: SocialNpc[] = [];
+  for (let i = 0; i < Math.max(0, citizenTarget - existingCitizens); i++) {
+    const npc = generateFreshSocialNpc('citizen', baseYear, i + 1, rng, existingNames);
+    existingNames.add(npc.name);
+    extraCitizens.push(npc);
+  }
+
+  const extraPoliticians: SocialNpc[] = [];
+  for (let i = 0; i < Math.max(0, politicianTarget - existingPoliticians); i++) {
+    const npc = generateFreshSocialNpc('politician', baseYear, i + 1, rng, existingNames);
+    existingNames.add(npc.name);
+    extraPoliticians.push(npc);
+  }
+
+  return [...signatureCast, ...extraCitizens, ...extraPoliticians];
 }
 
 function generateFreshSocialNpc(
   category: 'citizen' | 'politician',
   year: number,
   idx: number,
-  rng: PeopleRng = Math.random
+  rng: PeopleRng = Math.random,
+  usedNames?: Set<string>
 ): SocialNpc {
-  const fn = ROTATE_FIRST[Math.floor(rng() * ROTATE_FIRST.length)] ?? 'Kagiso';
-  const ln = ROTATE_LAST[Math.floor(rng() * ROTATE_LAST.length)] ?? 'Motsumi';
+  let fn = ROTATE_FIRST[Math.floor(rng() * ROTATE_FIRST.length)] ?? 'Kagiso';
+  let ln = ROTATE_LAST[Math.floor(rng() * ROTATE_LAST.length)] ?? 'Motsumi';
+  if (usedNames) {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const candidate = `${fn} ${ln}`;
+      if (!usedNames.has(candidate)) break;
+      fn = ROTATE_FIRST[Math.floor(rng() * ROTATE_FIRST.length)] ?? 'Kagiso';
+      ln = ROTATE_LAST[Math.floor(rng() * ROTATE_LAST.length)] ?? 'Motsumi';
+    }
+  }
   const town = ROTATE_TOWNS[Math.floor(rng() * ROTATE_TOWNS.length)] ?? 'Gaborone';
 
   if (category === 'politician') {
@@ -444,16 +492,18 @@ function generateFreshSocialNpc(
       { title: 'Parliamentary Aspirant', office: 'Contender' },
       { title: 'Youth League Chair', office: 'Youth Chair' },
       { title: 'Deputy Minister', office: 'Cabinet' },
+      { title: 'Branch Organizer', office: 'Branch Sec' },
+      { title: 'Regional Whip', office: 'Whip' },
     ];
     const pickRole = roles[Math.floor(rng() * roles.length)] ?? roles[0];
     return {
-      id: `npc_pol_${year}_${idx}_${Math.floor(rng() * 9999)}`,
+      id: `npc_pol_${year}_${idx}_${Math.floor(rng() * 99999)}`,
       name: `${fn} ${ln}`,
       archetype: 'Party Activist',
       roleTitle: `${pickRole.title} (${partyCode})`,
       officeLabel: pickRole.office,
       partyCode,
-      age: 26 + Math.floor(rng() * 28),
+      age: 25 + Math.floor(rng() * 27),
       town,
       relationshipType: 'acquaintance',
       directoryCategory: 'politician',
@@ -464,7 +514,7 @@ function generateFreshSocialNpc(
       looks: 52 + Math.floor(rng() * 32),
       wealthStandards: 38 + Math.floor(rng() * 44),
       expectedSalary: 22000 + Math.floor(rng() * 38000),
-      bio: `New face on the ${town} political scene campaigning for ${partyCode}.`,
+      bio: `Active on the ${town} political scene organizing for ${partyCode}.`,
     };
   }
 
@@ -478,12 +528,23 @@ function generateFreshSocialNpc(
     Influencer: 'Digital Creator',
     'Party Activist': 'Local Organizer',
   };
+  const sectorFits: Array<{ sector: BusinessSectorId; role: WorkerRole }> = [
+    { sector: 'construction', role: 'site_foremen' },
+    { sector: 'transport', role: 'fleet_managers' },
+    { sector: 'security', role: 'ops_director' },
+    { sector: 'warehouse', role: 'warehouse_managers' },
+    { sector: 'farming', role: 'farm_managers' },
+  ];
+  const fit = arch === 'Professional' || arch === 'Businessperson'
+    ? sectorFits[Math.floor(rng() * sectorFits.length)]
+    : undefined;
+
   return {
-    id: `npc_cit_${year}_${idx}_${Math.floor(rng() * 9999)}`,
+    id: `npc_cit_${year}_${idx}_${Math.floor(rng() * 99999)}`,
     name: `${fn} ${ln}`,
     archetype: arch,
     roleTitle: roleMap[arch],
-    age: 21 + Math.floor(rng() * 22),
+    age: 20 + Math.floor(rng() * 25),
     town,
     relationshipType: 'acquaintance',
     directoryCategory: 'citizen',
@@ -493,8 +554,10 @@ function generateFreshSocialNpc(
     popularity: 35 + Math.floor(rng() * 52),
     looks: 58 + Math.floor(rng() * 35),
     wealthStandards: arch === 'Socialite' || arch === 'Influencer' ? 72 + Math.floor(rng() * 22) : 34 + Math.floor(rng() * 38),
+    sectorFit: fit?.sector,
+    workerRoleFit: fit?.role,
     expectedSalary: 18000 + Math.floor(rng() * 30000),
-    bio: `Recently arrived in ${town} looking for fresh networks and opportunities.`,
+    bio: `Working in ${town} and building fresh civic and business networks.`,
   };
 }
 
@@ -1039,8 +1102,58 @@ export function hireSocialNpc(
 }
 
 /**
- * Dynamic annual aging, directory rotation (preserving Allies/Dates/Spouse permanently!),
- * and marriage/divorce collapse checks.
+ * 6-month (half-year) dynamic directory rotation over months:
+ * keeps Allies intact during the player's lifetime, retires elders past max lifespan,
+ * and rotates out oldest casual faces for fresh young/working adults.
+ */
+export function rotateSocialPeopleHalfYear(
+  state: GameState,
+  rng: PeopleRng = Math.random
+): SocialNpc[] {
+  const existing = state.people ?? [];
+  const savedPermanent = existing.filter((p) => p.isAlly);
+  const casualCitizens = existing.filter(
+    (p) => !p.isAlly && p.directoryCategory !== 'politician' && p.age < MAX_CASUAL_CITIZEN_AGE
+  );
+  const casualPoliticians = existing.filter(
+    (p) => !p.isAlly && p.directoryCategory === 'politician' && p.age < MAX_CASUAL_POLITICIAN_AGE
+  );
+
+  // Rotate oldest casual faces from the front of the list
+  const dropCit = Math.min(3, Math.max(0, casualCitizens.length - 10));
+  const dropPol = Math.min(2, Math.max(0, casualPoliticians.length - 5));
+  const keptCitizens = casualCitizens.slice(dropCit);
+  const keptPoliticians = casualPoliticians.slice(dropPol);
+
+  const usedNames = new Set(existing.map((p) => p.name));
+  const newCitizens: SocialNpc[] = [];
+  const neededCit = Math.max(2, TARGET_CITIZEN_POOL - keptCitizens.length);
+  for (let i = 0; i < Math.min(6, neededCit); i++) {
+    const npc = generateFreshSocialNpc('citizen', state.year, 50 + i, rng, usedNames);
+    usedNames.add(npc.name);
+    newCitizens.push(npc);
+  }
+
+  const newPoliticians: SocialNpc[] = [];
+  const neededPol = Math.max(1, TARGET_POLITICIAN_POOL - keptPoliticians.length);
+  for (let i = 0; i < Math.min(4, neededPol); i++) {
+    const npc = generateFreshSocialNpc('politician', state.year, 50 + i, rng, usedNames);
+    usedNames.add(npc.name);
+    newPoliticians.push(npc);
+  }
+
+  return [
+    ...savedPermanent,
+    ...keptCitizens,
+    ...newCitizens,
+    ...keptPoliticians,
+    ...newPoliticians,
+  ];
+}
+
+/**
+ * Dynamic annual aging, elder retirement/removal, directory rotation
+ * (preserving Allies/Dates/Spouse during lifetime!), and marriage/divorce collapse checks.
  */
 export function ageSocialPeopleYear(
   state: GameState,
@@ -1063,7 +1176,6 @@ export function ageSocialPeopleYear(
   let divorced = false;
   let nextSpouse = state.spouse;
 
-  // Keep ALL Allies, Dates, Partners, Spouse, and Hired Staff permanently saved!
   const aged = existing.map((p) => {
     const nextAge = p.age + 1;
     const nextAff =
@@ -1074,18 +1186,76 @@ export function ageSocialPeopleYear(
     return { ...updated, isAlly: shouldPromoteToAlly(updated) };
   });
 
-  const savedPermanent = aged.filter((p) => p.isAlly);
-  const casualCitizens = aged.filter((p) => !p.isAlly && p.directoryCategory !== 'politician');
-  const casualPoliticians = aged.filter((p) => !p.isAlly && p.directoryCategory === 'politician');
+  // Allies remain persistent during the character's lifetime, retiring naturally only at extreme old age
+  const savedPermanent: SocialNpc[] = [];
+  for (const p of aged) {
+    if (!p.isAlly) continue;
+    if (p.age >= MAX_ALLY_LIFESPAN + 2 || (p.age >= MAX_ALLY_LIFESPAN - 2 && rng() < 0.35)) {
+      if (nextSpouse && (nextSpouse.spouseNpcId === p.id || nextSpouse.name === p.name)) {
+        nextSpouse = null;
+        extraLogs.push(
+          mkLog(
+            state.age + 1,
+            state.year + 1,
+            'family',
+            `${p.name} Passed Away of Old Age`,
+            `Your longtime spouse ${p.name} died peacefully at age ${p.age}.`
+          )
+        );
+      } else {
+        extraLogs.push(
+          mkLog(
+            state.age + 1,
+            state.year + 1,
+            'career',
+            `Longtime Ally ${p.name} Passed Away`,
+            `Your ally ${p.name} passed away of old age at ${p.age}.`
+          )
+        );
+      }
+      continue;
+    }
+    savedPermanent.push(p);
+  }
 
-  // Rotate ~2 casual citizens & 1-2 politicians each year with fresh faces
-  const keptCitizens = casualCitizens.slice(0, Math.max(4, casualCitizens.length - 2));
-  const keptPoliticians = casualPoliticians.slice(0, Math.max(2, casualPoliticians.length - 1));
-  const newCitizens = [
-    generateFreshSocialNpc('citizen', state.year, 1, rng),
-    generateFreshSocialNpc('citizen', state.year, 2, rng),
-  ];
-  const newPoliticians = [generateFreshSocialNpc('politician', state.year, 1, rng)];
+  // Retire/remove casual elders past max lifespan
+  const casualCitizens = aged.filter(
+    (p) =>
+      !p.isAlly &&
+      p.directoryCategory !== 'politician' &&
+      p.age < MAX_CASUAL_CITIZEN_AGE &&
+      !(p.age >= MAX_CASUAL_CITIZEN_AGE - 4 && rng() < 0.35)
+  );
+  const casualPoliticians = aged.filter(
+    (p) =>
+      !p.isAlly &&
+      p.directoryCategory === 'politician' &&
+      p.age < MAX_CASUAL_POLITICIAN_AGE &&
+      !(p.age >= MAX_CASUAL_POLITICIAN_AGE - 4 && rng() < 0.4)
+  );
+
+  // Rotate oldest casual faces out from the front and spawn fresh young/working adults
+  const dropCit = Math.min(4, Math.max(0, casualCitizens.length - 12));
+  const dropPol = Math.min(2, Math.max(0, casualPoliticians.length - 6));
+  const keptCitizens = casualCitizens.slice(dropCit);
+  const keptPoliticians = casualPoliticians.slice(dropPol);
+
+  const usedNames = new Set(aged.map((p) => p.name));
+  const neededCitizens = Math.max(2, TARGET_CITIZEN_POOL - keptCitizens.length);
+  const newCitizens: SocialNpc[] = [];
+  for (let i = 0; i < neededCitizens; i++) {
+    const npc = generateFreshSocialNpc('citizen', state.year, i + 1, rng, usedNames);
+    usedNames.add(npc.name);
+    newCitizens.push(npc);
+  }
+
+  const neededPoliticians = Math.max(1, TARGET_POLITICIAN_POOL - keptPoliticians.length);
+  const newPoliticians: SocialNpc[] = [];
+  for (let i = 0; i < neededPoliticians; i++) {
+    const npc = generateFreshSocialNpc('politician', state.year, i + 1, rng, usedNames);
+    usedNames.add(npc.name);
+    newPoliticians.push(npc);
+  }
 
   let finalPeople = [...savedPermanent, ...keptCitizens, ...newCitizens, ...keptPoliticians, ...newPoliticians];
 
