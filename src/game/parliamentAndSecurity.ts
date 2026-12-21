@@ -420,6 +420,8 @@ export function finalizeGeneralElectionTally(
       ministry: nextMinistry,
       lastGeneralElectionYear: state.year,
       nextGeneralElectionYear: nextScheduleYear,
+      lastPrimaryAlertYear: null,
+      lastGeneralNextYearAlertYear: null,
       activeContestedOffice: carriedDefenseTier,
       primaryWonForOffice: carriedNomSeat ? carriedOfficeId : null,
       primaryNominationSeat: carriedNomSeat,

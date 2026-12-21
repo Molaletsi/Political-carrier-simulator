@@ -22,6 +22,8 @@ import {
   withdrawActiveNomination,
 } from '../game/engine';
 import type { CampaignTier, FlierTierId, GameState } from '../types/game';
+import { CharacterSpeechCard } from './CharacterPortrait';
+import { pickNonRepeatingDialogue } from '../data/characterDialogues';
 import {
   ArrowUpRight,
   Car,
@@ -99,6 +101,20 @@ export const CampaignConsole: React.FC<CampaignConsoleProps> = ({
     state.settlements.find((s) => s.kind === 'Town')?.name ??
     state.settlements.find((s) => s.id !== state.settlements[0]?.id)?.name ??
     'Regional Town';
+
+  const topRival = standings.find((r) => !r.isPlayer) ?? null;
+  const playerRow = standings.find((r) => r.isPlayer) ?? null;
+  const rivalDiff = playerRow && topRival ? playerRow.supportPct - topRival.supportPct : -10;
+  const rivalSit =
+    Math.abs(rivalDiff) <= 3
+      ? 'close_race'
+      : rivalDiff > 3
+      ? 'trailing_pct'
+      : 'leading_pct';
+  const rivalQuote = useMemo(() => {
+    if (!topRival) return '';
+    return pickNonRepeatingDialogue('rival', rivalSit).line.text;
+  }, [topRival?.id, rivalSit, state.year]);
 
   const handleCommitBudget = () => {
     const res = commitWardCampaignBudget(state, budgetDraft);
@@ -447,6 +463,17 @@ export const CampaignConsole: React.FC<CampaignConsoleProps> = ({
             );
           })}
         </div>
+
+        {topRival && (
+          <CharacterSpeechCard
+            kind="rival"
+            speakerName={topRival.name}
+            speakerRole={`${topRival.partyId} Rival`}
+            quote={rivalQuote}
+            tone={rivalDiff > 3 ? 'emerald' : 'rose'}
+            compact
+          />
+        )}
 
         {/* Progressive Campaign Tier Unlock Controls */}
         {!isNominatedLocked && (!councillorUnlocked || !mpUnlocked) && (

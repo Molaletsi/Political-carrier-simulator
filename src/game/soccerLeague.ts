@@ -1,5 +1,8 @@
 import { maybePublishPlayerStory } from './chronicleSystem';
-import { logBankTransaction } from './loanUnderwriting';
+import {
+  checkDormantJudgmentOnAssetPurchase,
+  logBankTransaction,
+} from './loanUnderwriting';
 import type {
   ClubTicketTier,
   CoachStyle,
@@ -353,28 +356,30 @@ export function buySoccerClub(
     return { state, ok: false, message: `Need ${fmt(club.purchasePrice)} to purchase ${club.name}.` };
   }
 
-  return {
-    state: {
-      ...state,
-      bankBalance: state.bankBalance - club.purchasePrice,
-      popularityScore: clamp((state.popularityScore ?? 15) + 10),
-      soccerLeague: {
-        ...league,
-        clubs: league.clubs.map((c) =>
-          c.id === clubId ? { ...c, playerOwned: true, fanMorale: clamp(c.fanMorale + 8) } : c
-        ),
-      },
-      logs: [
-        mkLog(
-          state.age,
-          state.year,
-          'finance',
-          `Bought Soccer Club: ${club.name} (-${fmt(club.purchasePrice)})`,
-          `Took full ownership of ${club.name} (${club.stadiumCapacity.toLocaleString()} seats, Prestige ${club.prestige}).`
-        ),
-        ...state.logs,
-      ].slice(0, 80),
+  const boughtClubState: GameState = {
+    ...state,
+    bankBalance: state.bankBalance - club.purchasePrice,
+    popularityScore: clamp((state.popularityScore ?? 15) + 10),
+    soccerLeague: {
+      ...league,
+      clubs: league.clubs.map((c) =>
+        c.id === clubId ? { ...c, playerOwned: true, fanMorale: clamp(c.fanMorale + 8) } : c
+      ),
     },
+    logs: [
+      mkLog(
+        state.age,
+        state.year,
+        'finance',
+        `Bought Soccer Club: ${club.name} (-${fmt(club.purchasePrice)})`,
+        `Took full ownership of ${club.name} (${club.stadiumCapacity.toLocaleString()} seats, Prestige ${club.prestige}).`
+      ),
+      ...state.logs,
+    ].slice(0, 80),
+  };
+
+  return {
+    state: checkDormantJudgmentOnAssetPurchase(boughtClubState, club.name),
     ok: true,
     message: `You are now the proud owner of ${club.name}!`,
   };
@@ -429,26 +434,28 @@ export function foundLowerDivisionClub(
     leagueTitles: 0,
   };
 
-  return {
-    state: {
-      ...state,
-      bankBalance: state.bankBalance - cost,
-      popularityScore: clamp((state.popularityScore ?? 15) + 6),
-      soccerLeague: {
-        ...league,
-        lowerDivisionClubs: [newClub, ...league.lowerDivisionClubs],
-      },
-      logs: [
-        mkLog(
-          state.age,
-          state.year,
-          'finance',
-          `Founded ${newClub.name} (-${fmt(cost)})`,
-          `Registered in the First Division with P65,000 starting club funds. Finish top to win promotion to the Premier League!`
-        ),
-        ...state.logs,
-      ].slice(0, 80),
+  const foundedState: GameState = {
+    ...state,
+    bankBalance: state.bankBalance - cost,
+    popularityScore: clamp((state.popularityScore ?? 15) + 6),
+    soccerLeague: {
+      ...league,
+      lowerDivisionClubs: [newClub, ...league.lowerDivisionClubs],
     },
+    logs: [
+      mkLog(
+        state.age,
+        state.year,
+        'finance',
+        `Founded ${newClub.name} (-${fmt(cost)})`,
+        `Registered in the First Division with P65,000 starting club funds. Finish top to win promotion to the Premier League!`
+      ),
+      ...state.logs,
+    ].slice(0, 80),
+  };
+
+  return {
+    state: checkDormantJudgmentOnAssetPurchase(foundedState, newClub.name),
     ok: true,
     message: `Founded ${newClub.name} in the First Division!`,
   };

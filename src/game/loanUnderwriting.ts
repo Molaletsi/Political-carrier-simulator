@@ -1,7 +1,10 @@
 import type {
+  ActiveModal,
   ActiveTenderContract,
   BankLoanRecord,
   BankStatementEntry,
+  ChronicleArticle,
+  DebtDelinquencyStage,
   GameState,
   GrievanceItem,
   LifeLogEntry,
@@ -28,21 +31,66 @@ export interface UnderwritingResult {
 export const MORTGAGE_INTEREST_RATE = 0.09; // 9% fixed simple annual rate
 export const OVERDRAFT_INTEREST_RATE = 0.12; // 12% fixed simple annual rate
 export const GARNISHEE_SALARY_PCT = 0.3; // 30% annual salary garnishee after 3+ missed years
+export const DORMANT_JUDGMENT_CASH_THRESHOLD = 10000; // Stop cash collections below P10,000 when assetless; garnish 50% above P10,000
+
+export function hasSeizableAssets(input: {
+  companies?: GameState['companies'];
+  businesses?: GameState['businesses'];
+  soccerLeague?: GameState['soccerLeague'];
+  ownedHousingIds?: GameState['ownedHousingIds'];
+  ownedAssets?: string[];
+}): boolean {
+  if ((input.companies?.length ?? 0) > 0) return true;
+  if ((input.businesses?.length ?? 0) > 0) return true;
+  if ((input.ownedHousingIds?.length ?? 0) > 0) return true;
+  if ((input.ownedAssets?.length ?? 0) > 0) return true;
+  if (input.soccerLeague) {
+    if (input.soccerLeague.clubs.some((c) => c.playerOwned)) return true;
+    if (input.soccerLeague.lowerDivisionClubs.some((c) => c.playerOwned)) return true;
+  }
+  return false;
+}
+
+export function getLoanDelinquencyStage(loan: BankLoanRecord): DebtDelinquencyStage {
+  if (loan.type === 'student' || loan.interestRate <= 0) {
+    return 'current';
+  }
+  if (loan.delinquencyStage) {
+    return loan.delinquencyStage;
+  }
+  if (loan.garnisheeActive || loan.yearsMissedPayment >= 4) {
+    return 'sheriff_seizure';
+  }
+  if (loan.courtSummonsIssued || loan.yearsMissedPayment === 3) {
+    return 'court_summons';
+  }
+  if (loan.demandNoticeSent || loan.yearsMissedPayment === 2) {
+    return 'letter_of_demand';
+  }
+  return 'current';
+}
 
 export function getLoanRiskStatus(loan: BankLoanRecord): LoanRiskStatus {
   if (loan.type === 'student' || loan.interestRate <= 0) {
-    return 'Good Standing';
+    return 'Current';
   }
-  if (loan.garnisheeActive || loan.yearsMissedPayment >= 3) {
-    return 'Garnishee / Seizure Risk';
+  const stage = getLoanDelinquencyStage(loan);
+  if (stage === 'dormant_judgment') {
+    return 'Dormant Judgment — Watching Account & Assets';
   }
-  if (loan.demandNoticeSent || loan.yearsMissedPayment === 2) {
-    return 'Legal Notice';
+  if (stage === 'sheriff_seizure' || loan.garnisheeActive) {
+    return 'Sheriff Risk';
+  }
+  if (stage === 'payment_order' || stage === 'court_summons' || loan.courtSummonsIssued) {
+    return 'Summoned';
+  }
+  if (stage === 'letter_of_demand' || loan.demandNoticeSent || loan.yearsMissedPayment === 2) {
+    return 'Letter of Demand';
   }
   if (loan.yearsMissedPayment === 1) {
     return 'Overdue';
   }
-  return 'Good Standing';
+  return 'Current';
 }
 
 export function getTotalLoanBalance(loans: BankLoanRecord[]): number {
@@ -517,6 +565,13 @@ export function paySpecificLoan(
           yearsMissedPayment: 0,
           garnisheeActive: false,
           demandNoticeSent: false,
+          courtSummonsIssued: false,
+          courtOrderActive: false,
+          delinquencyStage: 'current' as DebtDelinquencyStage,
+          demandDeadlineYear: undefined,
+          courtExtensionDeadlineYear: undefined,
+          courtLegalFees: 0,
+          judgmentOriginYear: undefined,
         };
       }
       return {
@@ -528,6 +583,12 @@ export function paySpecificLoan(
           : Math.max(0, l.yearsMissedPayment - 1),
         garnisheeActive: meaningfulPayment ? false : l.garnisheeActive,
         demandNoticeSent: meaningfulPayment ? false : l.demandNoticeSent,
+        courtSummonsIssued: meaningfulPayment ? false : l.courtSummonsIssued,
+        courtOrderActive: meaningfulPayment ? false : l.courtOrderActive,
+        delinquencyStage: meaningfulPayment ? ('current' as DebtDelinquencyStage) : l.delinquencyStage,
+        demandDeadlineYear: meaningfulPayment ? undefined : l.demandDeadlineYear,
+        courtExtensionDeadlineYear: meaningfulPayment ? undefined : l.courtExtensionDeadlineYear,
+        judgmentOriginYear: meaningfulPayment ? undefined : l.judgmentOriginYear,
       };
     })
     .filter((l) => !l.paidOff && l.balance > 0);
@@ -642,14 +703,843 @@ function makeBankInboxNotice(
   };
 }
 
+function makeDebtChronicleArticle(
+  stateYear: number,
+  editionSeed: number,
+  section: ChronicleArticle['section'],
+  kicker: string,
+  headline: string,
+  body: string
+): ChronicleArticle {
+  return {
+    id: `chron_debt_${stateYear}_${editionSeed}_${Math.random().toString(36).slice(2, 6)}`,
+    year: stateYear,
+    editionNumber: Math.max(1, stateYear - 2025),
+    section,
+    kicker,
+    headline,
+    body,
+    isPlayerStory: true,
+    isLead: section === 'scandal',
+  };
+}
+
+function appendStmt(
+  stmts: BankStatementEntry[],
+  year: number,
+  halfYear: 0 | 1,
+  category: string,
+  type: 'inflow' | 'outflow',
+  amount: number,
+  balanceAfter: number,
+  note: string
+): BankStatementEntry[] {
+  const abs = Math.abs(Math.round(amount));
+  if (abs <= 0) return stmts;
+  const entry: BankStatementEntry = {
+    id: `stmt_sh_${year}_${halfYear}_${Math.random().toString(36).slice(2, 7)}`,
+    year,
+    halfYear,
+    category,
+    type,
+    amount: abs,
+    balanceAfter: Math.max(0, Math.round(balanceAfter)),
+    note,
+  };
+  return [entry, ...stmts].slice(0, 200);
+}
+
+interface SheriffSeizureWorkingState {
+  bankBalance: number;
+  ownedAssets: string[];
+  inheritedAssetIds: string[];
+  ownedHousingIds: NonNullable<GameState['ownedHousingIds']>;
+  inheritedHousingIds: NonNullable<GameState['inheritedHousingIds']>;
+  rentedOutHousingIds: NonNullable<GameState['rentedOutHousingIds']>;
+  primaryHousingId: GameState['primaryHousingId'];
+  businesses: GameState['businesses'];
+  companies: GameState['companies'];
+  soccerLeague: GameState['soccerLeague'];
+  bankStatement: BankStatementEntry[];
+  chronicleArticles: ChronicleArticle[];
+}
+
+function runSheriffSeizureOnLoan(
+  w: SheriffSeizureWorkingState,
+  loan: BankLoanRecord,
+  playerName: string,
+  age: number,
+  year: number,
+  halfYear: 0 | 1,
+  dormantContext?: { originYear: number; acquiredAssetName?: string }
+): {
+  recoveredTotal: number;
+  judgmentTotal: number;
+  remainingBalance: number;
+  seizedItems: string[];
+  extraLogs: LifeLogEntry[];
+  scandalPenaltyText: string;
+} {
+  const extraLogs: LifeLogEntry[] = [];
+  const seizedItems: string[] = [];
+
+  const sheriffFee = Math.min(25000, Math.max(500, Math.round(loan.balance * 0.1)));
+  const judgmentTotal = Math.round(loan.balance + sheriffFee);
+  let remaining = judgmentTotal;
+  let recoveredTotal = 0;
+
+  // 1. Liquid bank funds first
+  if (w.bankBalance > 0 && remaining > 0) {
+    const take = Math.min(Math.round(w.bankBalance), remaining);
+    w.bankBalance -= take;
+    remaining -= take;
+    recoveredTotal += take;
+    seizedItems.push(`Bank Cash (${formatMoney(take)})`);
+    w.bankStatement = appendStmt(
+      w.bankStatement,
+      year,
+      halfYear,
+      'loan_repayment',
+      'outflow',
+      take,
+      w.bankBalance,
+      `Deputy Sheriff Levy: Seized ${formatMoney(take)} cash for "${loan.label}"`
+    );
+  }
+
+  // 2. Companies (full liquidation)
+  while (remaining > 0 && w.companies.length > 0) {
+    const comp = w.companies[0];
+    const eqCount = Object.values(comp.equipment ?? {}).reduce((s, q) => s + (q ?? 0), 0);
+    const estValue = Math.max(25000, Math.round(30000 + eqCount * 16000 + (comp.reputation ?? 50) * 350));
+    const creditApplied = Math.min(remaining, estValue);
+    w.companies = w.companies.slice(1);
+    remaining -= creditApplied;
+    recoveredTotal += creditApplied;
+    seizedItems.push(`Company: ${comp.name} (${formatMoney(estValue)})`);
+    w.bankStatement = appendStmt(
+      w.bankStatement,
+      year,
+      halfYear,
+      'business',
+      'outflow',
+      creditApplied,
+      w.bankBalance,
+      `Deputy Sheriff Seizure: Liquidated company "${comp.name}" (${formatMoney(creditApplied)} applied to "${loan.label}")`
+    );
+    extraLogs.push(
+      makeLog(
+        age,
+        year,
+        'scandal',
+        `BANK REPOSSESSION: Sheriff Liquidated ${comp.name}!`,
+        `Deputy Sheriff auctioned your company to satisfy ${formatMoney(creditApplied)} of court judgment debt.`
+      )
+    );
+  }
+
+  // 3. Small businesses
+  while (remaining > 0 && w.businesses.length > 0) {
+    const biz = w.businesses[0];
+    const spec = BUSINESS_CATALOG.find((x) => x.id === biz.id);
+    const estValue = spec ? Math.round(spec.cost * 0.65 * biz.level) : 12000;
+    const creditApplied = Math.min(remaining, estValue);
+    w.businesses = w.businesses.slice(1);
+    remaining -= creditApplied;
+    recoveredTotal += creditApplied;
+    const label = spec?.name ?? biz.id;
+    seizedItems.push(`Business: ${label} (${formatMoney(estValue)})`);
+    w.bankStatement = appendStmt(
+      w.bankStatement,
+      year,
+      halfYear,
+      'business',
+      'outflow',
+      creditApplied,
+      w.bankBalance,
+      `Deputy Sheriff Seizure: Liquidated business "${label}" (${formatMoney(creditApplied)} applied to "${loan.label}")`
+    );
+    extraLogs.push(
+      makeLog(
+        age,
+        year,
+        'scandal',
+        `BANK REPOSSESSION: Sheriff Seized ${label}!`,
+        `Court order liquidated your business stake to recover ${formatMoney(creditApplied)} judgment debt.`
+      )
+    );
+  }
+
+  // 4. Soccer club / team
+  if (remaining > 0 && w.soccerLeague) {
+    const ownedPrem = w.soccerLeague.clubs.find((c) => c.playerOwned);
+    const ownedLower = !ownedPrem
+      ? w.soccerLeague.lowerDivisionClubs.find((c) => c.playerOwned)
+      : undefined;
+    const club = ownedPrem ?? ownedLower;
+    if (club) {
+      const estValue = Math.max(60000, Math.round((club.bankBalance ?? 0) + 90000));
+      const creditApplied = Math.min(remaining, estValue);
+      w.soccerLeague = {
+        ...w.soccerLeague,
+        clubs: w.soccerLeague.clubs.map((c) =>
+          c.id === club.id ? { ...c, playerOwned: false, bankBalance: 0 } : c
+        ),
+        lowerDivisionClubs: w.soccerLeague.lowerDivisionClubs.map((c) =>
+          c.id === club.id ? { ...c, playerOwned: false, bankBalance: 0 } : c
+        ),
+      };
+      remaining -= creditApplied;
+      recoveredTotal += creditApplied;
+      seizedItems.push(`Soccer Club: ${club.name} (${formatMoney(estValue)})`);
+      w.bankStatement = appendStmt(
+        w.bankStatement,
+        year,
+        halfYear,
+        'misc',
+        'outflow',
+        creditApplied,
+        w.bankBalance,
+        `Deputy Sheriff Seizure: Auctioned soccer club "${club.name}" (${formatMoney(creditApplied)} applied to "${loan.label}")`
+      );
+      extraLogs.push(
+        makeLog(
+          age,
+          year,
+          'scandal',
+          `BANK REPOSSESSION: Sheriff Seized ${club.name}!`,
+          `Court receivers seized your football club to offset ${formatMoney(creditApplied)} judgment debt.`
+        )
+      );
+    }
+  }
+
+  // 5. Plots / Land (from ownedAssets)
+  const isPlotAsset = (id: string) => {
+    const spec = LIFESTYLE_ASSETS.find((x) => x.id === id);
+    return id.includes('plot') || Boolean(spec && /plot|land|farm/i.test(spec.name));
+  };
+  const plotIds = w.ownedAssets
+    .filter(isPlotAsset)
+    .sort((a, b) => {
+      const ca = LIFESTYLE_ASSETS.find((x) => x.id === a)?.cost ?? 0;
+      const cb = LIFESTYLE_ASSETS.find((x) => x.id === b)?.cost ?? 0;
+      return cb - ca;
+    });
+  for (const plotId of plotIds) {
+    if (remaining <= 0) break;
+    const spec = LIFESTYLE_ASSETS.find((x) => x.id === plotId);
+    const estValue = spec ? Math.round(spec.cost * 0.7) : 25000;
+    const creditApplied = Math.min(remaining, estValue);
+    w.ownedAssets = w.ownedAssets.filter((id) => id !== plotId);
+    w.inheritedAssetIds = w.inheritedAssetIds.filter((id) => id !== plotId);
+    remaining -= creditApplied;
+    recoveredTotal += creditApplied;
+    seizedItems.push(`Land / Plot: ${spec?.name ?? plotId} (${formatMoney(estValue)})`);
+    w.bankStatement = appendStmt(
+      w.bankStatement,
+      year,
+      halfYear,
+      'property',
+      'outflow',
+      creditApplied,
+      w.bankBalance,
+      `Deputy Sheriff Seizure: Auctioned ${spec?.name ?? plotId} (${formatMoney(creditApplied)} applied to "${loan.label}")`
+    );
+    extraLogs.push(
+      makeLog(
+        age,
+        year,
+        'scandal',
+        `BANK REPOSSESSION: Sheriff Seized ${spec?.name ?? 'Land Plot'}!`,
+        `Deputy Sheriff auctioned your land to offset ${formatMoney(creditApplied)} overdue judgment debt.`
+      )
+    );
+  }
+
+  // 6. Non-primary houses
+  const nonPrimaryHomes = w.ownedHousingIds
+    .filter((id) => id !== w.primaryHousingId)
+    .sort((a, b) => (getHousingSpec(b)?.buyPrice ?? 0) - (getHousingSpec(a)?.buyPrice ?? 0));
+  for (const hid of nonPrimaryHomes) {
+    if (remaining <= 0) break;
+    const homeSpec = getHousingSpec(hid);
+    const estValue = homeSpec?.buyPrice ? Math.round(homeSpec.buyPrice * 0.65) : 50000;
+    const creditApplied = Math.min(remaining, estValue);
+    w.ownedHousingIds = w.ownedHousingIds.filter((id) => id !== hid);
+    w.inheritedHousingIds = w.inheritedHousingIds.filter((id) => id !== hid);
+    w.rentedOutHousingIds = w.rentedOutHousingIds.filter((id) => id !== hid);
+    if (homeSpec?.legacyAssetId) {
+      w.ownedAssets = w.ownedAssets.filter((id) => id !== homeSpec.legacyAssetId);
+      w.inheritedAssetIds = w.inheritedAssetIds.filter((id) => id !== homeSpec.legacyAssetId);
+    }
+    remaining -= creditApplied;
+    recoveredTotal += creditApplied;
+    seizedItems.push(`Property: ${homeSpec?.name ?? hid} (${formatMoney(estValue)})`);
+    w.bankStatement = appendStmt(
+      w.bankStatement,
+      year,
+      halfYear,
+      'property',
+      'outflow',
+      creditApplied,
+      w.bankBalance,
+      `Deputy Sheriff Seizure: Auctioned ${homeSpec?.name ?? hid} (${formatMoney(creditApplied)} applied to "${loan.label}")`
+    );
+    extraLogs.push(
+      makeLog(
+        age,
+        year,
+        'scandal',
+        `BANK REPOSSESSION: Sheriff Foreclosed ${homeSpec?.name ?? 'Property'}!`,
+        `Deputy Sheriff auctioned your non-primary home to offset ${formatMoney(creditApplied)} judgment debt.`
+      )
+    );
+  }
+
+  // 7. Primary house
+  if (remaining > 0 && w.primaryHousingId && w.ownedHousingIds.includes(w.primaryHousingId)) {
+    const hid = w.primaryHousingId;
+    const homeSpec = getHousingSpec(hid);
+    const estValue = homeSpec?.buyPrice ? Math.round(homeSpec.buyPrice * 0.65) : 60000;
+    const creditApplied = Math.min(remaining, estValue);
+    w.ownedHousingIds = w.ownedHousingIds.filter((id) => id !== hid);
+    w.inheritedHousingIds = w.inheritedHousingIds.filter((id) => id !== hid);
+    w.rentedOutHousingIds = w.rentedOutHousingIds.filter((id) => id !== hid);
+    w.primaryHousingId = w.ownedHousingIds[0] ?? null;
+    if (homeSpec?.legacyAssetId) {
+      w.ownedAssets = w.ownedAssets.filter((id) => id !== homeSpec.legacyAssetId);
+      w.inheritedAssetIds = w.inheritedAssetIds.filter((id) => id !== homeSpec.legacyAssetId);
+    }
+    remaining -= creditApplied;
+    recoveredTotal += creditApplied;
+    seizedItems.push(`Primary Home: ${homeSpec?.name ?? hid} (${formatMoney(estValue)})`);
+    w.bankStatement = appendStmt(
+      w.bankStatement,
+      year,
+      halfYear,
+      'property',
+      'outflow',
+      creditApplied,
+      w.bankBalance,
+      `Deputy Sheriff Seizure: Foreclosed primary residence ${homeSpec?.name ?? hid} (${formatMoney(creditApplied)} applied to "${loan.label}")`
+    );
+    extraLogs.push(
+      makeLog(
+        age,
+        year,
+        'scandal',
+        `BANK REPOSSESSION: Sheriff Seized Primary Home (${homeSpec?.name ?? 'Residence'})!`,
+        `Judgment default forced foreclosure of your main home (${formatMoney(creditApplied)} applied).`
+      )
+    );
+  }
+
+  // 8. Vehicles and other remaining owned/inherited property
+  const remainingAssets = [...w.ownedAssets].sort((a, b) => {
+    const ca = LIFESTYLE_ASSETS.find((x) => x.id === a)?.cost ?? 0;
+    const cb = LIFESTYLE_ASSETS.find((x) => x.id === b)?.cost ?? 0;
+    return cb - ca;
+  });
+  for (const aid of remainingAssets) {
+    if (remaining <= 0) break;
+    const spec = LIFESTYLE_ASSETS.find((x) => x.id === aid);
+    const estValue = spec ? Math.round(spec.cost * 0.65) : 5000;
+    const creditApplied = Math.min(remaining, estValue);
+    w.ownedAssets = w.ownedAssets.filter((id) => id !== aid);
+    w.inheritedAssetIds = w.inheritedAssetIds.filter((id) => id !== aid);
+    remaining -= creditApplied;
+    recoveredTotal += creditApplied;
+    seizedItems.push(`${spec?.name ?? aid} (${formatMoney(estValue)})`);
+    w.bankStatement = appendStmt(
+      w.bankStatement,
+      year,
+      halfYear,
+      'property',
+      'outflow',
+      creditApplied,
+      w.bankBalance,
+      `Deputy Sheriff Seizure: Auctioned ${spec?.name ?? aid} (${formatMoney(creditApplied)} applied to "${loan.label}")`
+    );
+    extraLogs.push(
+      makeLog(
+        age,
+        year,
+        'scandal',
+        `BANK REPOSSESSION: Seized ${spec?.name ?? 'Asset'}!`,
+        `Deputy Sheriff auctioned your vehicle/asset to offset ${formatMoney(creditApplied)} judgment debt.`
+      )
+    );
+  }
+
+  const remainingBalance = Math.max(0, remaining);
+  const becameDormant =
+    remainingBalance > 0 &&
+    w.bankBalance < DORMANT_JUDGMENT_CASH_THRESHOLD &&
+    !hasSeizableAssets(w);
+  loan.balance = remainingBalance;
+  loan.courtLegalFees = 0;
+  loan.delinquencyStage =
+    remainingBalance === 0
+      ? 'current'
+      : becameDormant
+      ? 'dormant_judgment'
+      : 'sheriff_seizure';
+  if (becameDormant) {
+    loan.judgmentOriginYear = loan.judgmentOriginYear ?? year;
+  } else if (remainingBalance === 0) {
+    loan.judgmentOriginYear = undefined;
+  }
+  loan.yearsMissedPayment = remainingBalance === 0 ? 0 : 3;
+  loan.garnisheeActive = remainingBalance > 0 && !becameDormant;
+  loan.courtOrderActive = false;
+
+  const summaryItems = seizedItems.length > 0 ? seizedItems.join(', ') : 'No seizable assets found';
+  const scandalPenaltyText = '-10% Approval · -5% Integrity · -5 Influence · -45 Credit Score';
+
+  const chronicleHeadline = dormantContext?.acquiredAssetName
+    ? `Deputy Sheriff executed a dormant judgment from ${dormantContext.originYear} against your newly acquired ${dormantContext.acquiredAssetName}`
+    : dormantContext
+    ? `Deputy Sheriff executed a dormant judgment from ${dormantContext.originYear} against ${playerName}'s assets`
+    : `Deputy Sheriff Seizes Assets of ${playerName} Over ${formatMoney(judgmentTotal)} Judgment`;
+
+  const chronicleBody = dormantContext?.acquiredAssetName
+    ? `Creditors activated the dormant judgment from ${dormantContext.originYear} on "${loan.label}" (incl. ${formatMoney(sheriffFee)} execution fee) after you acquired ${dormantContext.acquiredAssetName}. Seized: ${summaryItems}. Recovered ${formatMoney(recoveredTotal)}; remaining balance ${formatMoney(remainingBalance)}.`
+    : `Court bailiffs executed a writ over unpaid "${loan.label}" (including ${formatMoney(sheriffFee)} execution fee). Seized: ${summaryItems}. Recovered ${formatMoney(recoveredTotal)}; remaining balance ${formatMoney(remainingBalance)}.`;
+
+  w.chronicleArticles = [
+    makeDebtChronicleArticle(
+      year,
+      recoveredTotal,
+      'scandal',
+      dormantContext ? 'DORMANT JUDGMENT EXECUTED' : 'DEPUTY SHERIFF EXECUTION',
+      chronicleHeadline,
+      chronicleBody
+    ),
+    ...w.chronicleArticles,
+  ].slice(0, 60);
+
+  extraLogs.unshift(
+    makeLog(
+      age,
+      year,
+      'scandal',
+      `DEPUTY SHERIFF SEIZURE: ${loan.label}`,
+      dormantContext
+        ? `${chronicleHeadline}. Recovered ${formatMoney(recoveredTotal)}; remaining ${formatMoney(remainingBalance)}.`
+        : `Judgment ${formatMoney(judgmentTotal)} (incl. ${formatMoney(sheriffFee)} sheriff fee). Seized: ${summaryItems}. Recovered ${formatMoney(recoveredTotal)}; remaining ${formatMoney(remainingBalance)}.`
+    )
+  );
+
+  return {
+    recoveredTotal,
+    judgmentTotal,
+    remainingBalance,
+    seizedItems,
+    extraLogs,
+    scandalPenaltyText,
+  };
+}
+
+/**
+ * Triggers immediate Deputy Sheriff asset seizure against a non-student-loan debt.
+ * Student loans are strictly exempt and untouched.
+ */
+export function executeDeputySheriffSeizure(
+  state: GameState,
+  loanId: string
+): GameState {
+  const active = getActiveLoans(state);
+  const target = active.find((l) => l.id === loanId);
+  if (!target || target.type === 'student' || target.interestRate <= 0) {
+    return state;
+  }
+
+  const working: SheriffSeizureWorkingState = {
+    bankBalance: Math.max(0, Math.round(state.bankBalance)),
+    ownedAssets: [...state.ownedAssets],
+    inheritedAssetIds: [...(state.inheritedAssetIds ?? [])],
+    ownedHousingIds: [...getOwnedHousingIds(state)],
+    inheritedHousingIds: [...(state.inheritedHousingIds ?? [])],
+    rentedOutHousingIds: [...(state.rentedOutHousingIds ?? [])],
+    primaryHousingId: state.primaryHousingId ?? null,
+    businesses: state.businesses.map((b) => ({ ...b })),
+    companies: state.companies.map((c) => ({ ...c, equipment: { ...c.equipment } })),
+    soccerLeague: state.soccerLeague
+      ? {
+          ...state.soccerLeague,
+          clubs: state.soccerLeague.clubs.map((c) => ({ ...c })),
+          lowerDivisionClubs: state.soccerLeague.lowerDivisionClubs.map((c) => ({ ...c })),
+        }
+      : undefined,
+    bankStatement: [...(state.bankStatement ?? [])],
+    chronicleArticles: [...(state.chronicleArticles ?? [])],
+  };
+
+  const loanCopy: BankLoanRecord = { ...target };
+  const result = runSheriffSeizureOnLoan(
+    working,
+    loanCopy,
+    state.playerName,
+    state.age,
+    state.year,
+    state.halfYear ?? 0
+  );
+
+  const nextLoans = active
+    .map((l) => (l.id === loanId ? loanCopy : l))
+    .filter((l) => !l.paidOff && l.balance > 0);
+
+  const nextPendingTenders = state.pendingTenders.map((pt) =>
+    loanCopy.type === 'tender' && pt.id === loanCopy.contractId
+      ? { ...pt, tenderLoanDebt: loanCopy.balance }
+      : pt
+  );
+
+  return {
+    ...state,
+    bankBalance: working.bankBalance,
+    bankDebt: getNonTenderDebtTotal(nextLoans),
+    loans: nextLoans,
+    pendingTenders: nextPendingTenders,
+    ownedAssets: working.ownedAssets,
+    inheritedAssetIds: working.inheritedAssetIds,
+    ownedHousingIds: working.ownedHousingIds,
+    inheritedHousingIds: working.inheritedHousingIds,
+    rentedOutHousingIds: working.rentedOutHousingIds,
+    primaryHousingId: working.primaryHousingId,
+    businesses: working.businesses,
+    companies: working.companies,
+    soccerLeague: working.soccerLeague,
+    bankStatement: working.bankStatement,
+    chronicleArticles: working.chronicleArticles,
+    creditScore: clamp((state.creditScore ?? 650) - 45, 300, 850),
+    influence: clamp(state.influence - 5),
+    missedDebtYears: nextLoans.reduce(
+      (max, l) => (l.type === 'student' ? max : Math.max(max, l.yearsMissedPayment)),
+      0
+    ),
+    stats: {
+      ...state.stats,
+      approval: clamp(state.stats.approval - 10),
+      integrity: clamp(state.stats.integrity - 5),
+    },
+    logs: [...result.extraLogs, ...state.logs].slice(0, 80),
+    activeModal: {
+      type: 'sheriff_seizure',
+      loanId: target.id,
+      loanLabel: target.label,
+      judgmentTotal: result.judgmentTotal,
+      recoveredTotal: result.recoveredTotal,
+      remainingBalance: result.remainingBalance,
+      seizedItems: result.seizedItems,
+      scandalPenaltyText: result.scandalPenaltyText,
+    },
+  };
+}
+
+/**
+ * Triggers a 50% bank garnishment when a player with an active dormant judgment
+ * or overdue non-student court debt has liquid bankBalance > P10,000.
+ * Strictly exempts Student Loans. Never over-collects beyond owed debt.
+ */
+export function applyDormantJudgmentCashGarnishment(state: GameState): GameState {
+  if (state.bankBalance <= DORMANT_JUDGMENT_CASH_THRESHOLD) return state;
+  const active = getActiveLoans(state);
+  const eligible = active.filter(
+    (l) =>
+      l.type !== 'student' &&
+      l.interestRate > 0 &&
+      (l.delinquencyStage === 'dormant_judgment' ||
+        l.delinquencyStage === 'sheriff_seizure' ||
+        (l.courtSummonsIssued && l.yearsMissedPayment >= 3))
+  );
+  if (eligible.length === 0) return state;
+
+  let bankBalance = Math.round(state.bankBalance);
+  let bankStatement = [...(state.bankStatement ?? [])];
+  let chronicleArticles = [...(state.chronicleArticles ?? [])];
+  const extraLogs: LifeLogEntry[] = [];
+  let leviedTotal = 0;
+
+  const updatedLoans = active.map((l) => ({ ...l }));
+
+  for (const target of eligible) {
+    if (bankBalance <= DORMANT_JUDGMENT_CASH_THRESHOLD) break;
+    const loan = updatedLoans.find((u) => u.id === target.id);
+    if (!loan || loan.balance <= 0) continue;
+
+    const halfCash = Math.floor(bankBalance * 0.5);
+    const levy = Math.min(halfCash, Math.round(loan.balance));
+    if (levy <= 0) continue;
+
+    bankBalance -= levy;
+    loan.balance = Math.max(0, Math.round(loan.balance) - levy);
+    loan.lastPaymentYear = state.year;
+    leviedTotal += levy;
+
+    if (loan.balance === 0) {
+      loan.paidOff = true;
+      loan.delinquencyStage = 'current';
+      loan.garnisheeActive = false;
+      loan.courtOrderActive = false;
+      loan.courtSummonsIssued = false;
+      loan.demandNoticeSent = false;
+      loan.yearsMissedPayment = 0;
+      loan.judgmentOriginYear = undefined;
+    }
+
+    bankStatement = appendStmt(
+      bankStatement,
+      state.year,
+      state.halfYear ?? 0,
+      'debt_garnishment',
+      'outflow',
+      levy,
+      bankBalance,
+      'Bank garnishment (50% levy) toward unpaid judgment'
+    );
+
+    const originYr = loan.judgmentOriginYear ?? loan.originYear;
+    const clearedMsg =
+      loan.balance === 0
+        ? ' Judgment debt has been fully satisfied and removed.'
+        : ` Remaining judgment balance: ${formatMoney(loan.balance)}.`;
+    chronicleArticles = [
+      makeDebtChronicleArticle(
+        state.year,
+        levy,
+        'economy',
+        'BANK GARNISHMENT',
+        `Bank Garnishes ${formatMoney(levy)} (50% Levy) From ${state.playerName}'s Account`,
+        `Following an active judgment from ${originYr} on "${loan.label}", creditors garnished 50% of funds after cash exceeded ${formatMoney(DORMANT_JUDGMENT_CASH_THRESHOLD)}.${clearedMsg}`
+      ),
+      ...chronicleArticles,
+    ].slice(0, 60);
+
+    extraLogs.unshift(
+      makeLog(
+        state.age,
+        state.year,
+        'finance',
+        `BANK GARNISHMENT: -${formatMoney(levy)} (${loan.label})`,
+        `Bank garnishment (50% levy) toward unpaid judgment.${clearedMsg}`
+      )
+    );
+  }
+
+  if (leviedTotal <= 0) return state;
+
+  const nextLoans = updatedLoans.filter((l) => !l.paidOff && l.balance > 0);
+  const nextPendingTenders = state.pendingTenders.map((pt) => {
+    const tLoan = updatedLoans.find((l) => l.type === 'tender' && l.contractId === pt.id);
+    return tLoan ? { ...pt, tenderLoanDebt: tLoan.balance } : pt;
+  });
+
+  return {
+    ...state,
+    bankBalance,
+    bankDebt: getNonTenderDebtTotal(nextLoans),
+    loans: nextLoans,
+    pendingTenders: nextPendingTenders,
+    bankStatement,
+    chronicleArticles,
+    unreadChronicle: (state.unreadChronicle ?? 0) + 1,
+    missedDebtYears: nextLoans.reduce(
+      (max, l) => (l.type === 'student' ? max : Math.max(max, l.yearsMissedPayment)),
+      0
+    ),
+    logs: [...extraLogs, ...state.logs].slice(0, 80),
+  };
+}
+
+/**
+ * Triggers a Delayed Deputy Sheriff Seizure when a player acquires a new seizable asset
+ * while holding an active dormant_judgment. Strictly exempts Student Loans.
+ */
+export function checkDormantJudgmentOnAssetPurchase(
+  state: GameState,
+  acquiredAssetName: string
+): GameState {
+  const active = getActiveLoans(state);
+  const dormant = active
+    .filter(
+      (l) =>
+        l.type !== 'student' &&
+        l.interestRate > 0 &&
+        l.delinquencyStage === 'dormant_judgment'
+    )
+    .sort((a, b) => (a.judgmentOriginYear ?? a.originYear) - (b.judgmentOriginYear ?? b.originYear))[0];
+
+  if (!dormant) return state;
+
+  const working: SheriffSeizureWorkingState = {
+    bankBalance: Math.max(0, Math.round(state.bankBalance)),
+    ownedAssets: [...state.ownedAssets],
+    inheritedAssetIds: [...(state.inheritedAssetIds ?? [])],
+    ownedHousingIds: [...getOwnedHousingIds(state)],
+    inheritedHousingIds: [...(state.inheritedHousingIds ?? [])],
+    rentedOutHousingIds: [...(state.rentedOutHousingIds ?? [])],
+    primaryHousingId: state.primaryHousingId ?? null,
+    businesses: state.businesses.map((b) => ({ ...b })),
+    companies: state.companies.map((c) => ({ ...c, equipment: { ...c.equipment } })),
+    soccerLeague: state.soccerLeague
+      ? {
+          ...state.soccerLeague,
+          clubs: state.soccerLeague.clubs.map((c) => ({ ...c })),
+          lowerDivisionClubs: state.soccerLeague.lowerDivisionClubs.map((c) => ({ ...c })),
+        }
+      : undefined,
+    bankStatement: [...(state.bankStatement ?? [])],
+    chronicleArticles: [...(state.chronicleArticles ?? [])],
+  };
+
+  const loanCopy: BankLoanRecord = { ...dormant };
+  const originYear = dormant.judgmentOriginYear ?? dormant.originYear;
+  const result = runSheriffSeizureOnLoan(
+    working,
+    loanCopy,
+    state.playerName,
+    state.age,
+    state.year,
+    state.halfYear ?? 0,
+    { originYear, acquiredAssetName }
+  );
+
+  const nextLoans = active
+    .map((l) => (l.id === dormant.id ? loanCopy : l))
+    .filter((l) => !l.paidOff && l.balance > 0);
+
+  const nextPendingTenders = state.pendingTenders.map((pt) =>
+    loanCopy.type === 'tender' && pt.id === loanCopy.contractId
+      ? { ...pt, tenderLoanDebt: loanCopy.balance }
+      : pt
+  );
+
+  return {
+    ...state,
+    bankBalance: working.bankBalance,
+    bankDebt: getNonTenderDebtTotal(nextLoans),
+    loans: nextLoans,
+    pendingTenders: nextPendingTenders,
+    ownedAssets: working.ownedAssets,
+    inheritedAssetIds: working.inheritedAssetIds,
+    ownedHousingIds: working.ownedHousingIds,
+    inheritedHousingIds: working.inheritedHousingIds,
+    rentedOutHousingIds: working.rentedOutHousingIds,
+    primaryHousingId: working.primaryHousingId,
+    businesses: working.businesses,
+    companies: working.companies,
+    soccerLeague: working.soccerLeague,
+    bankStatement: working.bankStatement,
+    chronicleArticles: working.chronicleArticles,
+    unreadChronicle: (state.unreadChronicle ?? 0) + 1,
+    creditScore: clamp((state.creditScore ?? 650) - 45, 300, 850),
+    influence: clamp(state.influence - 5),
+    missedDebtYears: nextLoans.reduce(
+      (max, l) => (l.type === 'student' ? max : Math.max(max, l.yearsMissedPayment)),
+      0
+    ),
+    stats: {
+      ...state.stats,
+      approval: clamp(state.stats.approval - 10),
+      integrity: clamp(state.stats.integrity - 5),
+    },
+    logs: [...result.extraLogs, ...state.logs].slice(0, 80),
+    activeModal: {
+      type: 'sheriff_seizure',
+      loanId: dormant.id,
+      loanLabel: dormant.label,
+      judgmentTotal: result.judgmentTotal,
+      recoveredTotal: result.recoveredTotal,
+      remainingBalance: result.remainingBalance,
+      seizedItems: result.seizedItems,
+      scandalPenaltyText: result.scandalPenaltyText,
+    },
+  };
+}
+
+/**
+ * Handles the player's decision from the Court Summons modal:
+ * - 'pay_full': clears full judgment balance from bank cash & records in Bank Statement
+ * - 'payment_plan': grants a 1-year court-ordered extension deadline
+ * - 'ignore': advances immediately to Deputy Sheriff asset seizure
+ */
+export function resolveCourtSummonsChoice(
+  state: GameState,
+  loanId: string,
+  choice: 'pay_full' | 'payment_plan' | 'ignore'
+): GameState {
+  const active = getActiveLoans(state);
+  const target = active.find((l) => l.id === loanId);
+  if (!target || target.type === 'student' || target.interestRate <= 0) {
+    return { ...state, activeModal: { type: 'none' } };
+  }
+
+  if (choice === 'ignore') {
+    return executeDeputySheriffSeizure(state, loanId);
+  }
+
+  if (choice === 'pay_full') {
+    if (state.bankBalance < Math.round(target.balance)) {
+      return state;
+    }
+    const res = paySpecificLoan(state, loanId, Math.round(target.balance));
+    return {
+      ...res.state,
+      activeModal: { type: 'none' },
+      logs: [
+        makeLog(
+          state.age,
+          state.year,
+          'finance',
+          `Court Summons Satisfied: ${target.label}`,
+          `Paid ${formatMoney(res.paid)} in full to settle the High Court summons and prevent Deputy Sheriff seizure.`
+        ),
+        ...res.state.logs,
+      ].slice(0, 80),
+    };
+  }
+
+  // 'payment_plan': strict 1-year court-ordered grace period / installment extension
+  const deadlineYear = state.year + 1;
+  const nextLoans = active.map((l) =>
+    l.id === loanId
+      ? {
+          ...l,
+          delinquencyStage: 'payment_order' as DebtDelinquencyStage,
+          courtOrderActive: true,
+          courtExtensionDeadlineYear: deadlineYear,
+        }
+      : l
+  );
+
+  return {
+    ...state,
+    loans: nextLoans,
+    activeModal: { type: 'none' },
+    logs: [
+      makeLog(
+        state.age,
+        state.year,
+        'finance',
+        `Court Payment Plan Granted (${deadlineYear} Deadline)`,
+        `Magistrate granted a strict payment extension on "${target.label}" (${formatMoney(target.balance)}). Missing the ${deadlineYear} deadline triggers automatic Deputy Sheriff asset seizure.`
+      ),
+      ...state.logs,
+    ].slice(0, 80),
+  };
+}
+
 /**
  * Annual single-pass loan engine:
- * 1. Adds 0% interest for Student Loans and fixed simple annual interest (8%–14%) for Bank/Mortgage/Tender loans (NO compounding!).
+ * 1. Adds 0% interest for Student Loans (STRICTLY EXEMPT from court/seizure!)
+ *    and fixed simple annual interest (8%–14%) for Bank/Mortgage/Tender/Overdraft loans (NO compounding!).
  * 2. Registers any new Student Loan installments (0%) or overdraft/rent arrears (12%).
- * 3. Tracks `yearsMissedPayment` on interest-bearing loans:
- *    - 2 Missed Years -> Inbox Demand Notice warning of legal action.
- *    - 3+ Missed Years -> Court Summons (fees + credit/reputation hit), Salary Garnishee (30% of salary),
- *      and Asset / Property / Equipment Repossession if unemployed or salary is insufficient.
+ * 3. Escalating delinquency stages on non-student-loan debts:
+ *    - 2 Missed Years -> Letter of Demand (popup + Inbox + Chronicle)
+ *    - 3 Missed Years -> Court Summons (legal fee + popup with Pay / Payment Plan / Ignore)
+ *    - Missed Court Payment Plan OR 4+ Missed Years -> Deputy Sheriff Asset Seizure
  */
 export function processAnnualLoansAndEnforcement(
   state: GameState,
@@ -664,31 +1554,57 @@ export function processAnnualLoansAndEnforcement(
   loans: BankLoanRecord[];
   pendingTenders: ActiveTenderContract[];
   ownedAssets: string[];
+  inheritedAssetIds: string[];
   ownedHousingIds: NonNullable<GameState['ownedHousingIds']>;
+  inheritedHousingIds: NonNullable<GameState['inheritedHousingIds']>;
+  rentedOutHousingIds: NonNullable<GameState['rentedOutHousingIds']>;
+  primaryHousingId: GameState['primaryHousingId'];
   businesses: GameState['businesses'];
   companies: GameState['companies'];
+  soccerLeague: GameState['soccerLeague'];
+  bankStatement: BankStatementEntry[];
+  chronicleArticles: ChronicleArticle[];
   creditScore: number;
   approvalDelta: number;
   integrityDelta: number;
+  influenceDelta: number;
   missedDebtYears: number;
   totalInterestCharged: number;
   extraLogs: LifeLogEntry[];
   extraGrievances: GrievanceItem[];
+  pendingModal: ActiveModal | null;
 } {
   const extraLogs: LifeLogEntry[] = [];
   const extraGrievances: GrievanceItem[] = [];
-  let ownedAssets = [...state.ownedAssets];
-  let ownedHousingIds = [...getOwnedHousingIds(state)];
-  let businesses = [...state.businesses];
-  let companies = state.companies.map((c) => ({ ...c, equipment: { ...c.equipment } }));
+  const working: SheriffSeizureWorkingState = {
+    bankBalance: Math.max(0, Math.round(nextBalance)),
+    ownedAssets: [...state.ownedAssets],
+    inheritedAssetIds: [...(state.inheritedAssetIds ?? [])],
+    ownedHousingIds: [...getOwnedHousingIds(state)],
+    inheritedHousingIds: [...(state.inheritedHousingIds ?? [])],
+    rentedOutHousingIds: [...(state.rentedOutHousingIds ?? [])],
+    primaryHousingId: state.primaryHousingId ?? null,
+    businesses: state.businesses.map((b) => ({ ...b })),
+    companies: state.companies.map((c) => ({ ...c, equipment: { ...c.equipment } })),
+    soccerLeague: state.soccerLeague
+      ? {
+          ...state.soccerLeague,
+          clubs: state.soccerLeague.clubs.map((c) => ({ ...c })),
+          lowerDivisionClubs: state.soccerLeague.lowerDivisionClubs.map((c) => ({ ...c })),
+        }
+      : undefined,
+    bankStatement: [...(state.bankStatement ?? [])],
+    chronicleArticles: [...(state.chronicleArticles ?? [])],
+  };
+
   let pendingTenders = state.pendingTenders.map((pt) => ({ ...pt }));
   let creditScore = state.creditScore ?? 650;
   let approvalDelta = 0;
   let integrityDelta = 0;
-  let bal = Math.max(0, Math.round(nextBalance));
+  let influenceDelta = 0;
   let totalInterestCharged = 0;
+  let pendingModal: ActiveModal | null = null;
 
-  // Start from current active loans (reconciling legacy bankDebt)
   let loans = getActiveLoans(state);
 
   // Sync any tender loans that might have been reduced by milestone payout garnish earlier this turn
@@ -707,10 +1623,9 @@ export function processAnnualLoansAndEnforcement(
   const annualSalary = income.officeSalary + income.jobSalary;
   let remainingSalaryToGarnish = Math.round(annualSalary * GARNISHEE_SALARY_PCT);
 
-  // Process existing loans: fixed simple annual interest + missed-payment enforcement
   const processedLoans: BankLoanRecord[] = [];
   for (const rawLoan of loans) {
-    let loan: BankLoanRecord = { ...rawLoan };
+    const loan: BankLoanRecord = { ...rawLoan };
 
     // 1. Controlled simple annual interest (0% on Student Loans, NEVER compounds)
     const interest = computeSimpleAnnualInterest(loan);
@@ -721,22 +1636,166 @@ export function processAnnualLoansAndEnforcement(
       totalInterestCharged += interest;
     }
 
-    // 2. Missed-payment tracking (only on interest-bearing bank loans)
-    if (loan.type !== 'student' && loan.interestRate > 0) {
+    // 2. Missed-payment tracking (STRICTLY exempt Student Loans; let allyLoans handle call/SMS stages before court summons!)
+    const allyPreCourt =
+      loan.creditorType === 'ally' &&
+      !loan.courtSummonsIssued &&
+      loan.delinquencyStage !== 'dormant_judgment' &&
+      loan.delinquencyStage !== 'sheriff_seizure' &&
+      loan.delinquencyStage !== 'payment_order';
+    if (loan.type !== 'student' && loan.interestRate > 0 && !allyPreCourt) {
       const paidThisYear =
         loan.lastPaymentYear === state.year || loan.originYear === state.year;
 
-      if (paidThisYear) {
-        // Keep current status (payment already reset strike count when paid)
-      } else {
+      if (!paidThisYear) {
         loan.yearsMissedPayment += 1;
         creditScore = clamp(creditScore - (loan.yearsMissedPayment >= 3 ? 20 : 12), 300, 850);
 
-        if (loan.yearsMissedPayment === 2) {
-          // WARNING THRESHOLD: Inbox Demand Notice
+        const missedCourtPlan =
+          Boolean(loan.courtOrderActive) &&
+          typeof loan.courtExtensionDeadlineYear === 'number' &&
+          nextYear >= loan.courtExtensionDeadlineYear;
+        const isDormant = loan.delinquencyStage === 'dormant_judgment';
+        const brokeAndAssetless =
+          working.bankBalance < DORMANT_JUDGMENT_CASH_THRESHOLD &&
+          !hasSeizableAssets(working);
+
+        // If a dormant judgment or overdue court judgment exists AND cash > P10,000, garnish 50% capped at remaining debt
+        if (
+          (isDormant || loan.delinquencyStage === 'sheriff_seizure' || (loan.courtSummonsIssued && loan.yearsMissedPayment >= 3)) &&
+          working.bankBalance > DORMANT_JUDGMENT_CASH_THRESHOLD &&
+          loan.balance > 0
+        ) {
+          const halfCash = Math.floor(working.bankBalance * 0.5);
+          const levy = Math.min(halfCash, Math.round(loan.balance));
+          if (levy > 0) {
+            working.bankBalance -= levy;
+            loan.balance = Math.max(0, Math.round(loan.balance) - levy);
+            loan.lastPaymentYear = state.year;
+            working.bankStatement = appendStmt(
+              working.bankStatement,
+              nextYear,
+              0,
+              'debt_garnishment',
+              'outflow',
+              levy,
+              working.bankBalance,
+              'Bank garnishment (50% levy) toward unpaid judgment'
+            );
+            const originYr = loan.judgmentOriginYear ?? loan.originYear;
+            const clearedText =
+              loan.balance === 0
+                ? ' Judgment cleared.'
+                : ` Remaining judgment balance: ${formatMoney(loan.balance)}.`;
+            working.chronicleArticles = [
+              makeDebtChronicleArticle(
+                nextYear,
+                levy,
+                'economy',
+                'BANK GARNISHMENT',
+                `Bank Garnishes ${formatMoney(levy)} (50% Levy) From ${state.playerName}'s Account`,
+                `Active judgment from ${originYr} on "${loan.label}" triggered a 50% levy once account balance exceeded ${formatMoney(DORMANT_JUDGMENT_CASH_THRESHOLD)}.${clearedText}`
+              ),
+              ...working.chronicleArticles,
+            ].slice(0, 60);
+            extraLogs.push(
+              makeLog(
+                nextAge,
+                nextYear,
+                'finance',
+                `BANK GARNISHMENT: -${formatMoney(levy)} (${loan.label})`,
+                `Bank garnishment (50% levy) toward unpaid judgment.${clearedText}`
+              )
+            );
+            if (loan.balance === 0) {
+              loan.paidOff = true;
+              loan.delinquencyStage = 'current';
+              loan.garnisheeActive = false;
+              loan.courtOrderActive = false;
+              loan.courtSummonsIssued = false;
+              loan.demandNoticeSent = false;
+              loan.yearsMissedPayment = 0;
+              loan.judgmentOriginYear = undefined;
+            }
+          }
+        }
+
+        if (loan.balance <= 0) {
+          // Paid off by 50% bank garnishment above
+        } else if (isDormant && brokeAndAssetless) {
+          // Remain dormant while cash < P10,000 and no seizable assets exist — never drain cash below zero
+          loan.delinquencyStage = 'dormant_judgment';
+          loan.judgmentOriginYear = loan.judgmentOriginYear ?? nextYear;
+          loan.garnisheeActive = false;
+        } else if (
+          (isDormant && hasSeizableAssets(working)) ||
+          missedCourtPlan ||
+          (loan.courtSummonsIssued && loan.yearsMissedPayment >= 4)
+        ) {
+          if (brokeAndAssetless) {
+            // Stop auto-deducting & park debt in dormant_judgment watching account (> P10,000) and future assets
+            loan.delinquencyStage = 'dormant_judgment';
+            loan.judgmentOriginYear = loan.judgmentOriginYear ?? nextYear;
+            loan.garnisheeActive = false;
+            loan.courtOrderActive = false;
+            extraLogs.push(
+              makeLog(
+                nextAge,
+                nextYear,
+                'finance',
+                `DORMANT JUDGMENT: ${loan.label}`,
+                `Cash is below ${formatMoney(DORMANT_JUDGMENT_CASH_THRESHOLD)} with no seizable assets. Collections paused — judgment remains dormant watching your account and future property.`
+              )
+            );
+            working.chronicleArticles = [
+              makeDebtChronicleArticle(
+                nextYear,
+                loan.balance,
+                'economy',
+                'DORMANT JUDGMENT',
+                `Court Enters Dormant Judgment Against ${state.playerName} (${formatMoney(loan.balance)})`,
+                `With liquid cash under ${formatMoney(DORMANT_JUDGMENT_CASH_THRESHOLD)} and no seizable property, creditors placed "${loan.label}" on dormant watch until balance exceeds ${formatMoney(DORMANT_JUDGMENT_CASH_THRESHOLD)} or new assets are acquired.`
+              ),
+              ...working.chronicleArticles,
+            ].slice(0, 60);
+          } else {
+            // Stage 3: Deputy Sheriff Asset Seizure (or Delayed Execution of Dormant Judgment)
+            const seizure = runSheriffSeizureOnLoan(
+              working,
+              loan,
+              state.playerName,
+              nextAge,
+              nextYear,
+              0,
+              isDormant
+                ? { originYear: loan.judgmentOriginYear ?? loan.originYear }
+                : undefined
+            );
+            extraLogs.push(...seizure.extraLogs);
+            creditScore = clamp(creditScore - 45, 300, 850);
+            approvalDelta -= 10;
+            integrityDelta -= 5;
+            influenceDelta -= 5;
+            if (!pendingModal || pendingModal.type !== 'sheriff_seizure') {
+              pendingModal = {
+                type: 'sheriff_seizure',
+                loanId: loan.id,
+                loanLabel: loan.label,
+                judgmentTotal: seizure.judgmentTotal,
+                recoveredTotal: seizure.recoveredTotal,
+                remainingBalance: seizure.remainingBalance,
+                seizedItems: seizure.seizedItems,
+                scandalPenaltyText: seizure.scandalPenaltyText,
+              };
+            }
+          }
+        } else if (loan.yearsMissedPayment === 2 && !loan.demandNoticeSent) {
+          // Stage 1: Letter of Demand
           loan.demandNoticeSent = true;
+          loan.delinquencyStage = 'letter_of_demand';
+          loan.demandDeadlineYear = nextYear + 1;
           creditScore = clamp(creditScore - 15, 300, 850);
-          const msg = `Final Demand Notice on "${loan.label}" (${formatMoney(loan.balance)}). Make a payment this year to avoid Court Summons, Salary Garnishee (30%), or asset seizure.`;
+          const msg = `Final Letter of Demand on "${loan.label}" (${formatMoney(loan.balance)}). Settle or pay at least 10% by ${loan.demandDeadlineYear} to avoid High Court Summons and Deputy Sheriff asset seizure.`;
           extraGrievances.push(
             makeBankInboxNotice(
               loan.id,
@@ -746,6 +1805,17 @@ export function processAnnualLoansAndEnforcement(
               nextYear
             )
           );
+          working.chronicleArticles = [
+            makeDebtChronicleArticle(
+              nextYear,
+              loan.balance,
+              'economy',
+              'LEGAL NOTICE',
+              `Letter of Demand Issued Over ${state.playerName}'s ${formatMoney(loan.balance)} Debt`,
+              msg
+            ),
+            ...working.chronicleArticles,
+          ].slice(0, 60);
           extraLogs.push(
             makeLog(
               nextAge,
@@ -755,53 +1825,68 @@ export function processAnnualLoansAndEnforcement(
               msg
             )
           );
-        } else if (loan.yearsMissedPayment >= 3) {
-          // ENFORCEMENT THRESHOLD: Court Summons -> Salary Garnishee -> Asset/Property Repossession
-          if (!loan.courtSummonsIssued) {
-            loan.courtSummonsIssued = true;
-            const legalFee = Math.max(
-              500,
-              Math.round(Math.min(loan.principal, 15000) * 0.08)
-            );
-            if (bal >= legalFee) {
-              bal -= legalFee;
-            } else {
-              loan.balance += legalFee;
-            }
-            creditScore = clamp(creditScore - 35, 300, 850);
-            approvalDelta -= 5;
-            integrityDelta -= 2;
-            const summonsText = `High Court issued a Summons for unpaid "${loan.label}". Legal fee ${formatMoney(legalFee)} charged; Credit Score -35 & Reputation penalized.`;
-            extraGrievances.push(
-              makeBankInboxNotice(
-                `summons_${loan.id}`,
-                `COURT SUMMONS: ${loan.label}`,
-                summonsText,
-                loan.balance,
-                nextYear
-              )
-            );
-            extraLogs.push(
-              makeLog(
-                nextAge,
-                nextYear,
-                'scandal',
-                `COURT SUMMONS: ${loan.label}`,
-                summonsText
-              )
-            );
+          if (!pendingModal) {
+            pendingModal = {
+              type: 'letter_of_demand',
+              loanId: loan.id,
+              loanLabel: loan.label,
+              amountDue: loan.balance,
+              deadlineYear: loan.demandDeadlineYear,
+              noticeText: msg,
+            };
           }
+        } else if (loan.yearsMissedPayment >= 3 && !loan.courtSummonsIssued) {
+          // Stage 2: High Court Summons (interactive choice modal)
+          loan.courtSummonsIssued = true;
+          loan.delinquencyStage = 'court_summons';
+          const legalFee = Math.max(
+            500,
+            Math.round(Math.min(loan.principal, 15000) * 0.08)
+          );
+          loan.courtLegalFees = legalFee;
+          // Stop draining broke & assetless accounts for court filing fees or automatic garnishees
+          if (!brokeAndAssetless && working.bankBalance >= legalFee) {
+            working.bankBalance -= legalFee;
+            working.bankStatement = appendStmt(
+              working.bankStatement,
+              nextYear,
+              0,
+              'tax',
+              'outflow',
+              legalFee,
+              working.bankBalance,
+              `High Court Filing & Summons Fee ("${loan.label}")`
+            );
+          } else {
+            loan.balance += legalFee;
+          }
+          creditScore = clamp(creditScore - 35, 300, 850);
+          approvalDelta -= 5;
+          integrityDelta -= 2;
 
-          // Salary Garnishee (If Employed / In Office) — 30% of salary
-          let garnishedThisLoan = 0;
-          if (annualSalary > 0 && remainingSalaryToGarnish > 0 && loan.balance > 0) {
-            const take = Math.min(remainingSalaryToGarnish, loan.balance, bal);
-            garnishedThisLoan = take;
+          // Optional salary garnishee (30%) only if cash >= P10,000 or player owns seizable assets
+          if (
+            !brokeAndAssetless &&
+            annualSalary > 0 &&
+            remainingSalaryToGarnish > 0 &&
+            loan.balance > 0
+          ) {
+            const take = Math.min(remainingSalaryToGarnish, loan.balance, working.bankBalance);
             if (take > 0) {
-              bal -= take;
+              working.bankBalance -= take;
               loan.balance -= take;
               remainingSalaryToGarnish -= take;
               loan.garnisheeActive = true;
+              working.bankStatement = appendStmt(
+                working.bankStatement,
+                nextYear,
+                0,
+                'loan_repayment',
+                'outflow',
+                take,
+                working.bankBalance,
+                `Court Salary Garnishee (30%): "${loan.label}"`
+              );
               extraLogs.push(
                 makeLog(
                   nextAge,
@@ -811,101 +1896,50 @@ export function processAnnualLoansAndEnforcement(
                   `Court ordered 30% salary deduction to service overdue bank debt. Remaining loan balance: ${formatMoney(loan.balance)}.`
                 )
               );
-            } else {
-              loan.garnisheeActive = true;
             }
           }
 
-          // Asset / Property / Heavy Equipment Repossession if unemployed OR salary wasn't enough
-          const needSeizure =
-            loan.balance > 0 && (annualSalary <= 0 || garnishedThisLoan < Math.round(loan.balance * 0.25));
-          if (needSeizure) {
-            if (ownedHousingIds.length > 0) {
-              const sortedHomes = [...ownedHousingIds].sort((a, b) => {
-                const ca = getHousingSpec(a)?.buyPrice ?? 0;
-                const cb = getHousingSpec(b)?.buyPrice ?? 0;
-                return cb - ca;
-              });
-              const seizedHomeId = sortedHomes[0];
-              const homeSpec = getHousingSpec(seizedHomeId);
-              const recovery = homeSpec?.buyPrice
-                ? Math.round(homeSpec.buyPrice * 0.65)
-                : 50000;
-              ownedHousingIds = ownedHousingIds.filter((id) => id !== seizedHomeId);
-              if (homeSpec?.legacyAssetId) {
-                ownedAssets = ownedAssets.filter((id) => id !== homeSpec.legacyAssetId);
-              }
-              loan.balance = Math.max(0, loan.balance - recovery);
-              loan.yearsMissedPayment = loan.balance > 0 ? 1 : 0;
-              loan.garnisheeActive = false;
-              extraLogs.push(
-                makeLog(
-                  nextAge,
-                  nextYear,
-                  'scandal',
-                  `BANK FORECLOSURE: Seized ${homeSpec?.name ?? 'Property'}!`,
-                  `Overdue debt triggered court repossession. Auctioned your home to offset ${formatMoney(recovery)}.`
-                )
-              );
-            } else if (ownedAssets.length > 0) {
-              const sortedAssets = [...ownedAssets].sort((a, b) => {
-                const ca = LIFESTYLE_ASSETS.find((x) => x.id === a)?.cost ?? 0;
-                const cb = LIFESTYLE_ASSETS.find((x) => x.id === b)?.cost ?? 0;
-                return cb - ca;
-              });
-              const seizedId = sortedAssets[0];
-              const spec = LIFESTYLE_ASSETS.find((x) => x.id === seizedId);
-              const recovery = spec ? Math.round(spec.cost * 0.65) : 5000;
-              ownedAssets = ownedAssets.filter((id) => id !== seizedId);
-              loan.balance = Math.max(0, loan.balance - recovery);
-              loan.yearsMissedPayment = loan.balance > 0 ? 1 : 0;
-              loan.garnisheeActive = false;
-              extraLogs.push(
-                makeLog(
-                  nextAge,
-                  nextYear,
-                  'scandal',
-                  `BANK REPOSSESSION: Seized ${spec?.name ?? 'Asset'}!`,
-                  `Court auctioned your vehicle/asset to offset ${formatMoney(recovery)} overdue debt.`
-                )
-              );
-            } else if (companies.some((c) => Object.values(c.equipment).some((q) => (q ?? 0) > 0))) {
-              const idx = companies.findIndex((c) => Object.values(c.equipment).some((q) => (q ?? 0) > 0));
-              const comp = companies[idx];
-              const eqKeys = Object.keys(comp.equipment) as Array<keyof typeof comp.equipment>;
-              const eqKey = eqKeys.find((k) => (comp.equipment[k] ?? 0) > 0)!;
-              comp.equipment[eqKey] = Math.max(0, (comp.equipment[eqKey] ?? 0) - 1);
-              const recovery = 18000;
-              loan.balance = Math.max(0, loan.balance - recovery);
-              loan.yearsMissedPayment = loan.balance > 0 ? 1 : 0;
-              loan.garnisheeActive = false;
-              extraLogs.push(
-                makeLog(
-                  nextAge,
-                  nextYear,
-                  'scandal',
-                  `BANK REPOSSESSION: Seized ${eqKey} from ${comp.name}!`,
-                  `Heavy equipment auctioned to offset ${formatMoney(recovery)} overdue debt.`
-                )
-              );
-            } else if (businesses.length > 0) {
-              const target = businesses[0];
-              const spec = BUSINESS_CATALOG.find((x) => x.id === target.id);
-              const recovery = spec ? Math.round(spec.cost * 0.55 * target.level) : 6000;
-              businesses = businesses.slice(1);
-              loan.balance = Math.max(0, loan.balance - recovery);
-              loan.yearsMissedPayment = loan.balance > 0 ? 1 : 0;
-              loan.garnisheeActive = false;
-              extraLogs.push(
-                makeLog(
-                  nextAge,
-                  nextYear,
-                  'scandal',
-                  `BANK LIQUIDATION: Seized ${spec?.name ?? 'Business'}!`,
-                  `Default forced liquidation of your business stake to recover ${formatMoney(recovery)} debt.`
-                )
-              );
-            }
+          const summonsText = `High Court issued a Summons for unpaid "${loan.label}" (${formatMoney(loan.balance)}). Legal fee ${formatMoney(legalFee)} charged; Credit Score -35 & Reputation penalized.`;
+          extraGrievances.push(
+            makeBankInboxNotice(
+              `summons_${loan.id}`,
+              `COURT SUMMONS: ${loan.label}`,
+              summonsText,
+              loan.balance,
+              nextYear
+            )
+          );
+          working.chronicleArticles = [
+            makeDebtChronicleArticle(
+              nextYear,
+              legalFee,
+              'investigation',
+              'COURT DOCKET',
+              `High Court Summons ${state.playerName} Over ${formatMoney(loan.balance)} Arrears`,
+              summonsText
+            ),
+            ...working.chronicleArticles,
+          ].slice(0, 60);
+          extraLogs.push(
+            makeLog(
+              nextAge,
+              nextYear,
+              'scandal',
+              `COURT SUMMONS: ${loan.label}`,
+              summonsText
+            )
+          );
+          if (loan.balance > 0 && (!pendingModal || pendingModal.type === 'letter_of_demand')) {
+            pendingModal = {
+              type: 'court_summons',
+              loanId: loan.id,
+              loanLabel: loan.label,
+              amountDue: loan.balance,
+              legalFees: legalFee,
+              extensionDeadlineYear: nextYear + 1,
+              seizureRiskText:
+                'Failing to pay or defaulting empowers the Deputy Sheriff to seize bank cash, companies, businesses, soccer club, land, houses, and vehicles.',
+            };
           }
         }
       }
@@ -933,7 +1967,7 @@ export function processAnnualLoansAndEnforcement(
     }
   }
 
-  // Add newly accrued Student Loan installment at strictly 0% interest
+  // Add newly accrued Student Loan installment at strictly 0% interest (EXEMPT from court enforcement!)
   if (newStudentLoanAdded > 0) {
     const existingStudent = processedLoans.find((l) => l.type === 'student');
     if (existingStudent) {
@@ -964,7 +1998,7 @@ export function processAnnualLoansAndEnforcement(
       processedLoans.push(
         createLoanRecord({
           type: 'overdraft',
-          label: 'Bank Overdraft / Rent Arrears',
+          label: 'Bank Overdraft / Arrears',
           principal: newOverdraftAdded,
           interestRate: OVERDRAFT_INTEREST_RATE,
           originYear: nextYear,
@@ -984,21 +2018,30 @@ export function processAnnualLoansAndEnforcement(
   }
 
   return {
-    bankBalance: bal,
+    bankBalance: working.bankBalance,
     bankDebt: nextBankDebt,
     loans: processedLoans,
     pendingTenders,
-    ownedAssets,
-    ownedHousingIds,
-    businesses,
-    companies,
+    ownedAssets: working.ownedAssets,
+    inheritedAssetIds: working.inheritedAssetIds,
+    ownedHousingIds: working.ownedHousingIds,
+    inheritedHousingIds: working.inheritedHousingIds,
+    rentedOutHousingIds: working.rentedOutHousingIds,
+    primaryHousingId: working.primaryHousingId,
+    businesses: working.businesses,
+    companies: working.companies,
+    soccerLeague: working.soccerLeague,
+    bankStatement: working.bankStatement,
+    chronicleArticles: working.chronicleArticles,
     creditScore,
     approvalDelta,
     integrityDelta,
+    influenceDelta,
     missedDebtYears: nextMissedDebtYears,
     totalInterestCharged,
     extraLogs,
     extraGrievances,
+    pendingModal,
   };
 }
 

@@ -836,7 +836,10 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
         };
 
         return (
-          <section className="rounded-2xl border-2 border-[#EAB308]/75 bg-white p-3.5 shadow-xs space-y-2.5">
+          <section
+            id="party-hq-primaries"
+            className="rounded-2xl border-2 border-[#EAB308]/75 bg-white p-3.5 shadow-xs space-y-2.5"
+          >
             <div className="flex items-center justify-between gap-2">
               <div className="text-xs font-extrabold text-[#1E293B] uppercase">
                 {isInd ? 'Independent Elections (No Primaries)' : 'Primaries & Party Nominations'}

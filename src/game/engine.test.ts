@@ -869,12 +869,14 @@ test('Breakaway Party registration, Rebel HQ insurgency, Foreign Funding & Leak,
     assert.equal(denied.treasonWarrantActive, true);
   }
 
-  // Heir inherits 85% of debt and bitter enemies
+  // Heir inherits ZERO debt (all parent debts wiped to P0 on succession)
   let dyn = marrySpouse({ ...f, bankDebt: 100000, bankBalance: 50000 }, fixedRng(0.1));
   dyn = haveChild(dyn, fixedRng(0.1));
   dyn = triggerDeath(dyn, 'Heart attack', fixedRng(0.5));
   const heir = continueAsHeir(dyn, fixedRng(0.5));
-  assert.equal(heir.bankDebt, 85000);
+  assert.equal(heir.bankDebt, 0);
+  assert.equal((heir.loans ?? []).length, 0);
+  assert.equal(heir.missedDebtYears, 0);
 });
 
 test('influence-gated earning caps block low-tier windfalls and enforce career gates', () => {
@@ -1045,7 +1047,7 @@ test('citizen education, job promotions, criminal record, and strict bank underw
   assert.ok(caughtCrime.creditScore < s.creditScore);
 });
 
-test('bank collateral repossession, test-the-waters early election, scoped duties, MP poaching, and rebel upgrades', () => {
+test('bank collateral repossession, test-the-waters early election, scoped duties, MP poaching, and rebel upgrades', async () => {
   let s = createInitialGameState({
     playerName: 'Mpho',
     countryId: 'kalahari',
@@ -1077,16 +1079,21 @@ test('bank collateral repossession, test-the-waters early election, scoped dutie
       },
     ],
   };
-  // Year 2 missed -> Demand Notice warning in Inbox, asset NOT seized yet
+  // Year 2 missed -> Letter of Demand warning in Inbox + popup, asset NOT seized yet
   broke = ageUpYear(broke, fixedRng(0.5));
   assert.equal(broke.ownedAssets.includes('asset_sedan'), true);
+  assert.equal(broke.activeModal.type, 'letter_of_demand');
   assert.ok(broke.logs.some((l) => l.headline.includes('Bank Demand Notice')));
   assert.ok(broke.grievances.some((g) => g.title.includes('Bank Demand Notice')));
 
-  // Year 3 missed -> Court Summons + Asset Repossession
+  // Year 3 missed -> Court Summons modal issued (ignore advances directly to Deputy Sheriff asset seizure)
   broke = ageUpYear(broke, fixedRng(0.5));
-  assert.equal(broke.ownedAssets.includes('asset_sedan'), false);
+  assert.equal(broke.activeModal.type, 'court_summons');
   assert.ok(broke.logs.some((l) => l.headline.includes('COURT SUMMONS')));
+  const { resolveCourtSummonsChoice } = await import('./engine');
+  broke = resolveCourtSummonsChoice(broke, 'loan_repo_test', 'ignore');
+  assert.equal(broke.ownedAssets.includes('asset_sedan'), false);
+  assert.equal(broke.activeModal.type, 'sheriff_seizure');
   assert.ok(broke.logs.some((l) => l.headline.includes('BANK REPOSSESSION')));
 
   // Test the Waters early election for MP (highest popular-ballot tier) from Citizen
@@ -1208,7 +1215,7 @@ test('all 7 realism fixes: resign gate, national-only news, clean inheritance, h
   assert.equal(c.enteredPolitics, true);
   assert.equal(c.businesses.length, 1);
 
-  // 3. Clean inheritance: NO job/degree/record/normal office; YES money/assets/businesses/debt
+  // 3. Clean inheritance: NO job/degree/record/normal office/debt; YES money/assets/businesses
   const parent: import('../types/game').GameState = {
     ...c,
     office: 3,
@@ -1241,7 +1248,7 @@ test('all 7 realism fixes: resign gate, national-only news, clean inheritance, h
   assert.equal(heir.nameRecognition, 0);
   assert.equal(heir.draftedTeamIds.length, 0);
   assert.equal(heir.bankBalance, 80000);
-  assert.equal(heir.bankDebt, 17000);
+  assert.equal(heir.bankDebt, 0);
   assert.deepEqual(heir.ownedAssets, ['asset_sedan']);
   assert.equal(heir.businesses.length, 1);
   assert.equal(heir.enteredPolitics, false);
@@ -3184,11 +3191,11 @@ test('0% student loans, fixed simple bank interest (no runaway compounding), cus
     ],
   };
 
-  // Turn 1: yearsMissedPayment becomes 2 -> Legal Notice + Inbox Demand Notice
+  // Turn 1: yearsMissedPayment becomes 2 -> Letter of Demand + Inbox Demand Notice
   const defYr2 = ageUpYear(defaulter, fixedRng(0.95));
   const dl2 = getActiveLoans(defYr2).find((l) => l.id === 'loan_def_test')!;
   assert.equal(dl2.yearsMissedPayment, 2);
-  assert.equal(getLoanRiskStatus(dl2), 'Legal Notice');
+  assert.equal(getLoanRiskStatus(dl2), 'Letter of Demand');
   assert.ok(defYr2.grievances.some((g) => g.title.includes('Bank Demand Notice')));
 
   // Turn 2: yearsMissedPayment becomes 3 -> Court Summons + 30% Salary Garnishee
@@ -5182,6 +5189,982 @@ test('53. Incumbent Auto-Defense, Year-Round Primary Applications, 4-Year Primar
   assert.equal(afterGenLoss.activeContestedOffice, null);
   assert.equal(afterGenLoss.primaryWonForOffice, null);
   assert.equal(afterGenLoss.primaryNominationSeat, null);
+});
+
+test('54. Primary & General Election Next Year Reminder Pop-Ups, Context Labels, Duplicate Guards & Cycle Reset', async () => {
+  const {
+    applyForPrimary,
+    finalizeGeneralElectionTally,
+    maybeTriggerElectionCycleReminders,
+  } = await import('./engine');
+
+  const base = createInitialGameState({
+    playerName: 'Boitumelo Tau',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.45),
+  });
+
+  // 1. Pure civilian (not active in politics) is never interrupted by election reminder modals
+  const civState = {
+    ...base,
+    enteredPolitics: false,
+    office: 0 as const,
+    year: 2030,
+    nextGeneralElectionYear: 2034,
+  };
+  assert.equal(maybeTriggerElectionCycleReminders(civState).activeModal.type, 'none');
+
+  // 2. Party member entering 4-year primary window with no application yet gets Primary Reminder ONCE
+  const activeParty = {
+    ...base,
+    enteredPolitics: true,
+    year: 2030,
+    nextGeneralElectionYear: 2034,
+    lastPrimaryAlertYear: null,
+    lastGeneralNextYearAlertYear: null,
+    activeContestedOffice: null,
+  };
+  const primAlert1 = maybeTriggerElectionCycleReminders(activeParty);
+  assert.equal(primAlert1.activeModal.type, 'primary_election_reminder');
+  assert.equal(primAlert1.lastPrimaryAlertYear, 2034);
+  if (primAlert1.activeModal.type === 'primary_election_reminder') {
+    assert.equal(primAlert1.activeModal.targetGeneralYear, 2034);
+    assert.equal(primAlert1.activeModal.hasQueuedApplication, false);
+    assert.equal(primAlert1.activeModal.isDefendingSeat, false);
+    assert.equal(primAlert1.activeModal.statusLabel, 'No Active Application Yet');
+  }
+
+  // Dismissed state must NOT re-trigger inside the same election cycle (duplicate-alert guard)
+  const dismissedPrim = { ...primAlert1, activeModal: { type: 'none' as const } };
+  assert.equal(
+    maybeTriggerElectionCycleReminders({ ...dismissedPrim, year: 2031 }).activeModal.type,
+    'none'
+  );
+  // Half-year tick in 2031 also must NOT re-open the modal
+  const afterH2 = advanceHalfYear({ ...dismissedPrim, year: 2031, halfYear: 0 }, fixedRng(0.5));
+  assert.equal(afterH2.activeModal.type, 'none');
+
+  // 3. Queued application & Defending Seat context labels
+  const withApp = applyForPrimary(activeParty, 2).state;
+  const queuedAlert = maybeTriggerElectionCycleReminders(withApp);
+  assert.equal(queuedAlert.activeModal.type, 'primary_election_reminder');
+  if (queuedAlert.activeModal.type === 'primary_election_reminder') {
+    assert.equal(queuedAlert.activeModal.hasQueuedApplication, true);
+    assert.ok(queuedAlert.activeModal.statusLabel.includes('Queued Application'));
+  }
+
+  const defendingIncumbent = {
+    ...activeParty,
+    office: 1 as const,
+    activeContestedOffice: 'vdc' as const,
+  };
+  const defAlert = maybeTriggerElectionCycleReminders(defendingIncumbent);
+  assert.equal(defAlert.activeModal.type, 'primary_election_reminder');
+  if (defAlert.activeModal.type === 'primary_election_reminder') {
+    assert.equal(defAlert.activeModal.isDefendingSeat, true);
+    assert.ok(defAlert.activeModal.statusLabel.includes('Defending Seat'));
+  }
+
+  // 4. Independent bypasses Primary Reminder, but gets General Election Next Year Reminder at yearsUntil === 1
+  const indState = {
+    ...activeParty,
+    playerPartyId: 'IND' as const,
+    activeContestedOffice: 'vdc' as const,
+  };
+  assert.equal(maybeTriggerElectionCycleReminders(indState).activeModal.type, 'none');
+
+  const indNextYear = maybeTriggerElectionCycleReminders({ ...indState, year: 2033 });
+  assert.equal(indNextYear.activeModal.type, 'general_election_next_year_reminder');
+  assert.equal(indNextYear.lastGeneralNextYearAlertYear, 2034);
+  if (indNextYear.activeModal.type === 'general_election_next_year_reminder') {
+    assert.ok(indNextYear.activeModal.statusLabel.includes('Independent Candidate'));
+    assert.equal(indNextYear.activeModal.contestedTier, 'vdc');
+    assert.equal(typeof indNextYear.activeModal.playerSupportPct, 'number');
+  }
+
+  // 5. General Election Next Year Reminder for un-nominated party member vs defending incumbent + duplicate guard
+  const unNomNextYear = maybeTriggerElectionCycleReminders({ ...activeParty, year: 2033 });
+  assert.equal(unNomNextYear.activeModal.type, 'general_election_next_year_reminder');
+  if (unNomNextYear.activeModal.type === 'general_election_next_year_reminder') {
+    assert.equal(unNomNextYear.activeModal.statusLabel, 'Not yet nominated');
+    assert.equal(unNomNextYear.activeModal.playerSupportPct, null);
+  }
+  const dismissedGen = { ...unNomNextYear, activeModal: { type: 'none' as const } };
+  assert.equal(maybeTriggerElectionCycleReminders(dismissedGen).activeModal.type, 'none');
+
+  const defNextYear = maybeTriggerElectionCycleReminders({ ...defendingIncumbent, year: 2033 });
+  assert.equal(defNextYear.activeModal.type, 'general_election_next_year_reminder');
+  if (defNextYear.activeModal.type === 'general_election_next_year_reminder') {
+    assert.ok(defNextYear.activeModal.statusLabel.includes('Defending'));
+    const expectedPct = getActiveContestStandings(defendingIncumbent, 'vdc').find((r) => r.isPlayer)?.supportPct;
+    assert.equal(defNextYear.activeModal.playerSupportPct, expectedPct);
+  }
+
+  // 6. ageUpYear from 2032 -> 2033 triggers General Election Next Year reminder automatically
+  const preGenAgeUp = ageUpYear(
+    {
+      ...defendingIncumbent,
+      year: 2032,
+      halfYear: 1,
+      lastPrimaryAlertYear: 2034,
+      lastGeneralNextYearAlertYear: null,
+      crimeHeat: 0,
+    },
+    fixedRng(0.9)
+  );
+  assert.equal(preGenAgeUp.year, 2033);
+  assert.equal(preGenAgeUp.activeModal.type, 'general_election_next_year_reminder');
+  assert.equal(preGenAgeUp.lastGeneralNextYearAlertYear, 2034);
+
+  // 7. Finalizing General Election resets both alert flags so the next cycle fires cleanly
+  const electionTally = createGeneralElectionTally(
+    { ...preGenAgeUp, year: 2034 },
+    fixedRng(0.4)
+  );
+  const afterFinalized = finalizeGeneralElectionTally(
+    { ...preGenAgeUp, year: 2034 },
+    electionTally,
+    fixedRng(0.5)
+  );
+  assert.equal(afterFinalized.lastPrimaryAlertYear, null);
+  assert.equal(afterFinalized.lastGeneralNextYearAlertYear, null);
+});
+
+test('55. Zero Debt Inheritance for Heirs, Student Loan Seizure Exemption & Deputy Sheriff Asset-Seizure Pipeline', async () => {
+  const {
+    executeDeputySheriffSeizure,
+    getLoanDelinquencyStage,
+    getLoanRiskStatus,
+    resolveCourtSummonsChoice,
+  } = await import('./engine');
+
+  const base = createInitialGameState({
+    playerName: 'Kagiso Motsumi',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.42),
+  });
+
+  // 1. Heir inherits assets/homes/companies with ZERO debts across loans, overdrafts, tender loans & company unpaidDebts
+  const parentWithDebts: import('../types/game').GameState = {
+    ...base,
+    bankBalance: 25000,
+    bankDebt: 145000,
+    missedDebtYears: 3,
+    rentArrears: 12000,
+    ownedAssets: ['asset_sedan', 'asset_plot'],
+    ownedHousingIds: ['house_suburban'],
+    primaryHousingId: 'house_suburban',
+    loans: [
+      {
+        id: 'p_loan_1',
+        type: 'personal',
+        label: 'Personal Loan',
+        principal: 100000,
+        interestRate: 0.11,
+        balance: 100000,
+        annualInterestAdded: 0,
+        totalInterestAccrued: 0,
+        lastPaymentYear: null,
+        originYear: 2025,
+        yearsMissedPayment: 3,
+      },
+      {
+        id: 'p_over_1',
+        type: 'overdraft',
+        label: 'Fundraiser Dinner Deficit',
+        principal: 45000,
+        interestRate: 0.12,
+        balance: 45000,
+        annualInterestAdded: 0,
+        totalInterestAccrued: 0,
+        lastPaymentYear: null,
+        originYear: 2025,
+        yearsMissedPayment: 2,
+      },
+    ],
+    companies: [
+      {
+        id: 'co_1',
+        name: 'Kagiso Logistics',
+        sector: 'transport',
+        reputation: 60,
+        unpaidDebts: 18000,
+        workers: { basic: 2, skilled: 0, engineer: 0, manager: 0 },
+        equipment: { trucks: 1 },
+        isBlacklisted: false,
+      } as unknown as import('../types/game').GameState['companies'][number],
+    ],
+    pendingTenders: [
+      {
+        id: 'pt_1',
+        companyId: 'co_1',
+        title: 'Road Haulage',
+        payout: 90000,
+        payoutReceived: 0,
+        tenderLoanDebt: 22000,
+      } as unknown as import('../types/game').GameState['pendingTenders'][number],
+    ],
+  };
+  let parentWithHeir = marrySpouse(parentWithDebts, fixedRng(0.1));
+  parentWithHeir = haveChild(parentWithHeir, fixedRng(0.1));
+  parentWithHeir = triggerDeath(parentWithHeir, 'Natural causes', fixedRng(0.5));
+  const heir = continueAsHeir(parentWithHeir, fixedRng(0.5));
+
+  assert.equal(heir.bankDebt, 0);
+  assert.equal((heir.loans ?? []).length, 0);
+  assert.equal(heir.missedDebtYears, 0);
+  assert.equal(heir.rentArrears, 0);
+  assert.equal(heir.companies[0].unpaidDebts, 0);
+  assert.equal(heir.pendingTenders[0].tenderLoanDebt, 0);
+  assert.ok(heir.inheritedAssetIds?.includes('asset_sedan'));
+  assert.ok(heir.inheritedAssetIds?.includes('asset_plot'));
+  assert.ok(heir.inheritedHousingIds?.includes('house_suburban'));
+
+  // 2. Student Loans are STRICTLY EXEMPT from court summons & Deputy Sheriff asset seizure
+  const studentState: import('../types/game').GameState = {
+    ...base,
+    bankBalance: 0,
+    bankDebt: 50000,
+    ownedAssets: ['asset_sedan'],
+    loans: [
+      {
+        id: 'stu_1',
+        type: 'student',
+        label: 'Student Loan — BA Economics',
+        principal: 50000,
+        interestRate: 0,
+        balance: 50000,
+        annualInterestAdded: 0,
+        totalInterestAccrued: 0,
+        lastPaymentYear: null,
+        originYear: 2020,
+        yearsMissedPayment: 5,
+      },
+    ],
+  };
+  assert.equal(getLoanDelinquencyStage(studentState.loans![0]), 'current');
+  assert.equal(getLoanRiskStatus(studentState.loans![0]), 'Current');
+  const afterStudentYear = ageUpYear(studentState, fixedRng(0.5));
+  assert.equal(afterStudentYear.ownedAssets.includes('asset_sedan'), true);
+  assert.equal(afterStudentYear.activeModal.type, 'none');
+  const blockedSeize = executeDeputySheriffSeizure(studentState, 'stu_1');
+  assert.equal(blockedSeize.ownedAssets.includes('asset_sedan'), true);
+
+  // 3. Fundraiser Dinner Flop with zero cash logs an actual overdraft loan record ("Fundraiser Dinner Deficit")
+  const flopped = performAction(
+    { ...base, bankBalance: 0, bankDebt: 0, loans: [], actionPoints: 5 },
+    'grassroots_fundraiser',
+    fixedRng(0.05)
+  );
+  assert.ok((flopped.loans ?? []).some((l) => l.label.includes('Fundraiser Dinner Deficit')));
+  assert.ok(flopped.bankDebt > 0);
+
+  // 4. Court Summons Payment Plan extension & Pay-in-Full options
+  const summonedState: import('../types/game').GameState = {
+    ...base,
+    year: 2030,
+    bankBalance: 60000,
+    bankDebt: 20000,
+    stats: { ...base.stats, approval: 70, integrity: 70 },
+    influence: 50,
+    ownedAssets: ['asset_plot', 'asset_sedan'],
+    loans: [
+      {
+        id: 'loan_cmd_1',
+        type: 'personal',
+        label: 'Personal Bank Loan',
+        principal: 20000,
+        interestRate: 0.11,
+        balance: 20000,
+        annualInterestAdded: 0,
+        totalInterestAccrued: 0,
+        lastPaymentYear: null,
+        originYear: 2027,
+        yearsMissedPayment: 3,
+        demandNoticeSent: true,
+        courtSummonsIssued: true,
+        delinquencyStage: 'court_summons',
+      },
+    ],
+  };
+
+  // Pay in Full clears debt & closes modal
+  const paidFull = resolveCourtSummonsChoice(summonedState, 'loan_cmd_1', 'pay_full');
+  assert.equal(paidFull.bankDebt, 0);
+  assert.equal((paidFull.loans ?? []).length, 0);
+  assert.equal(paidFull.activeModal.type, 'none');
+
+  // Payment Plan grants 1-year deadline; missing that deadline triggers automatic Sheriff seizure
+  const planState = resolveCourtSummonsChoice(summonedState, 'loan_cmd_1', 'payment_plan');
+  assert.equal(planState.loans![0].delinquencyStage, 'payment_order');
+  assert.equal(planState.loans![0].courtExtensionDeadlineYear, 2031);
+  assert.equal(getLoanRiskStatus(planState.loans![0]), 'Summoned');
+  const missedPlan = ageUpYear(
+    { ...planState, year: 2030, bankBalance: 1000 },
+    fixedRng(0.5)
+  );
+  assert.equal(missedPlan.activeModal.type, 'sheriff_seizure');
+  assert.ok((missedPlan.bankStatement ?? []).some((s) => s.note.includes('Deputy Sheriff')));
+  assert.ok((missedPlan.chronicleArticles ?? []).some((a) => a.headline.includes('Deputy Sheriff Seizes')));
+  assert.ok(missedPlan.stats.approval < summonedState.stats.approval);
+  assert.ok(missedPlan.influence < summonedState.influence);
+
+  // 5. Deputy Sheriff Asset Seizure follows exact priority: Cash -> Companies -> Businesses -> Soccer Club -> Plots -> Non-Primary Homes -> Primary Home -> Vehicles
+  const baseLeague = base.soccerLeague!;
+  const ownedClubId = baseLeague.clubs[0].id;
+  const assetRichDebtor: import('../types/game').GameState = {
+    ...base,
+    bankBalance: 5000,
+    bankDebt: 500000,
+    ownedAssets: ['asset_plot', 'asset_sedan'],
+    inheritedAssetIds: ['asset_plot', 'asset_sedan'],
+    ownedHousingIds: ['house_suburban', 'house_villa'],
+    inheritedHousingIds: ['house_suburban'],
+    primaryHousingId: 'house_suburban',
+    businesses: [{ id: base.businesses[0]?.id ?? 'tuckshop', level: 1 }],
+    companies: [
+      {
+        id: 'co_seize',
+        name: 'Seize Me Construction',
+        sector: 'construction',
+        reputation: 50,
+        unpaidDebts: 0,
+        workers: { basic: 1, skilled: 0, engineer: 0, manager: 0 },
+        equipment: { trucks: 1 },
+        isBlacklisted: false,
+      } as unknown as import('../types/game').GameState['companies'][number],
+    ],
+    soccerLeague: {
+      ...baseLeague,
+      clubs: baseLeague.clubs.map((c) =>
+        c.id === ownedClubId ? { ...c, playerOwned: true, bankBalance: 10000 } : c
+      ),
+    },
+    loans: [
+      {
+        id: 'loan_mega',
+        type: 'personal',
+        label: 'Mega Overdue Facility',
+        principal: 500000,
+        interestRate: 0.11,
+        balance: 500000,
+        annualInterestAdded: 0,
+        totalInterestAccrued: 0,
+        lastPaymentYear: null,
+        originYear: 2024,
+        yearsMissedPayment: 4,
+        courtSummonsIssued: true,
+        delinquencyStage: 'court_summons',
+      },
+    ],
+  };
+
+  const seized = executeDeputySheriffSeizure(assetRichDebtor, 'loan_mega');
+  assert.equal(seized.activeModal.type, 'sheriff_seizure');
+  if (seized.activeModal.type === 'sheriff_seizure') {
+    const labels = seized.activeModal.seizedItems;
+    const idxCash = labels.findIndex((x) => x.startsWith('Bank Cash'));
+    const idxCo = labels.findIndex((x) => x.startsWith('Company:'));
+    const idxBiz = labels.findIndex((x) => x.startsWith('Business:'));
+    const idxClub = labels.findIndex((x) => x.startsWith('Soccer Club:'));
+    const idxPlot = labels.findIndex((x) => x.startsWith('Land / Plot:'));
+    assert.ok(idxCash >= 0 && idxCo > idxCash, 'Cash must be seized before Company');
+    assert.ok(idxBiz > idxCo, 'Company must be seized before Business');
+    assert.ok(idxClub > idxBiz, 'Business must be seized before Soccer Club');
+    assert.ok(idxPlot > idxClub, 'Soccer Club must be seized before Land / Plot');
+  }
+  assert.equal(seized.bankBalance, 0);
+  assert.equal(seized.companies.length, 0);
+  assert.equal(seized.businesses.length, 0);
+  assert.equal(
+    seized.soccerLeague?.clubs.find((c) => c.id === ownedClubId)?.playerOwned,
+    false
+  );
+  assert.ok(!seized.ownedAssets.includes('asset_plot'));
+  assert.ok(!seized.inheritedAssetIds?.includes('asset_plot'));
+});
+
+test('56. No Inherited Crimes, Scandals, Warrants, Exile or Dormant Judgments for Heirs', () => {
+  const base = createInitialGameState({
+    playerName: 'Kgosi Modise',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.42),
+  });
+
+  const taintedParent: import('../types/game').GameState = {
+    ...base,
+    bankBalance: 60000,
+    bankDebt: 95000,
+    missedDebtYears: 4,
+    crimeHeat: 88,
+    treasonWarrantActive: true,
+    sealedIndictments: 3,
+    inPrisonYears: 2,
+    criminalRecord: ['Embezzlement Conviction', 'Treason Charge'],
+    foreignExposure: 78,
+    ngoCleanPactActive: true,
+    formerPartyWarYears: 3,
+    formerPartyId: 'BDP',
+    auditFreezeYears: 2,
+    frozenFunds: 50000,
+    brokenPromises: 5,
+    mutiExposedCount: 2,
+    tenderMutiActive: true,
+    tenderMutiBonus: 15,
+    totalTendersExposed: 2,
+    editorBribedYears: 3,
+    bannedFromGovJobs: true,
+    businessLawsuit: {
+      companyId: 'co_1',
+      title: 'Procurement Fraud Suit',
+      amount: 45000,
+      yearFiled: base.year,
+    } as unknown as import('../types/game').GameState['businessLawsuit'],
+    leadershipSabotage: {
+      active: true,
+      partyId: 'BDP',
+      backingPenaltyPct: 20,
+      reason: 'Parent scandal',
+      expiresYear: base.year + 3,
+    } as unknown as import('../types/game').GameState['leadershipSabotage'],
+    rebel: {
+      ...base.rebel,
+      active: true,
+      strength: 45,
+      discoveryRisk: 60,
+    },
+    grievances: [
+      {
+        id: 'grv_1',
+        title: 'COURT SUMMONS: Overdue Debt',
+        body: 'Parent summons',
+        category: 'bank',
+        severity: 'high',
+        year: base.year,
+        resolved: false,
+      } as unknown as import('../types/game').GameState['grievances'][number],
+    ],
+    rumors: [
+      {
+        id: 'rm_1',
+        handle: '@bw_leaks',
+        text: 'Foreign puppet scandal exposed!',
+        year: base.year,
+        sentiment: 'scandal',
+      } as unknown as import('../types/game').GameState['rumors'][number],
+    ],
+    pendingPrimaryApplications: [
+      {
+        id: 'ppa_1',
+        officeTier: 'vdc',
+        partyId: 'BDP',
+        applicantName: base.playerName,
+        isPlayer: true,
+        declaredYear: base.year,
+        areaName: base.homeWard,
+      },
+    ],
+    loans: [
+      {
+        id: 'dorm_parent',
+        type: 'personal',
+        label: 'Parent Dormant Judgment',
+        principal: 95000,
+        interestRate: 0.11,
+        balance: 95000,
+        annualInterestAdded: 0,
+        totalInterestAccrued: 0,
+        lastPaymentYear: null,
+        originYear: base.year - 5,
+        yearsMissedPayment: 4,
+        delinquencyStage: 'dormant_judgment',
+        judgmentOriginYear: base.year - 2,
+        courtSummonsIssued: true,
+      },
+    ],
+    ownedAssets: ['asset_sedan', 'asset_plot'],
+    ownedHousingIds: ['house_suburban'],
+    primaryHousingId: 'house_suburban',
+    logs: [
+      {
+        id: 'log_fled',
+        age: base.age,
+        year: base.year,
+        category: 'crisis',
+        headline: 'Fled Capital Over Foreign Puppet Scandal',
+        detail: 'Escaped prosecution after foreign wire files leaked.',
+      },
+      ...base.logs,
+    ],
+  };
+
+  const withHeir = triggerDeath(
+    {
+      ...taintedParent,
+      children: [{ id: 'ch_heir', name: 'Tshepo Modise', age: 21, gender: 'Son', smarts: 65, isHeir: true }],
+    },
+    'Natural causes',
+    fixedRng(0.5)
+  );
+  const heir = continueAsHeir(withHeir, fixedRng(0.5));
+
+  assert.equal(heir.crimeHeat, 0);
+  assert.equal(heir.treasonWarrantActive, false);
+  assert.equal(heir.sealedIndictments, 0);
+  assert.equal(heir.inPrisonYears, 0);
+  assert.deepEqual(heir.criminalRecord, []);
+  assert.equal(heir.foreignExposure, 0);
+  assert.equal(heir.ngoCleanPactActive, false);
+  assert.equal(heir.formerPartyWarYears, 0);
+  assert.equal(heir.formerPartyId, null);
+  assert.equal(heir.auditFreezeYears, 0);
+  assert.equal(heir.frozenFunds, 0);
+  assert.equal(heir.businessLawsuit, null);
+  assert.equal(heir.leadershipSabotage, null);
+  assert.equal(heir.brokenPromises, 0);
+  assert.equal(heir.mutiExposedCount, 0);
+  assert.equal(heir.totalTendersExposed, 0);
+  assert.equal(heir.editorBribedYears, 0);
+  assert.equal(heir.bannedFromGovJobs, false);
+  assert.equal(heir.rebel.active, false);
+  assert.equal(heir.grievances.length, 0);
+  assert.equal(heir.rumors.length, 0);
+  assert.equal((heir.pendingPrimaryApplications ?? []).length, 0);
+  assert.equal(heir.bankDebt, 0);
+  assert.equal((heir.loans ?? []).length, 0);
+  assert.ok(!heir.logs.some((l) => l.headline.includes('Fled Capital Over Foreign Puppet Scandal')));
+  assert.ok(
+    (heir.chronicleArticles ?? []).some((a) =>
+      a.body.includes(
+        'The heir begins life with a clean legal record — sins, scandals, and charges of the deceased parent do not carry over.'
+      )
+    )
+  );
+  assert.ok(
+    heir.logs.some((l) =>
+      l.detail.includes(
+        'The heir begins life with a clean legal record — sins, scandals, and charges of the deceased parent do not carry over.'
+      )
+    )
+  );
+  // Assets still inherit cleanly
+  assert.ok(heir.inheritedAssetIds?.includes('asset_sedan'));
+  assert.ok(heir.inheritedHousingIds?.includes('house_suburban'));
+
+  // Aging up the heir triggers NO inherited foreign leak, warrant, or sheriff seizure
+  const heirYear2 = ageUpYear(heir, fixedRng(0.01));
+  assert.equal(heirYear2.treasonWarrantActive, false);
+  assert.notEqual(heirYear2.activeModal.type, 'foreign_leak');
+  assert.notEqual(heirYear2.activeModal.type, 'sheriff_seizure');
+});
+
+test('57. Deferred Bank Garnishment (P10,000 Threshold, 50% Levy) & Dormant Judgment Delayed Seizure', async () => {
+  const {
+    applyDormantJudgmentCashGarnishment,
+    buyLifestyleAsset,
+    DORMANT_JUDGMENT_CASH_THRESHOLD,
+    getLoanDelinquencyStage,
+    getLoanRiskStatus,
+    hasSeizableAssets,
+  } = await import('./engine');
+  const { buyHousingProperty } = await import('./housingSystems');
+
+  assert.equal(DORMANT_JUDGMENT_CASH_THRESHOLD, 10000);
+
+  const base = createInitialGameState({
+    playerName: 'Lesego Tebogo',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.42),
+  });
+
+  // 1. Broke (< P10,000) & assetless -> NO cash drain, debt enters dormant_judgment
+  const brokeAssetless: import('../types/game').GameState = {
+    ...base,
+    year: 2028,
+    job: null,
+    office: 0,
+    bankBalance: 2000,
+    bankDebt: 40000,
+    ownedAssets: [],
+    ownedHousingIds: [],
+    primaryHousingId: null,
+    businesses: [],
+    companies: [],
+    loans: [
+      {
+        id: 'loan_dorm_1',
+        type: 'personal',
+        label: 'Overdue Credit Facility',
+        principal: 40000,
+        interestRate: 0.11,
+        balance: 40000,
+        annualInterestAdded: 0,
+        totalInterestAccrued: 0,
+        lastPaymentYear: null,
+        originYear: 2024,
+        yearsMissedPayment: 3,
+        demandNoticeSent: true,
+        courtSummonsIssued: true,
+        delinquencyStage: 'court_summons',
+      },
+    ],
+  };
+  assert.equal(hasSeizableAssets(brokeAssetless), false);
+
+  const yr1 = ageUpYear(brokeAssetless, fixedRng(0.5));
+  assert.equal(yr1.bankBalance >= 1800, true, 'Collections must not drain broke assetless account');
+  const dormLoan = (yr1.loans ?? []).find((l) => l.id === 'loan_dorm_1')!;
+  assert.equal(getLoanDelinquencyStage(dormLoan), 'dormant_judgment');
+  assert.equal(getLoanRiskStatus(dormLoan), 'Dormant Judgment — Watching Account & Assets');
+  assert.equal(dormLoan.judgmentOriginYear, 2029);
+
+  // Stays dormant a second year while broke & assetless
+  const yr2 = ageUpYear({ ...yr1, bankBalance: 4500 }, fixedRng(0.5));
+  const dormYr2 = (yr2.loans ?? []).find((l) => l.id === 'loan_dorm_1')!;
+  assert.equal(getLoanDelinquencyStage(dormYr2), 'dormant_judgment');
+  assert.equal(yr2.activeModal.type, 'none');
+
+  // 2. Cash exceeds P10,000 -> automatic 50% bank garnishment logged as 'debt_garnishment'
+  const recoveredCash: import('../types/game').GameState = {
+    ...yr2,
+    bankBalance: 30000,
+  };
+  const garnished = applyDormantJudgmentCashGarnishment(recoveredCash);
+  assert.equal(garnished.bankBalance, 15000);
+  assert.ok(
+    (garnished.bankStatement ?? []).some(
+      (s) =>
+        s.category === 'debt_garnishment' &&
+        s.amount === 15000 &&
+        s.note === 'Bank garnishment (50% levy) toward unpaid judgment'
+    )
+  );
+  assert.ok(
+    (garnished.chronicleArticles ?? []).some((a) => a.headline.includes('Bank Garnishes'))
+  );
+
+  // Never over-collects: if cash is P200,000 and remaining debt is P12,000, takes ONLY P12,000 and clears judgment
+  const smallJudgment: import('../types/game').GameState = {
+    ...base,
+    bankBalance: 200000,
+    bankDebt: 12000,
+    loans: [
+      {
+        id: 'loan_small_dorm',
+        type: 'overdraft',
+        label: 'Fundraiser Dinner Deficit',
+        principal: 12000,
+        interestRate: 0.12,
+        balance: 12000,
+        annualInterestAdded: 0,
+        totalInterestAccrued: 0,
+        lastPaymentYear: null,
+        originYear: 2026,
+        yearsMissedPayment: 4,
+        delinquencyStage: 'dormant_judgment',
+        judgmentOriginYear: 2027,
+      },
+    ],
+  };
+  const cleared = applyDormantJudgmentCashGarnishment(smallJudgment);
+  assert.equal(cleared.bankBalance, 188000);
+  assert.equal(cleared.bankDebt, 0);
+  assert.equal((cleared.loans ?? []).length, 0);
+
+  // 3. Buying a new asset while holding a dormant_judgment triggers delayed Deputy Sheriff seizure
+  const withDormantBeforeBuy: import('../types/game').GameState = {
+    ...base,
+    year: 2032,
+    actionPoints: 5,
+    bankBalance: 250000,
+    bankDebt: 100000,
+    ownedAssets: [],
+    ownedHousingIds: [],
+    primaryHousingId: null,
+    businesses: [],
+    companies: [],
+    loans: [
+      {
+        id: 'loan_dorm_buy',
+        type: 'personal',
+        label: 'Old Defaulted Loan',
+        principal: 100000,
+        interestRate: 0.11,
+        balance: 100000,
+        annualInterestAdded: 0,
+        totalInterestAccrued: 0,
+        lastPaymentYear: null,
+        originYear: 2025,
+        yearsMissedPayment: 4,
+        delinquencyStage: 'dormant_judgment',
+        judgmentOriginYear: 2026,
+      },
+    ],
+  };
+  const afterBuyCar = buyLifestyleAsset(withDormantBeforeBuy, 'asset_sedan');
+  assert.equal(afterBuyCar.activeModal.type, 'sheriff_seizure');
+  assert.ok(
+    (afterBuyCar.chronicleArticles ?? []).some((a) =>
+      a.headline.includes('Deputy Sheriff executed a dormant judgment from 2026 against your newly acquired')
+    )
+  );
+
+  // Buying a house while holding a dormant judgment also triggers delayed seizure
+  const afterBuyHouse = buyHousingProperty(withDormantBeforeBuy, 'house_rdp_starter', 'cash');
+  assert.equal(afterBuyHouse.ok, true);
+  assert.equal(afterBuyHouse.state.activeModal.type, 'sheriff_seizure');
+  assert.ok(
+    (afterBuyHouse.state.chronicleArticles ?? []).some((a) =>
+      a.headline.includes('Deputy Sheriff executed a dormant judgment from 2026 against your newly acquired')
+    )
+  );
+
+  // 4. Student Loans remain 100% exempt from dormant judgments & 50% bank garnishment
+  const studentRich: import('../types/game').GameState = {
+    ...base,
+    bankBalance: 100000,
+    bankDebt: 40000,
+    loans: [
+      {
+        id: 'stu_exempt',
+        type: 'student',
+        label: 'Student Loan — BA Law',
+        principal: 40000,
+        interestRate: 0,
+        balance: 40000,
+        annualInterestAdded: 0,
+        totalInterestAccrued: 0,
+        lastPaymentYear: null,
+        originYear: 2020,
+        yearsMissedPayment: 6,
+        delinquencyStage: 'dormant_judgment',
+      },
+    ],
+  };
+  const untouchedStudent = applyDormantJudgmentCashGarnishment(studentRich);
+  assert.equal(untouchedStudent.bankBalance, 100000);
+  assert.equal(untouchedStudent.bankDebt, 40000);
+});
+
+test('58. Rich Character Dialogue Pools & Anti-Repeat Ring Buffer', async () => {
+  const { CHARACTER_DIALOGUE_POOLS, pickNonRepeatingDialogue } = await import(
+    '../data/characterDialogues'
+  );
+
+  const expectedCharacters = ['judge', 'sheriff', 'rival', 'worker', 'ally'] as const;
+  for (const ch of expectedCharacters) {
+    const situations = CHARACTER_DIALOGUE_POOLS[ch];
+    assert.ok(Object.keys(situations).length >= 4, `${ch} must have at least 4 situations`);
+    for (const [sit, lines] of Object.entries(situations)) {
+      assert.ok(
+        lines.length >= 10,
+        `${ch}:${sit} must have at least 10 unique witty lines (got ${lines.length})`
+      );
+      const uniqueIds = new Set(lines.map((l) => l.id));
+      assert.equal(uniqueIds.size, lines.length, `${ch}:${sit} line IDs must be unique`);
+    }
+  }
+
+  // Picking 8 lines in a row using the ring buffer yields 8 distinct line IDs and zero back-to-back repeats
+  let history: Record<string, string[]> = {};
+  const seenIds: string[] = [];
+  for (let i = 0; i < 8; i++) {
+    const res = pickNonRepeatingDialogue('judge', 'luxury_debtor', history, () => 0.12);
+    history = res.nextHistory;
+    seenIds.push(res.line.id);
+    if (i > 0) {
+      assert.notEqual(
+        res.line.id,
+        seenIds[i - 1],
+        'Back-to-back repeat must never occur'
+      );
+    }
+  }
+  assert.equal(new Set(seenIds).size, 8, 'Last 8 spoken lines must all be unique');
+
+  // Even over 20 draws (wrapping past pool size 12), zero consecutive duplicates appear
+  let lastId = seenIds[seenIds.length - 1];
+  for (let i = 0; i < 20; i++) {
+    const res = pickNonRepeatingDialogue('ally', 'angry_call', history, () => (i * 0.37) % 1);
+    history = res.nextHistory;
+    assert.notEqual(res.line.id, lastId, 'No consecutive duplicate across ring buffer wrap');
+    lastId = res.line.id;
+  }
+});
+
+test('59. Ally Personal Loans, Smartphone Call/SMS Escalation, Court Pipeline & Zero Heir Inheritance', async () => {
+  const {
+    borrowFromAlly,
+    computeAllyBorrowOffer,
+    getAllyWealthTier,
+    processAnnualAllyLoans,
+    repayAllyLoan,
+    resolveIncomingCallChoice,
+    resolvePhoneTextChoice,
+  } = await import('./allyLoans');
+
+  const base = createInitialGameState({
+    playerName: 'Mpho Kgosi',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.31),
+  });
+
+  const makeNpc = (
+    id: string,
+    name: string,
+    trust: number,
+    expectedSalary: number,
+    wealthStandards: number,
+    archetype: import('../types/game').SocialNpc['archetype']
+  ): import('../types/game').SocialNpc => ({
+    id,
+    name,
+    age: 38,
+    roleTitle: 'Business Ally',
+    archetype,
+    town: 'Gaborone',
+    relationshipType: 'friend',
+    affection: 30,
+    trust,
+    popularity: 55,
+    looks: 50,
+    expectedSalary,
+    wealthStandards,
+    bio: 'Connected civic ally.',
+    roleType: 'citizen',
+    directoryCategory: 'citizen',
+    isAlly: true,
+    partyCode: 'IND',
+  });
+
+  const lowTrustAlly = makeNpc('ally_low', 'Kabo Low', 15, 25000, 40, 'Professional');
+  const modestAlly = makeNpc('ally_mod', 'Tshepo Modest', 90, 12000, 20, 'Professional');
+  const tycoonAlly = makeNpc('ally_tyc', 'Mma Tycoon', 92, 95000, 90, 'Businessperson');
+
+  assert.equal(getAllyWealthTier(modestAlly), 'Modest');
+  assert.equal(getAllyWealthTier(tycoonAlly), 'Tycoon');
+
+  let state: import('../types/game').GameState = {
+    ...base,
+    year: 2026,
+    bankBalance: 5000,
+    citizens: [lowTrustAlly, modestAlly, tycoonAlly],
+    politicians: [],
+    people: [lowTrustAlly, modestAlly, tycoonAlly],
+    ownedAssets: [],
+    ownedHousingIds: [],
+    primaryHousingId: null,
+    businesses: [],
+    companies: [],
+  };
+
+  // 1. Low trust (< 25) refused; Tycoon offer strictly exceeds Modest offer
+  const lowOffer = computeAllyBorrowOffer(state, 'ally_low');
+  assert.equal(lowOffer.eligible, false);
+  assert.ok(lowOffer.reason.toLowerCase().includes('trust too low'));
+
+  const modestOffer = computeAllyBorrowOffer(state, 'ally_mod');
+  const tycoonOffer = computeAllyBorrowOffer(state, 'ally_tyc');
+  assert.equal(modestOffer.eligible, true);
+  assert.equal(tycoonOffer.eligible, true);
+  assert.ok(tycoonOffer.maxAmount > modestOffer.maxAmount * 5);
+
+  const rejectedBorrow = borrowFromAlly(state, 'ally_low', 2000);
+  assert.equal(rejectedBorrow.ok, false);
+
+  // 2. Borrow from Tycoon Ally: credits cash, logs 'ally_loan', slightly reduces trust, tracks creditorType: 'ally'
+  const borrowed = borrowFromAlly(state, 'ally_tyc', 50000);
+  assert.equal(borrowed.ok, true);
+  assert.equal(borrowed.state.bankBalance, 55000);
+  const allyLoan = (borrowed.state.loans ?? []).find((l) => l.creditorType === 'ally');
+  assert.ok(allyLoan);
+  assert.equal(allyLoan?.creditorId, 'ally_tyc');
+  assert.equal(allyLoan?.dueYear, 2028);
+  assert.ok(
+    (borrowed.state.bankStatement ?? []).some(
+      (s) => s.category === 'ally_loan' && s.type === 'inflow' && s.amount === 50000
+    )
+  );
+  const tycAfterBorrow = (borrowed.state.citizens ?? []).find((p) => p.id === 'ally_tyc')!;
+  assert.ok(tycAfterBorrow.trust < tycoonAlly.trust);
+
+  // 3. Overdue escalation Stage 0 -> incoming_call (ringing -> connected -> decline slashes trust)
+  state = {
+    ...borrowed.state,
+    bankBalance: 1000,
+    ownedAssets: ['asset_suv'],
+  };
+  const afterStage1 = processAnnualAllyLoans(state, 2028, fixedRng(0.2));
+  assert.equal(afterStage1.activeModal.type, 'incoming_call');
+  if (afterStage1.activeModal.type === 'incoming_call') {
+    assert.equal(afterStage1.activeModal.call.phase, 'ringing');
+    assert.equal(afterStage1.activeModal.call.situation, 'angry_call');
+  }
+  const connected = resolveIncomingCallChoice(afterStage1, allyLoan!.id, 'answer', fixedRng(0.2));
+  assert.equal(connected.activeModal.type, 'incoming_call');
+  if (connected.activeModal.type === 'incoming_call') {
+    assert.equal(connected.activeModal.call.phase, 'connected');
+  }
+  const declined = resolveIncomingCallChoice(afterStage1, allyLoan!.id, 'decline', fixedRng(0.2));
+  assert.equal(declined.activeModal.type, 'none');
+  assert.ok(
+    (declined.citizens ?? []).find((p) => p.id === 'ally_tyc')!.trust <
+      (afterStage1.citizens ?? []).find((p) => p.id === 'ally_tyc')!.trust
+  );
+
+  // Stage 1 -> phone_text_message (ignore dismisses & lowers trust)
+  const afterStage2 = processAnnualAllyLoans(declined, 2029, fixedRng(0.3));
+  assert.equal(afterStage2.activeModal.type, 'phone_text_message');
+  const ignoredSms = resolvePhoneTextChoice(afterStage2, allyLoan!.id, 'ignore', fixedRng(0.3));
+  assert.equal(ignoredSms.activeModal.type, 'none');
+
+  // Stage 2 -> court_summons entering the existing Judge / Sheriff / Dormant Judgment pipeline
+  const afterStage3 = processAnnualAllyLoans(ignoredSms, 2030, fixedRng(0.4));
+  assert.equal(afterStage3.activeModal.type, 'court_summons');
+  const suedLoan = (afterStage3.loans ?? []).find((l) => l.id === allyLoan!.id)!;
+  assert.equal(suedLoan.delinquencyStage, 'court_summons');
+  assert.equal(suedLoan.courtSummonsIssued, true);
+
+  // 4. Repay ally loan clears debt, logs outflow 'ally_loan', restores trust
+  const richToRepay = { ...afterStage3, bankBalance: 100000 };
+  const repaid = repayAllyLoan(richToRepay, allyLoan!.id, undefined, fixedRng(0.5));
+  assert.equal(repaid.ok, true);
+  assert.equal(repaid.paidOff, true);
+  assert.equal((repaid.state.loans ?? []).filter((l) => l.creditorType === 'ally').length, 0);
+  assert.ok(
+    (repaid.state.bankStatement ?? []).some(
+      (s) => s.category === 'ally_loan' && s.type === 'outflow' && s.amount === 50000
+    )
+  );
+  assert.ok(
+    (repaid.state.citizens ?? []).find((p) => p.id === 'ally_tyc')!.trust >
+      (afterStage3.citizens ?? []).find((p) => p.id === 'ally_tyc')!.trust
+  );
+
+  // 5. Heir succession wipes ally loans AND spokenDialogueHistory cleanly
+  const parentWithAllyDebt: import('../types/game').GameState = {
+    ...borrowed.state,
+    children: [
+      {
+        id: 'heir_ally_1',
+        name: 'Junior Kgosi',
+        age: 21,
+        gender: 'Son',
+        smarts: 72,
+        isHeir: true,
+      },
+    ],
+    spokenDialogueHistory: { 'ally:angry_call': ['aly_ang_1', 'aly_ang_2'] },
+  };
+  const heir = continueAsHeir(parentWithAllyDebt, fixedRng(0.5));
+  assert.equal((heir.loans ?? []).length, 0);
+  assert.equal(heir.bankDebt, 0);
+  assert.deepEqual(heir.spokenDialogueHistory, {});
 });
 
 

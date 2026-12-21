@@ -10,6 +10,7 @@ import {
 } from './constants';
 import { getSectorCompanyAdvantage } from './workplaceSystems';
 import { getLeagueSponsorTenderBonus } from './soccerLeague';
+import { checkDormantJudgmentOnAssetPurchase } from './loanUnderwriting';
 import type {
   ActiveTenderContract,
   BusinessLawsuit,
@@ -794,7 +795,7 @@ export function registerCompany(
       ? ` Applied ${sector} Insider Perk (-${insider.discountPct}% setup friction, ${startRep} Reputation).`
       : '';
 
-  return {
+  const createdState: GameState = {
     ...state,
     actionPoints: state.actionPoints - 1,
     bankBalance: state.bankBalance - startupCost,
@@ -812,6 +813,7 @@ export function registerCompany(
       ...state.logs,
     ].slice(0, 80),
   };
+  return checkDormantJudgmentOnAssetPurchase(createdState, company.name);
 }
 
 export function selectActiveCompany(state: GameState, companyId: string): GameState {

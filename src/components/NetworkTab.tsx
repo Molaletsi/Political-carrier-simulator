@@ -40,8 +40,14 @@ import {
   setPrimaryOwnedHouse,
   spendTimeWithSpouse,
   toggleRentOutPrivateHome,
+  borrowFromAlly,
+  computeAllyBorrowOffer,
+  getActiveLoans,
+  getAllyWealthTier,
+  repayAllyLoan,
 } from '../game/engine';
 import { SportsLeaguePanel } from './SportsLeaguePanel';
+import { CharacterPortrait } from './CharacterPortrait';
 import type { GameState, HousingPropertyId, SecurityTier, WeddingTierId } from '../types/game';
 import { HomePlotDiorama } from './HomePlotDiorama';
 import {
@@ -118,6 +124,8 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
     text: string;
   } | null>(null);
   const [selectedVenueNpcId, setSelectedVenueNpcId] = useState<string | null>(null);
+  const [selectedBorrowNpcId, setSelectedBorrowNpcId] = useState<string | null>(null);
+  const [borrowAmount, setBorrowAmount] = useState<number>(5000);
   const [peopleSearch, setPeopleSearch] = useState('');
 
   const ap = state.actionPoints;
@@ -565,6 +573,15 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
                 const canRomance = !isPolitician && !romanceGuard.blocked;
                 const attraction = evaluateSocialAttraction(state, npc);
                 const venueOpen = selectedVenueNpcId === npc.id;
+                const borrowOpen = selectedBorrowNpcId === npc.id;
+                const isAllyCard = peopleSubTab === 'allies' || Boolean(npc.isAlly);
+                const wealthTier = getAllyWealthTier(npc);
+                const borrowOffer = isAllyCard ? computeAllyBorrowOffer(state, npc.id) : null;
+                const activeAllyLoan = isAllyCard
+                  ? getActiveLoans(state).find(
+                      (l) => l.creditorType === 'ally' && l.creditorId === npc.id
+                    ) ?? null
+                  : null;
                 const canPropose =
                   canRomance &&
                   (npc.relationshipType === 'dating' || npc.relationshipType === 'partner');
@@ -576,7 +593,14 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
                     className="rounded-2xl border border-slate-200 bg-white p-3 shadow-xs space-y-2"
                   >
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
+                      {isAllyCard && (
+                        <CharacterPortrait
+                          kind="ally"
+                          wealthTier={wealthTier}
+                          size={44}
+                        />
+                      )}
+                      <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <h4 className="text-xs font-extrabold text-[#1E293B]">{npc.name}</h4>
                           <span className="rounded bg-emerald-50 px-1.5 py-0 text-[8.5px] font-extrabold uppercase text-[#15803D]">
@@ -585,6 +609,22 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
                           <span className="rounded bg-slate-100 px-1.5 py-0 text-[8.5px] font-extrabold uppercase text-slate-600">
                             {npc.relationshipType}
                           </span>
+                          {isAllyCard && (
+                            <span
+                              data-testid="ally-wealth-badge"
+                              className={`rounded px-1.5 py-0 text-[8.5px] font-extrabold uppercase ${
+                                wealthTier === 'Tycoon'
+                                  ? 'bg-[#FACC15] text-[#1E293B]'
+                                  : wealthTier === 'Wealthy'
+                                  ? 'bg-emerald-100 text-[#15803D]'
+                                  : wealthTier === 'Comfortable'
+                                  ? 'bg-blue-100 text-[#2563EB]'
+                                  : 'bg-slate-200 text-slate-700'
+                              }`}
+                            >
+                              {wealthTier}
+                            </span>
+                          )}
                           {npc.hiredAsAide && (
                             <span className="rounded bg-[#FACC15] px-1.5 py-0 text-[8.5px] font-extrabold uppercase text-[#1E293B]">
                               Aide
@@ -765,6 +805,116 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
                             <span className="font-mono-tabular text-[#15803D]">{formatMoney(venue.cost)}</span>
                           </button>
                         ))}
+                      </div>
+                    )}
+
+                    {/* Ally Personal Loan Actions (People -> Allies) */}
+                    {isAllyCard && (
+                      <div className="space-y-1.5 border-t border-slate-100 pt-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            data-testid={`ally-borrow-btn-${npc.id}`}
+                            disabled={locked}
+                            onClick={() => {
+                              if (borrowOpen) {
+                                setSelectedBorrowNpcId(null);
+                              } else {
+                                setSelectedBorrowNpcId(npc.id);
+                                const defAmt = borrowOffer?.suggestedAmounts[0] ?? 1000;
+                                setBorrowAmount(defAmt);
+                              }
+                            }}
+                            className="btn-civic flex-1 rounded-lg border border-[#1E293B] bg-[#FACC15] px-2 py-1.5 text-[10px] font-extrabold text-[#1E293B] hover:brightness-105 disabled:opacity-40"
+                          >
+                            {borrowOpen ? 'Hide Loan Offer' : `Borrow Money (${wealthTier})`}
+                          </button>
+                          {activeAllyLoan && (
+                            <button
+                              type="button"
+                              data-testid={`ally-repay-btn-${npc.id}`}
+                              disabled={locked || state.bankBalance <= 0}
+                              onClick={() => {
+                                const res = repayAllyLoan(state, activeAllyLoan.id);
+                                setPeopleFeedback({
+                                  tone: res.ok ? 'emerald' : 'rose',
+                                  text: res.message,
+                                });
+                                if (res.ok) onUpdateState(res.state);
+                              }}
+                              className="btn-civic rounded-lg border border-[#15803D] bg-[#15803D] px-2.5 py-1.5 text-[10px] font-extrabold text-white hover:bg-[#166534] disabled:opacity-40"
+                            >
+                              Repay ({formatMoney(activeAllyLoan.balance)})
+                            </button>
+                          )}
+                        </div>
+
+                        {borrowOpen && borrowOffer && (
+                          <div
+                            data-testid={`ally-borrow-panel-${npc.id}`}
+                            className="rounded-xl border border-amber-300 bg-amber-50/70 p-2.5 space-y-2 text-[10px]"
+                          >
+                            <div className="flex items-center justify-between font-bold text-[#1E293B]">
+                              <span>
+                                Wealth: <strong>{borrowOffer.wealthTier}</strong> · Trust:{' '}
+                                <strong className="text-[#15803D]">{borrowOffer.trust}/100</strong>
+                              </span>
+                              <span className="font-mono-tabular text-[#15803D]">
+                                Max: {formatMoney(borrowOffer.maxAmount)}
+                              </span>
+                            </div>
+                            <p className="text-slate-600 leading-snug">{borrowOffer.reason}</p>
+                            {borrowOffer.eligible && (
+                              <>
+                                <div className="flex flex-wrap gap-1">
+                                  {borrowOffer.suggestedAmounts.map((amt) => (
+                                    <button
+                                      key={amt}
+                                      type="button"
+                                      onClick={() => setBorrowAmount(amt)}
+                                      className={`rounded-md border px-2 py-1 font-mono-tabular text-[9.5px] font-extrabold ${
+                                        borrowAmount === amt
+                                          ? 'border-[#15803D] bg-[#15803D] text-white'
+                                          : 'border-emerald-300 bg-white text-[#15803D]'
+                                      }`}
+                                    >
+                                      {formatMoney(amt)}
+                                    </button>
+                                  ))}
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <input
+                                    type="range"
+                                    min={500}
+                                    max={borrowOffer.maxAmount}
+                                    step={500}
+                                    value={Math.min(Math.max(500, borrowAmount), borrowOffer.maxAmount)}
+                                    onChange={(e) => setBorrowAmount(Number(e.target.value))}
+                                    className="flex-1 accent-[#15803D]"
+                                  />
+                                  <button
+                                    type="button"
+                                    data-testid={`ally-confirm-borrow-${npc.id}`}
+                                    onClick={() => {
+                                      const res = borrowFromAlly(state, npc.id, borrowAmount);
+                                      setPeopleFeedback({
+                                        tone: res.ok ? 'emerald' : 'rose',
+                                        text: res.message,
+                                      });
+                                      if (res.ok) {
+                                        onUpdateState(res.state);
+                                        setSelectedBorrowNpcId(null);
+                                      }
+                                    }}
+                                    className="btn-civic shrink-0 rounded-lg bg-[#15803D] px-2.5 py-1.5 text-[10px] font-extrabold text-white hover:bg-[#166534]"
+                                  >
+                                    Borrow {formatMoney(Math.min(Math.max(500, borrowAmount), borrowOffer.maxAmount))}
+                                  </button>
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        )}
                       </div>
                     )}
                   </article>

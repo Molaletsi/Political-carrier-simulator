@@ -171,6 +171,8 @@ function loadSavedState(): GameState | null {
         nextPrimaryYear: typeof parsed.nextPrimaryYear === 'number' ? parsed.nextPrimaryYear : parsed.year + 4,
         nextGeneralElectionYear: typeof parsed.nextGeneralElectionYear === 'number' ? parsed.nextGeneralElectionYear : parsed.year + 8,
         lastGeneralElectionYear: typeof parsed.lastGeneralElectionYear === 'number' ? parsed.lastGeneralElectionYear : parsed.year,
+        lastPrimaryAlertYear: typeof parsed.lastPrimaryAlertYear === 'number' ? parsed.lastPrimaryAlertYear : null,
+        lastGeneralNextYearAlertYear: typeof parsed.lastGeneralNextYearAlertYear === 'number' ? parsed.lastGeneralNextYearAlertYear : null,
         stateMetrics: {
           ...parsed.stateMetrics,
           ...syncSeatTotals(parsed.stateMetrics.partySeats, parsed.stateMetrics.rulingPartyId),
@@ -496,6 +498,15 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('actions');
   const [feedOverlay, setFeedOverlay] = useState<FeedOverlay>('none');
   const [personnelOpen, setPersonnelOpen] = useState(false);
+  const [politicsNavRequest, setPoliticsNavRequest] = useState<{
+    subTab: 'ladder' | 'parliament' | 'party_hq' | 'executive';
+    scrollToId?: string;
+    nonce: number;
+  } | null>(null);
+  const [stateNavRequest, setStateNavRequest] = useState<{
+    subTab: 'settlements' | 'districts' | 'economy';
+    nonce: number;
+  } | null>(null);
   const [blockedRunAlert, setBlockedRunAlert] = useState<{
     title: string;
     message: string;
@@ -964,6 +975,7 @@ export default function App() {
                     }
                     onResignPolitics={handleResignPolitics}
                     onUpdateState={(next) => setGameState(next)}
+                    navRequest={politicsNavRequest}
                   />
                 )}
 
@@ -1097,6 +1109,7 @@ export default function App() {
                 {activeTab === 'state' && (
                   <StateTab
                     state={gameState}
+                    navRequest={stateNavRequest}
                     onCampaignSettlement={(id) =>
                       setGameState((prev) =>
                         prev ? campaignInSettlement(prev, id) : prev
@@ -1670,6 +1683,29 @@ export default function App() {
             <CrisisAndElectionModals
               state={gameState}
               onUpdateState={(next) => setGameState(next)}
+              onGoToPrimaries={() => {
+                setGameState((prev) =>
+                  prev ? { ...prev, activeModal: { type: 'none' } } : prev
+                );
+                setFeedOverlay('none');
+                setActiveTab('politics');
+                setPoliticsNavRequest({
+                  subTab: 'party_hq',
+                  scrollToId: 'party-hq-primaries',
+                  nonce: Date.now(),
+                });
+              }}
+              onGoToCampaignTerritory={() => {
+                setGameState((prev) =>
+                  prev ? { ...prev, activeModal: { type: 'none' } } : prev
+                );
+                setFeedOverlay('none');
+                setActiveTab('state');
+                setStateNavRequest({
+                  subTab: 'settlements',
+                  nonce: Date.now(),
+                });
+              }}
             />
 
             <WorkplaceEventModal

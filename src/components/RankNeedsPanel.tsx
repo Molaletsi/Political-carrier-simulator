@@ -14,6 +14,8 @@ import {
   MapPin,
   TrendingUp,
 } from 'lucide-react';
+import { CharacterSpeechCard } from './CharacterPortrait';
+import { pickNonRepeatingDialogue } from '../data/characterDialogues';
 
 interface RankNeedsPanelProps {
   state: GameState;
@@ -68,6 +70,21 @@ export const RankNeedsPanel: React.FC<RankNeedsPanelProps> = ({
   const constituencyNeeds = needs.filter((n) => n.scope === 'constituency');
   const nationalNeeds = needs.filter((n) => n.scope === 'national');
   const resolvedCount = needs.filter((n) => n.resolved).length;
+  const citizenVoice = useMemo(() => {
+    const unresolved = needs.find((n) => !n.resolved);
+    if (!unresolved) {
+      return pickNonRepeatingDialogue('worker', 'praised_leadership').line.text;
+    }
+    const text = `${unresolved.title} ${unresolved.description}`.toLowerCase();
+    const sit =
+      text.includes('water') || text.includes('borehole')
+        ? 'water_borehole'
+        : text.includes('road') || text.includes('pothole') || text.includes('tar')
+        ? 'road_needs'
+        : 'clinic_school';
+    return pickNonRepeatingDialogue('worker', sit).line.text;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.year, resolvedCount]);
 
   const handleAddress = (need: RankScopedNeed) => {
     const res = addressRankScopedNeed(state, need.id);
@@ -181,6 +198,15 @@ export const RankNeedsPanel: React.FC<RankNeedsPanelProps> = ({
           {resolvedCount}/{needs.length}
         </span>
       </div>
+
+      <CharacterSpeechCard
+        kind="worker"
+        speakerName="Ward Resident"
+        speakerRole="Citizen Voice"
+        quote={citizenVoice}
+        tone={resolvedCount === needs.length && needs.length > 0 ? 'emerald' : 'amber'}
+        compact
+      />
 
       {/* Executive / Macro Snapshot Strip for Minister, VP, President, Opposition Leader */}
       {isExecutiveOrOppLeader && (

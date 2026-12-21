@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   MINISTRY_LABELS,
   OFFICES,
@@ -90,6 +90,11 @@ interface PoliticsTabProps {
   onManageSecurityApparatus: (action: SecurityActionId) => void;
   onResignPolitics: () => void;
   onUpdateState: (next: GameState) => void;
+  navRequest?: {
+    subTab: PoliticsSubTab;
+    scrollToId?: string;
+    nonce: number;
+  } | null;
 }
 
 type PoliticsSubTab = 'ladder' | 'parliament' | 'party_hq' | 'executive';
@@ -116,16 +121,35 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
   onManageSecurityApparatus,
   onResignPolitics,
   onUpdateState,
+  navRequest,
 }) => {
   const inPolitics = isActiveInPolitics(state);
   const canSeeSecurity =
     state.office === 6 || (state.office === 4 && state.ministry === 'defense');
   const [subTab, setSubTab] = useState<PoliticsSubTab>(
-    inPolitics ? 'ladder' : 'parliament'
+    navRequest?.subTab ?? (inPolitics ? 'ladder' : 'parliament')
   );
   const [ministryView, setMinistryView] = useState<'powers' | 'security'>('powers');
   const [disTargetId, setDisTargetId] = useState<string>('');
   const activeSubTab: PoliticsSubTab = inPolitics ? subTab : 'parliament';
+  const navNonce = navRequest?.nonce ?? 0;
+  const navSubTab = navRequest?.subTab ?? null;
+  const navScrollToId = navRequest?.scrollToId ?? null;
+
+  useEffect(() => {
+    if (!navNonce || !navSubTab || !inPolitics) return;
+    setSubTab(navSubTab);
+    if (!navScrollToId) return;
+    const rafId = window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        const el = document.getElementById(navScrollToId);
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      });
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [navNonce, navSubTab, navScrollToId, inPolitics]);
   const eligibility = checkOfficeEligibility(state);
   const breakaway = canRegisterBreakawayParty(state);
   const apLeft = state.actionPoints;

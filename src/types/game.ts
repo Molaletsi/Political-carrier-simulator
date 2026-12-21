@@ -1631,18 +1631,107 @@ export type ActiveModal =
       rigInfluenceCost: number;
     }
   | { type: 'general_election_tally'; tally: ElectionNightTallyState }
+  | {
+      type: 'primary_election_reminder';
+      targetGeneralYear: number;
+      statusLabel: string;
+      detailText: string;
+      hasQueuedApplication: boolean;
+      isDefendingSeat: boolean;
+      challengeTriggered: boolean;
+    }
+  | {
+      type: 'general_election_next_year_reminder';
+      electionYear: number;
+      statusLabel: string;
+      contestedTier: ContestedOfficeTier | null;
+      areaName: string | null;
+      playerSupportPct: number | null;
+      detailText: string;
+    }
+  | {
+      type: 'letter_of_demand';
+      loanId: string;
+      loanLabel: string;
+      amountDue: number;
+      deadlineYear: number;
+      noticeText: string;
+    }
+  | {
+      type: 'court_summons';
+      loanId: string;
+      loanLabel: string;
+      amountDue: number;
+      legalFees: number;
+      extensionDeadlineYear: number;
+      seizureRiskText: string;
+    }
+  | {
+      type: 'sheriff_seizure';
+      loanId: string;
+      loanLabel: string;
+      judgmentTotal: number;
+      recoveredTotal: number;
+      remainingBalance: number;
+      seizedItems: string[];
+      scandalPenaltyText: string;
+    }
   | { type: 'protest_crisis'; crisis: ProtestCrisisState }
   | { type: 'political_scandal'; scandal: PoliticalScandalState }
   | { type: 'workplace_event'; event: WorkplaceEventState }
+  | { type: 'incoming_call'; call: IncomingCallState }
+  | { type: 'phone_text_message'; message: PhoneTextState }
   | { type: 'legacy'; summary: DeathSummary };
 
-export type LoanType = 'student' | 'personal' | 'mortgage' | 'tender' | 'overdraft';
+export type AllyWealthTier = 'Modest' | 'Comfortable' | 'Wealthy' | 'Tycoon';
+
+export interface IncomingCallState {
+  loanId: string;
+  callerKind: 'ally' | 'rival' | 'sheriff' | 'worker';
+  callerName: string;
+  callerBadge: string;
+  wealthTier?: AllyWealthTier;
+  amountOwed: number;
+  dueYear: number;
+  lineText: string;
+  situation: string;
+  phase?: 'ringing' | 'connected';
+  extensionAllowed?: boolean;
+}
+
+export interface PhoneTextState {
+  loanId: string;
+  senderKind: 'ally' | 'rival' | 'sheriff';
+  senderName: string;
+  senderBadge: string;
+  wealthTier?: AllyWealthTier;
+  timestamp: string;
+  amountOwed: number;
+  dueYear: number;
+  messageText: string;
+  extensionAllowed?: boolean;
+}
+
+export type LoanType = 'student' | 'personal' | 'mortgage' | 'tender' | 'overdraft' | 'ally';
+
+export type DebtDelinquencyStage =
+  | 'current'
+  | 'letter_of_demand'
+  | 'court_summons'
+  | 'payment_order'
+  | 'sheriff_seizure'
+  | 'dormant_judgment';
 
 export type LoanRiskStatus =
+  | 'Current'
   | 'Good Standing'
   | 'Overdue'
+  | 'Letter of Demand'
+  | 'Summoned'
   | 'Legal Notice'
-  | 'Garnishee / Seizure Risk';
+  | 'Sheriff Risk'
+  | 'Garnishee / Seizure Risk'
+  | 'Dormant Judgment — Watching Account & Assets';
 
 export interface BankLoanRecord {
   id: string;
@@ -1660,6 +1749,19 @@ export interface BankLoanRecord {
   garnisheeActive?: boolean;
   courtSummonsIssued?: boolean;
   demandNoticeSent?: boolean;
+  delinquencyStage?: DebtDelinquencyStage;
+  demandDeadlineYear?: number;
+  courtExtensionDeadlineYear?: number;
+  courtOrderActive?: boolean;
+  courtLegalFees?: number;
+  judgmentOriginYear?: number;
+  creditorType?: 'bank' | 'ally';
+  creditorId?: string;
+  creditorName?: string;
+  allyWealthTier?: AllyWealthTier;
+  dueYear?: number;
+  warningStage?: number;
+  extensionUsed?: boolean;
   contractId?: string;
   propertyId?: HousingPropertyId;
 }
@@ -1668,6 +1770,8 @@ export type BankStatementCategory =
   | 'salary'
   | 'loan_disbursement'
   | 'loan_repayment'
+  | 'debt_garnishment'
+  | 'ally_loan'
   | 'business'
   | 'property'
   | 'tax'
@@ -1830,6 +1934,8 @@ export interface GameState {
   nextPrimaryYear?: number;
   nextGeneralElectionYear?: number;
   lastGeneralElectionYear?: number;
+  lastPrimaryAlertYear?: number | null;
+  lastGeneralNextYearAlertYear?: number | null;
   isRentingHouse?: boolean;
   annualRentCost?: number;
   rentArrears?: number;
@@ -1859,6 +1965,7 @@ export interface GameState {
   activeCampaignTier?: CampaignTier;
   rankScopedNeeds?: RankScopedNeed[];
   leadershipSabotage?: LeadershipSabotageState | null;
+  spokenDialogueHistory?: Record<string, string[]>;
 }
 
 export type OfficialResidenceTier =

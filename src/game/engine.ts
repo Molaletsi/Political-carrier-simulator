@@ -86,12 +86,18 @@ import {
   syncRivalsForTier,
 } from './rebalanceSystems';
 import {
+  applyDormantJudgmentCashGarnishment,
+  checkDormantJudgmentOnAssetPurchase,
+  createLoanRecord,
   getActiveLoans,
+  getNonTenderDebtTotal,
   logBankTransaction,
+  OVERDRAFT_INTEREST_RATE,
   payAnyLoanDebt,
   processAnnualLoansAndEnforcement,
   takeUnderwrittenLoan,
 } from './loanUnderwriting';
+import { processAnnualAllyLoans } from './allyLoans';
 import {
   advanceStudyYear,
   canManagePartyAndCabinet,
@@ -107,6 +113,8 @@ import {
 import {
   createInitialPartyStructures,
   generateMemberTreasuryRequests,
+  getPrimaryWindowStatus,
+  isDefendingIncumbentSeat,
   launchSeatPrimary,
   resolvePlayerOfficeTitle,
   runAnnualIncumbentPrimaryChallengeTick,
@@ -441,6 +449,8 @@ export function createInitialGameState(params: {
     nextPrimaryYear: 2030,
     nextGeneralElectionYear: 2034,
     lastGeneralElectionYear: 2026,
+    lastPrimaryAlertYear: null,
+    lastGeneralNextYearAlertYear: null,
     generation: 1,
     bankBalance: startCash,
     bankDebt: 0,
@@ -1005,13 +1015,14 @@ export function buyLifestyleAsset(state: GameState, assetId: string): GameState 
     ],
   };
 
-  return logBankTransaction(
+  const purchasedState = logBankTransaction(
     intermediate,
     spec.cost,
     'outflow',
     'property',
     `Purchased Asset: ${spec.name}`
   );
+  return checkDormantJudgmentOnAssetPurchase(purchasedState, spec.name);
 }
 
 export function orderMilitaryEscort(state: GameState): GameState {
@@ -3599,7 +3610,7 @@ export function buyOrUpgradeBusiness(
       )
     : [...state.businesses, { id: businessId, level: 1 }];
 
-  return {
+  const boughtBizState: GameState = {
     ...state,
     actionPoints: state.actionPoints - 1,
     bankBalance: state.bankBalance - cost,
@@ -3617,6 +3628,9 @@ export function buyOrUpgradeBusiness(
       ...state.logs,
     ],
   };
+  return existing
+    ? boughtBizState
+    : checkDormantJudgmentOnAssetPurchase(boughtBizState, spec.name);
 }
 
 // --- CABINET MINISTER DUTIES ---
@@ -3904,10 +3918,34 @@ export function performAction(
           'political',
           `Fundraiser Dinner Flop: Catering/Venue Overrun (-${formatMoney(deficitCost)})`
         );
-        const nextDebt = billed.bankBalance === 0 ? billed.bankDebt + (deficitCost - state.bankBalance) : billed.bankDebt;
+        const shortfall = Math.max(0, deficitCost - state.bankBalance);
+        let nextLoans = getActiveLoans(billed);
+        if (shortfall > 0) {
+          const existing = nextLoans.find((l) => l.type === 'overdraft' && l.label.includes('Fundraiser'));
+          if (existing) {
+            nextLoans = nextLoans.map((l) =>
+              l.id === existing.id
+                ? { ...l, principal: l.principal + shortfall, balance: l.balance + shortfall, originYear: state.year }
+                : l
+            );
+          } else {
+            nextLoans = [
+              ...nextLoans,
+              createLoanRecord({
+                type: 'overdraft',
+                label: 'Fundraiser Dinner Deficit',
+                principal: shortfall,
+                interestRate: OVERDRAFT_INTEREST_RATE,
+                originYear: state.year,
+              }),
+            ];
+          }
+        }
+        const nextDebt = shortfall > 0 ? getNonTenderDebtTotal(nextLoans) : billed.bankDebt;
         return spendAP({
           ...billed,
           bankDebt: nextDebt,
+          loans: nextLoans,
           following: Math.max(0, billed.following - 12),
           stats: {
             ...billed.stats,
@@ -5337,7 +5375,6 @@ export function continueAsHeir(
   if (!heir) return state;
 
   const inheritedCash = Math.max(1200, Math.round(state.bankBalance * 0.8));
-  const inheritedDebt = Math.round(state.bankDebt * 0.85);
   const inheritedPresidency = state.stateMetrics.onePartyState;
   const heirAge = Math.max(18, heir.age);
 
@@ -5401,27 +5438,19 @@ export function continueAsHeir(
     age: heirAge,
     generation: state.generation + 1,
     bankBalance: inheritedCash,
-    bankDebt: inheritedDebt,
-    loans: getActiveLoans(state)
-      .filter((l) => l.type !== 'tender')
-      .map((l) => ({
-        ...l,
-        balance: Math.round(l.balance * 0.85),
-        principal: Math.round(l.principal * 0.85),
-        yearsMissedPayment: 0,
-        garnisheeActive: false,
-        demandNoticeSent: false,
-        courtSummonsIssued: false,
-      })),
+    bankDebt: 0,
+    missedDebtYears: 0,
+    loans: [],
     ownedAssets: inheritedAssets,
     inheritedAssetIds: inheritedAssets,
     businesses: state.businesses.map((b) => ({ ...b })),
     companies: state.companies.map((c) => ({
       ...c,
+      unpaidDebts: 0,
       workers: { ...c.workers },
       equipment: { ...c.equipment },
     })),
-    pendingTenders: state.pendingTenders.map((pt) => ({ ...pt })),
+    pendingTenders: state.pendingTenders.map((pt) => ({ ...pt, tenderLoanDebt: 0 })),
     activeTenders: heirTenders,
     closedTenderIds: [],
     recentTenderIds: heirTenders.map((t) => t.templateId ?? t.id),
@@ -5439,6 +5468,39 @@ export function continueAsHeir(
     halfYear: 0,
     crimeHeat: 0,
     treasonWarrantActive: false,
+    foreignExposure: 0,
+    ngoCleanPactActive: false,
+    formerPartyWarYears: 0,
+    formerPartyId: null,
+    auditFreezeYears: 0,
+    frozenFunds: 0,
+    businessLawsuit: null,
+    leadershipSabotage: null,
+    brokenPromises: 0,
+    mutiExposedCount: 0,
+    tenderMutiActive: false,
+    tenderMutiBonus: 0,
+    totalTendersExposed: 0,
+    editorBribedYears: 0,
+    grievances: [],
+    rumors: [],
+    pendingPrimaryApplications: [],
+    spokenDialogueHistory: {},
+    rebel: {
+      active: false,
+      strength: 0,
+      loyalty: 55,
+      sabotageCount: 0,
+      molesSuspected: false,
+      undergroundFunds: 0,
+      efficiency: 15,
+      campSecurity: 15,
+      bribedGeneral: false,
+      bribedIntel: false,
+      bribedBorder: false,
+      discoveryRisk: 0,
+      annualUpkeep: 0,
+    },
     personnel: freshPersonnel,
     citizens: freshPools.citizens,
     politicians: freshPools.politicians,
@@ -5526,6 +5588,21 @@ export function continueAsHeir(
     jobContacts: [],
     bannedFromGovJobs: false,
     health: 88,
+    chronicleArticles: [
+      {
+        id: `chr_heir_clean_${state.generation + 1}_${state.year}`,
+        year: state.year,
+        editionNumber: Math.max(1, state.year - 2025),
+        section: 'milestone' as const,
+        kicker: 'NEW GENERATION',
+        headline: `${heir.name} Takes Over Family Estate With a Clean Legal Record`,
+        body: 'The heir begins life with a clean legal record — sins, scandals, and charges of the deceased parent do not carry over.',
+        isPlayerStory: true,
+        isLead: true,
+      },
+      ...(state.chronicleArticles ?? []),
+    ].slice(0, 64),
+    unreadChronicle: (state.unreadChronicle ?? 0) + 1,
     logs: [
       makeLog(
         heirAge,
@@ -5535,10 +5612,19 @@ export function continueAsHeir(
           ? `Generation ${state.generation + 1}: Inherited the One-Party Presidency`
           : `Generation ${state.generation + 1}: Inherited Family Estate as ${heir.name}`,
         inheritedPresidency
-          ? `Assumed office under One-Party decree with ${formatMoney(inheritedCash)} & ${formatMoney(inheritedDebt)} dynasty debt.`
-          : `Inherited ONLY money (${formatMoney(inheritedCash)} after 20% estate tax), ${inheritedAssets.length} asset(s), ${inheritedHomes.length} home(s), ${state.businesses.length} business(es), and ${formatMoney(inheritedDebt)} debt. Fresh Citizens & Politicians cohort — Allies reset to 0!`
+          ? `Assumed office under One-Party decree with ${formatMoney(inheritedCash)} and P0 inherited debt. The heir begins life with a clean legal record — sins, scandals, and charges of the deceased parent do not carry over.`
+          : `Inherited ${formatMoney(inheritedCash)} (after 20% estate tax), ${inheritedAssets.length} asset(s), ${inheritedHomes.length} home(s), and ${state.businesses.length} business(es) with P0 inherited debt. The heir begins life with a clean legal record — sins, scandals, and charges of the deceased parent do not carry over.`
       ),
-      ...state.logs.slice(0, 12),
+      ...state.logs
+        .filter(
+          (l) =>
+            l.category !== 'scandal' &&
+            l.category !== 'crisis' &&
+            !/exile|fled capital|foreign puppet|treason|warrant|summons|arrest|prison|scandal|embezzl|impeach|indictment|coup/i.test(
+              `${l.headline} ${l.detail}`
+            )
+        )
+        .slice(0, 10),
     ],
   };
   return syncPoliticalRolesAndTitles(heirState, rng);
@@ -5768,6 +5854,7 @@ export function ageUpYear(
   // Single-pass loan engine: 0% student interest, fixed simple bank APR, 2yr demand notice, 3yr court/garnishee/seizure
   const loanSnapshotState: GameState = {
     ...state,
+    bankStatement: curState.bankStatement,
     pendingTenders: empireTurn.pendingTenders,
     companies: empireTurn.companies,
   };
@@ -5816,7 +5903,9 @@ export function ageUpYear(
 
   const requiredDuties = getRequiredDutiesTarget(state.office);
   const completedDutiesCount = state.dutiesDoneThisYear.length;
-  let nextInfluence = clamp(state.influence + studyTurn.influenceDelta + multiStudyTurn.influenceDelta);
+  let nextInfluence = clamp(
+    state.influence + studyTurn.influenceDelta + multiStudyTurn.influenceDelta + debtCheck.influenceDelta
+  );
   let dutyPenaltyNote = '';
   if (state.office >= 1 && state.inPrisonYears === 0 && completedDutiesCount < requiredDuties) {
     nextStats.approval = clamp(nextStats.approval - 5);
@@ -6550,8 +6639,13 @@ export function ageUpYear(
     }),
     job: workplaceTurn.job,
     ownedAssets: debtCheck.ownedAssets,
+    inheritedAssetIds: debtCheck.inheritedAssetIds,
     ownedHousingIds: debtCheck.ownedHousingIds,
+    inheritedHousingIds: debtCheck.inheritedHousingIds,
+    rentedOutHousingIds: debtCheck.rentedOutHousingIds,
+    primaryHousingId: debtCheck.primaryHousingId,
     businesses: debtCheck.businesses,
+    bankStatement: debtCheck.bankStatement,
     creditScore: debtCheck.creditScore,
     missedDebtYears: debtCheck.missedDebtYears,
     loans: debtCheck.loans,
@@ -6651,30 +6745,39 @@ export function ageUpYear(
           isLead: verdict.section === 'milestone' || verdict.section === 'investigation',
         });
       }
+      const debtNewArticles = debtCheck.chronicleArticles.filter(
+        (a) => !(state.chronicleArticles ?? []).some((old) => old.id === a.id)
+      );
       const nextChronicle = [
+        ...debtNewArticles,
         ...sabotageTurn.newArticles,
         ...leakedPlayerArticles,
         ...nextEditionArticles,
         ...(state.chronicleArticles ?? []),
       ].slice(0, 64);
+      const sheriffSeizedThisYear = debtCheck.extraLogs.some((l) =>
+        l.headline.includes('DEPUTY SHERIFF SEIZURE')
+      );
       return {
         chronicleArticles: nextChronicle,
         unreadChronicle:
           (state.unreadChronicle ?? 0) +
-          (leakedPlayerArticles.length > 0 || sabotageTurn.newArticles.length > 0 ? 1 : 0),
+          (debtNewArticles.length > 0 || leakedPlayerArticles.length > 0 || sabotageTurn.newArticles.length > 0 ? 1 : 0),
         editorBribedYears: Math.max(0, (state.editorBribedYears ?? 0) - 1),
         citizens: socialAge.citizens,
         politicians: socialAge.politicians,
         people: socialAge.people,
         popularityScore: clamp(socialAge.popularityScore + soccerTurn.popularityDelta),
-        soccerLeague: soccerTurn.soccerLeague,
+        soccerLeague: sheriffSeizedThisYear ? debtCheck.soccerLeague : soccerTurn.soccerLeague,
         teamSponsorships: soccerTurn.teamSponsorships,
         leagueSponsorship: soccerTurn.leagueSponsorship,
       };
     })(),
     unreadWhatsApp: (state.unreadWhatsApp ?? 0) + newRumors.length,
     mutiCoupShieldYears: nextMutiShield,
-    companies: companiesAfterSoccer,
+    companies: debtCheck.extraLogs.some((l) => l.headline.includes('DEPUTY SHERIFF SEIZURE'))
+      ? debtCheck.companies
+      : companiesAfterSoccer,
     pendingTenders: debtCheck.pendingTenders,
     activeTenders: empireTurn.activeTenders,
     closedTenderIds: empireTurn.closedTenderIds,
@@ -6683,7 +6786,6 @@ export function ageUpYear(
     lastKnownRulingPartyId: empireTurn.lastKnownRulingPartyId,
     annualDuesPaid: partyDues,
     bankBalance: nextBalance,
-    bankStatement: curState.bankStatement,
     bankDebt: nextDebt,
     crimeHeat: clamp(finalHeat + empireTurn.heatDelta),
     yearsAsPresident:
@@ -6957,7 +7059,17 @@ export function ageUpYear(
     };
   }
 
+  // Ally Loan Personal Escalation (Angry Call -> Threatening SMS -> Court Summons)
+  if (nextState.activeModal.type === 'none' && nextState.inPrisonYears === 0) {
+    const afterAllyCheck = processAnnualAllyLoans(nextState, nextYear, rng);
+    if (afterAllyCheck.activeModal.type !== 'none') {
+      return afterAllyCheck;
+    }
+    nextState = afterAllyCheck;
+  }
+
   // Incumbent Primary Challenge Check (same-party rivals can challenge player's held seat)
+  let primaryChallengeTriggered = false;
   if (
     nextState.office >= 1 &&
     nextState.office <= 3 &&
@@ -6966,6 +7078,7 @@ export function ageUpYear(
   ) {
     const challengeTick = runAnnualIncumbentPrimaryChallengeTick(nextState, rng);
     nextState = challengeTick.state;
+    primaryChallengeTriggered = challengeTick.triggeredAlert;
   }
 
   // 8-Year National General Election Cycle (61 Elected + 6 Specially Elected = 67 Seats)
@@ -7006,6 +7119,22 @@ export function ageUpYear(
       ...resolvedElection,
       activeModal: { type: 'none' },
     };
+  }
+
+  // Once-per-cycle pop-up reminders for General Election Next Year (1y out) & Primary Election Window (<=4y out)
+  if (activePol && nextState.inPrisonYears === 0) {
+    const reminded = maybeTriggerElectionCycleReminders(
+      nextState,
+      primaryChallengeTriggered
+    );
+    if (reminded !== nextState) {
+      return reminded;
+    }
+  }
+
+  // Debt Prosecution Enforcement Pop-Up (Letter of Demand, Court Summons, or Deputy Sheriff Seizure)
+  if (debtCheck.pendingModal && nextState.inPrisonYears === 0) {
+    return { ...nextState, activeModal: debtCheck.pendingModal };
   }
 
   // Extra Alive-World Curveballs (Scandals / Street Protests / Blackmail / By-Election / Court Audit / Ambush Press)
@@ -8546,7 +8675,7 @@ export function advanceHalfYear(
       refreshedAssets[pid] = { ...refreshedAssets[pid], ralliesUsedThisHalf: 0 };
     });
     const tickedRivalsState = updateLocalRivalsSupportTick(state, rng);
-    return {
+    const halfState: GameState = {
       ...tickedRivalsState,
       halfYear: 1,
       actionPoints: state.maxActionPoints,
@@ -8565,8 +8694,127 @@ export function advanceHalfYear(
         ...state.logs,
       ].slice(0, 80),
     };
+    return applyDormantJudgmentCashGarnishment(halfState);
   }
   return ageUpYear({ ...state, halfYear: 0 }, rng);
+}
+
+/**
+ * Evaluates once-per-cycle reminder pop-ups for active politicians:
+ * - General Election Next Year (1 year before General Election)
+ * - Primary Election Window (<= PRIMARY_CYCLE_YEARS before General Election, or incumbent challenge)
+ */
+export function maybeTriggerElectionCycleReminders(
+  state: GameState,
+  challengeTriggered: boolean = false
+): GameState {
+  if (!isActiveInPolitics(state) || state.inPrisonYears > 0) return state;
+  const nextGeneral = state.nextGeneralElectionYear ?? 2034;
+  const yearsUntil = nextGeneral - state.year;
+  if (yearsUntil <= 0) return state;
+
+  // 1. General Election Next Year reminder (highest pre-election priority)
+  if (
+    yearsUntil === 1 &&
+    state.lastGeneralNextYearAlertYear !== nextGeneral
+  ) {
+    const contestedTier = getActiveContestedOffice(state);
+    let statusLabel = 'Not yet nominated';
+    let areaName: string | null = null;
+    let playerSupportPct: number | null = null;
+    let detailText =
+      state.playerPartyId === 'IND'
+        ? 'Register your Independent ballot in Party HQ before Election Day and grow your followers and funds.'
+        : 'You do not hold a party nomination yet. Win a primary inside Party HQ to appear on next year’s General Election ballot.';
+
+    if (contestedTier !== null) {
+      const targetOffice = contestedTierToOfficeId(contestedTier);
+      const officeTitle = getOfficeTitle(targetOffice, state.route);
+      areaName = computePopulationElectionThresholds(state, targetOffice).areaName;
+      const standings = getActiveContestStandings(state, contestedTier);
+      const playerRow = standings.find((r) => r.isPlayer);
+      playerSupportPct = playerRow?.supportPct ?? null;
+
+      if (state.playerPartyId === 'IND') {
+        statusLabel = `Independent Candidate · ${officeTitle}`;
+      } else if (isDefendingIncumbentSeat(state, contestedTier)) {
+        statusLabel = `Defending ${officeTitle}`;
+      } else {
+        statusLabel = `Nominated for ${officeTitle}`;
+      }
+      detailText =
+        'Finalize your campaigning, rally funds, and follower base now. The candidate with the highest share on Election Day wins.';
+    }
+
+    return {
+      ...state,
+      lastGeneralNextYearAlertYear: nextGeneral,
+      activeModal: {
+        type: 'general_election_next_year_reminder',
+        electionYear: nextGeneral,
+        statusLabel,
+        contestedTier,
+        areaName,
+        playerSupportPct,
+        detailText,
+      },
+    };
+  }
+
+  // 2. Primary Election reminder (party members only; Independents bypass primaries)
+  if (
+    state.playerPartyId !== 'IND' &&
+    ((yearsUntil <= PRIMARY_CYCLE_YEARS && yearsUntil > 1) || challengeTriggered) &&
+    state.lastPrimaryAlertYear !== nextGeneral
+  ) {
+    const heldTier = officeIdToContestedTier(state.office);
+    const defendingSeat =
+      heldTier !== null && isDefendingIncumbentSeat(state, heldTier);
+    const pendingApps = state.pendingPrimaryApplications ?? [];
+    const queuedApp = pendingApps.find((a) => a.isPlayer);
+    const npcChallenges = pendingApps.filter(
+      (a) => !a.isPlayer && a.isIncumbentChallenge
+    );
+    const primaryWin = getPrimaryWindowStatus(state);
+
+    let statusLabel = 'No Active Application Yet';
+    let detailText = `${state.playerPartyId} internal primaries are open for the ${nextGeneral} General Election cycle. Declare intent and win a primary in Party HQ to earn nomination.`;
+
+    if (challengeTriggered || npcChallenges.length > 0) {
+      const challenger = npcChallenges[0];
+      statusLabel = challenger
+        ? `Seat Challenged by ${challenger.applicantName}`
+        : `Defending Seat: ${getOfficeTitle(state.office, state.route)}`;
+      detailText = challenger
+        ? `${challenger.applicantName} (${challenger.partyId}) filed to contest your ${challenger.officeTier.toUpperCase()} seat in ${challenger.areaName}. Head to Party HQ to defend your nomination.`
+        : `Rivals are gearing up for ${state.playerPartyId} primaries ahead of ${nextGeneral}. Head to Party HQ to defend your nomination.`;
+    } else if (defendingSeat && heldTier !== null) {
+      const officeTitle = getOfficeTitle(state.office, state.route);
+      statusLabel = `Defending Seat: ${officeTitle}`;
+      detailText = `You are slated to defend ${officeTitle} in the ${nextGeneral} cycle. You can hold your seat or enter a primary for a different office in Party HQ.`;
+    } else if (queuedApp) {
+      statusLabel = `Queued Application: ${queuedApp.officeTier.toUpperCase()} (${queuedApp.areaName})`;
+      detailText = primaryWin.isOpen
+        ? `Your declared intent for ${queuedApp.officeTier.toUpperCase()} is ready for the ${state.playerPartyId} primary ballot in Party HQ.`
+        : `Your application is queued for the ${primaryWin.opensYear} primary window ahead of the ${nextGeneral} General Election.`;
+    }
+
+    return {
+      ...state,
+      lastPrimaryAlertYear: nextGeneral,
+      activeModal: {
+        type: 'primary_election_reminder',
+        targetGeneralYear: nextGeneral,
+        statusLabel,
+        detailText,
+        hasQueuedApplication: Boolean(queuedApp),
+        isDefendingSeat: defendingSeat,
+        challengeTriggered: challengeTriggered || npcChallenges.length > 0,
+      },
+    };
+  }
+
+  return state;
 }
 
 export {
@@ -8628,18 +8876,35 @@ export {
 } from './realismSystems';
 
 export {
+  applyDormantJudgmentCashGarnishment,
+  checkDormantJudgmentOnAssetPurchase,
+  DORMANT_JUDGMENT_CASH_THRESHOLD,
   evaluateLoanUnderwriting,
   evaluateTenderFinancing,
+  executeDeputySheriffSeizure,
   getActiveLoans,
   getCollateralValue,
+  getLoanDelinquencyStage,
   getLoanRiskStatus,
   getNonTenderDebtTotal,
   getTotalLoanBalance,
+  hasSeizableAssets,
   payAnyLoanDebt,
   paySpecificLoan,
+  resolveCourtSummonsChoice,
   takeTenderBackedLoan,
   takeUnderwrittenLoan,
 } from './loanUnderwriting';
+
+export {
+  borrowFromAlly,
+  computeAllyBorrowOffer,
+  getAllyWealthTier,
+  processAnnualAllyLoans,
+  repayAllyLoan,
+  resolveIncomingCallChoice,
+  resolvePhoneTextChoice,
+} from './allyLoans';
 
 export {
   advocateDistrictDevelopment,

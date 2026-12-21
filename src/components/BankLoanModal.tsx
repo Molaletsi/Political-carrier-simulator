@@ -36,12 +36,18 @@ function formatPula(n: number): string {
 
 function riskBadgeStyle(status: LoanRiskStatus): string {
   switch (status) {
+    case 'Dormant Judgment — Watching Account & Assets':
+      return 'border-slate-500 bg-slate-100 text-slate-800';
+    case 'Sheriff Risk':
     case 'Garnishee / Seizure Risk':
       return 'border-rose-400 bg-rose-100 text-rose-800';
+    case 'Summoned':
     case 'Legal Notice':
       return 'border-orange-400 bg-orange-100 text-orange-800';
+    case 'Letter of Demand':
+      return 'border-amber-500 bg-amber-100 text-[#92400E]';
     case 'Overdue':
-      return 'border-amber-400 bg-amber-100 text-[#92400E]';
+      return 'border-amber-300 bg-amber-50 text-[#92400E]';
     default:
       return 'border-emerald-300 bg-emerald-100 text-[#15803D]';
   }
@@ -57,6 +63,8 @@ function loanTypeLabel(loan: BankLoanRecord): string {
       return 'Tender Contract Loan';
     case 'overdraft':
       return 'Bank Overdraft / Arrears';
+    case 'ally':
+      return 'Ally Loan · Personal';
     default:
       return 'Personal Bank Loan';
   }
@@ -386,7 +394,7 @@ export const BankLoanModal: React.FC<BankLoanModalProps> = ({ state, onClose, on
                               <div className="flex items-center gap-1.5">
                                 {isStudent ? (
                                   <GraduationCap className="h-4 w-4 text-[#2563EB] shrink-0" />
-                                ) : risk === 'Garnishee / Seizure Risk' || risk === 'Legal Notice' ? (
+                                ) : risk === 'Dormant Judgment — Watching Account & Assets' || risk === 'Sheriff Risk' || risk === 'Garnishee / Seizure Risk' || risk === 'Summoned' || risk === 'Legal Notice' ? (
                                   <Scale className="h-4 w-4 text-rose-600 shrink-0" />
                                 ) : (
                                   <Landmark className="h-4 w-4 text-[#15803D] shrink-0" />
@@ -397,20 +405,34 @@ export const BankLoanModal: React.FC<BankLoanModalProps> = ({ state, onClose, on
                               </div>
                               <div className="mt-0.5 text-[10px] font-bold text-slate-500">
                                 {loanTypeLabel(loan)}
+                                {loan.creditorType === 'ally' && loan.dueYear
+                                  ? ` · Due ${loan.dueYear}`
+                                  : ''}
                                 {!isStudent && loan.yearsMissedPayment > 0
                                   ? ` · ${loan.yearsMissedPayment} yr${loan.yearsMissedPayment === 1 ? '' : 's'} missed`
                                   : ''}
                               </div>
                             </div>
 
-                            <span
-                              data-testid="loan-risk-badge"
-                              className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[9.5px] font-extrabold whitespace-nowrap ${riskBadgeStyle(
-                                risk
-                              )}`}
-                            >
-                              {risk}
-                            </span>
+                            <div className="flex shrink-0 flex-col items-end gap-1">
+                              <span
+                                data-testid="loan-risk-badge"
+                                className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[9.5px] font-extrabold whitespace-nowrap ${riskBadgeStyle(
+                                  risk
+                                )}`}
+                              >
+                                {risk}
+                              </span>
+                              {isStudent && (
+                                <span
+                                  data-testid="student-loan-exempt-badge"
+                                  className="inline-flex items-center gap-0.5 rounded-md border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[8.5px] font-extrabold text-[#2563EB] whitespace-nowrap"
+                                >
+                                  <ShieldCheck className="h-2.5 w-2.5" />
+                                  <span>Exempt from Court Seizure</span>
+                                </span>
+                              )}
+                            </div>
                           </div>
 
                           {/* Required 4-Field Loan Breakdown */}
@@ -453,10 +475,40 @@ export const BankLoanModal: React.FC<BankLoanModalProps> = ({ state, onClose, on
                             </div>
                           </div>
 
+                          {!isStudent && loan.delinquencyStage === 'letter_of_demand' && (
+                            <div className="flex items-center gap-1.5 rounded-lg border border-amber-400 bg-amber-50 px-2 py-1 text-[10px] font-bold text-[#92400E]">
+                              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                              <span>
+                                Letter of Demand issued
+                                {loan.demandDeadlineYear ? ` — settle by ${loan.demandDeadlineYear}` : ''} to avoid Court Summons.
+                              </span>
+                            </div>
+                          )}
+                          {!isStudent && loan.courtOrderActive && loan.courtExtensionDeadlineYear && (
+                            <div className="flex items-center gap-1.5 rounded-lg border border-orange-400 bg-orange-50 px-2 py-1 text-[10px] font-bold text-orange-800">
+                              <Scale className="h-3.5 w-3.5 shrink-0" />
+                              <span>
+                                Court Payment Plan active — deadline {loan.courtExtensionDeadlineYear} before Sheriff seizure.
+                              </span>
+                            </div>
+                          )}
+                          {!isStudent && loan.delinquencyStage === 'dormant_judgment' && (
+                            <div
+                              data-testid="dormant-judgment-banner"
+                              className="flex items-start gap-1.5 rounded-lg border border-slate-400 bg-slate-100 px-2 py-1.5 text-[10px] font-bold text-slate-800"
+                            >
+                              <Scale className="h-3.5 w-3.5 shrink-0 mt-0.5 text-slate-700" />
+                              <span>
+                                Dormant Judgment — Watching Account &amp; Assets
+                                {loan.judgmentOriginYear ? ` (since ${loan.judgmentOriginYear})` : ''}:
+                                Paused while cash is under P10,000 with no seizable assets. A 50% bank garnishment triggers if cash exceeds P10,000, and newly bought assets face Deputy Sheriff seizure.
+                              </span>
+                            </div>
+                          )}
                           {loan.garnisheeActive && (
                             <div className="flex items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-2 py-1 text-[10px] font-bold text-rose-700">
                               <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                              <span>Active 30% Salary Garnishee — pay to lift court order.</span>
+                              <span>Active 30% Salary Garnishee / Seizure Risk — pay to lift court order.</span>
                             </div>
                           )}
                         </button>
@@ -889,7 +941,15 @@ export const BankLoanModal: React.FC<BankLoanModalProps> = ({ state, onClose, on
                             <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[9.5px] font-extrabold text-slate-600">
                               Yr {stmt.year} ({halfLabel})
                             </span>
-                            <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase text-[#15803D]">
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase ${
+                                stmt.category === 'debt_garnishment'
+                                  ? 'bg-rose-100 text-rose-700'
+                                  : stmt.category === 'ally_loan'
+                                  ? 'bg-amber-100 text-[#92400E]'
+                                  : 'bg-emerald-50 text-[#15803D]'
+                              }`}
+                            >
                               {stmt.category.replace(/_/g, ' ')}
                             </span>
                           </div>

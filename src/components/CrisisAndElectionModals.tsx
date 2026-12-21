@@ -5,6 +5,7 @@ import {
   formatMoney,
   getPartyColorHex,
   getPartyShort,
+  resolveCourtSummonsChoice,
   resolveGeneralElectionBallotChoice,
   resolvePoliticalScandal,
   resolveProtestCrisis,
@@ -13,25 +14,541 @@ import {
 import type { GameState, PartyId } from '../types/game';
 import {
   AlertTriangle,
+  ArrowRight,
+  CalendarClock,
   Crown,
+  Gavel,
   Megaphone,
   Newspaper,
+  Scale,
   ShieldAlert,
   Users,
   Vote,
 } from 'lucide-react';
 import { ElectionPerformanceCard } from './ElectionPerformanceCard';
+import { CharacterSpeechCard } from './CharacterPortrait';
+import { PhoneTextNotificationModal, SmartphoneCallModal } from './SmartphoneCallModal';
+import { pickNonRepeatingDialogue } from '../data/characterDialogues';
 
 interface CrisisAndElectionModalsProps {
   state: GameState;
   onUpdateState: (next: GameState) => void;
+  onGoToPrimaries?: () => void;
+  onGoToCampaignTerritory?: () => void;
 }
 
 export const CrisisAndElectionModals: React.FC<CrisisAndElectionModalsProps> = ({
   state,
   onUpdateState,
+  onGoToPrimaries,
+  onGoToCampaignTerritory,
 }) => {
   const modal = state.activeModal;
+  const dialogSeedKey =
+    modal.type === 'court_summons'
+      ? `court_${modal.loanId}`
+      : modal.type === 'sheriff_seizure'
+      ? `sheriff_${modal.loanId}`
+      : modal.type === 'letter_of_demand'
+      ? `demand_${modal.loanId}`
+      : '';
+  const contextualQuote = React.useMemo(() => {
+    if (!dialogSeedKey) return '';
+    if (modal.type === 'court_summons') {
+      const target = (state.loans ?? []).find((l) => l.id === modal.loanId);
+      const isLux =
+        state.ownedAssets.length > 0 || (state.ownedHousingIds?.length ?? 0) > 0;
+      const sit =
+        target?.creditorType === 'ally'
+          ? 'ally_suing_you'
+          : isLux
+          ? 'luxury_debtor'
+          : (target?.yearsMissedPayment ?? 0) >= 4
+          ? 'repeat_defaulter'
+          : 'overdue_bank_loan';
+      return pickNonRepeatingDialogue('judge', sit).line.text;
+    }
+    if (modal.type === 'sheriff_seizure') {
+      const joined = modal.seizedItems.join(' ').toLowerCase();
+      const sit =
+        joined.includes('company') || joined.includes('soccer club')
+          ? 'seizing_company_or_club'
+          : joined.includes('home') || joined.includes('property')
+          ? 'seizing_house'
+          : joined.includes('sedan') || joined.includes('car') || joined.includes('suv')
+          ? 'seizing_car'
+          : 'dormant_judgment_execution';
+      return pickNonRepeatingDialogue('sheriff', sit).line.text;
+    }
+    if (modal.type === 'letter_of_demand') {
+      return pickNonRepeatingDialogue('judge', 'overdue_bank_loan').line.text;
+    }
+    return '';
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dialogSeedKey]);
+
+  if (modal.type === 'incoming_call') {
+    return (
+      <SmartphoneCallModal
+        state={state}
+        call={modal.call}
+        onUpdateState={onUpdateState}
+      />
+    );
+  }
+
+  if (modal.type === 'phone_text_message') {
+    return (
+      <PhoneTextNotificationModal
+        state={state}
+        message={modal.message}
+        onUpdateState={onUpdateState}
+      />
+    );
+  }
+
+  if (modal.type === 'letter_of_demand') {
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Letter of Demand"
+        className="absolute inset-0 z-50 flex items-center justify-center bg-[#1E293B]/75 p-4 backdrop-blur-xs"
+      >
+        <div className="w-full max-w-sm overflow-hidden rounded-2xl border-2 border-amber-500 bg-[#FAFAF9] text-[#1E293B] shadow-2xl">
+          <div className="flex items-start justify-between gap-2 bg-[#15803D] px-4 py-3 text-white">
+            <div className="min-w-0">
+              <span className="text-[9.5px] font-extrabold tracking-widest text-[#FACC15] uppercase">
+                Legal Warning · {state.year}
+              </span>
+              <h2 className="font-display text-lg font-bold leading-tight">
+                Letter of Demand
+              </h2>
+            </div>
+            <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[#FACC15]" />
+          </div>
+          <div className="space-y-3 p-4">
+            <div className="rounded-xl border border-amber-400 bg-amber-50/90 p-3 space-y-1">
+              <div className="text-xs font-extrabold text-[#1E293B]">{modal.loanLabel}</div>
+              <div className="flex items-center justify-between text-[11px] font-bold">
+                <span className="text-slate-600">Amount Due</span>
+                <span className="font-mono-tabular text-rose-700">
+                  {formatMoney(modal.amountDue)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-[10.5px] font-bold">
+                <span className="text-slate-600">Deadline to Pay</span>
+                <span className="text-[#92400E]">{modal.deadlineYear}</span>
+              </div>
+            </div>
+            <CharacterSpeechCard
+              kind="judge"
+              speakerName="Hon. Magistrate"
+              speakerRole="Court Notice"
+              quote={contextualQuote}
+              tone="amber"
+              compact
+            />
+            <p className="text-[11.5px] leading-relaxed text-slate-700">
+              {modal.noticeText}
+            </p>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateState({ ...state, activeModal: { type: 'bank_loan' } })
+                }
+                className="btn-civic w-full rounded-xl border border-[#1E293B] bg-[#FACC15] px-3 py-2.5 text-xs font-extrabold text-[#1E293B] hover:brightness-105"
+              >
+                Open Bank &amp; Loan Management
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateState({ ...state, activeModal: { type: 'none' } })
+                }
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (modal.type === 'court_summons') {
+    const canPayFull = state.bankBalance >= modal.amountDue;
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="High Court Summons"
+        className="absolute inset-0 z-50 flex items-center justify-center bg-[#1E293B]/80 p-4 backdrop-blur-xs"
+      >
+        <div className="w-full max-w-sm overflow-hidden rounded-2xl border-2 border-rose-600 bg-[#FAFAF9] text-[#1E293B] shadow-2xl">
+          <div className="flex items-start justify-between gap-2 bg-rose-700 px-4 py-3 text-white">
+            <div className="min-w-0">
+              <span className="text-[9.5px] font-extrabold tracking-widest text-[#FACC15] uppercase">
+                High Court Docket · {state.year}
+              </span>
+              <h2 className="font-display text-lg font-bold leading-tight">
+                Court Summons Issued
+              </h2>
+            </div>
+            <Scale className="mt-0.5 h-5 w-5 shrink-0 text-[#FACC15]" />
+          </div>
+          <div className="space-y-3 p-4">
+            <div className="rounded-xl border border-rose-200 bg-white p-3 space-y-1.5">
+              <div className="text-xs font-extrabold text-[#1E293B]">{modal.loanLabel}</div>
+              <div className="flex items-center justify-between text-[11px] font-bold">
+                <span className="text-slate-600">Judgment Arrears</span>
+                <span className="font-mono-tabular text-rose-700">
+                  {formatMoney(modal.amountDue)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-[10px] font-bold text-slate-500">
+                <span>Court Filing Fees</span>
+                <span className="font-mono-tabular">{formatMoney(modal.legalFees)}</span>
+              </div>
+              <div className="flex items-center justify-between text-[10px] font-bold text-slate-500">
+                <span>Your Bank Balance</span>
+                <span className="font-mono-tabular text-[#15803D]">
+                  {formatMoney(state.bankBalance)}
+                </span>
+              </div>
+            </div>
+            <CharacterSpeechCard
+              kind="judge"
+              speakerName="Presiding Judge"
+              speakerRole="High Court"
+              quote={contextualQuote}
+              tone="rose"
+              compact
+            />
+            <p className="text-[11px] leading-relaxed text-slate-700">
+              {modal.seizureRiskText}
+            </p>
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                disabled={!canPayFull}
+                onClick={() =>
+                  onUpdateState(resolveCourtSummonsChoice(state, modal.loanId, 'pay_full'))
+                }
+                className="btn-civic w-full rounded-xl border border-[#15803D] bg-[#15803D] px-3 py-2 text-left text-white hover:brightness-105 disabled:opacity-45"
+              >
+                <div className="text-xs font-extrabold">
+                  Pay in Full Now ({formatMoney(modal.amountDue)})
+                </div>
+                <div className="text-[10px] text-emerald-100">
+                  {canPayFull
+                    ? 'Clears debt, logs to Bank Statement & ends court case.'
+                    : 'Insufficient bank balance to settle in full.'}
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateState(resolveCourtSummonsChoice(state, modal.loanId, 'payment_plan'))
+                }
+                className="btn-civic w-full rounded-xl border border-[#1E293B] bg-[#FACC15] px-3 py-2 text-left text-[#1E293B] hover:brightness-105"
+              >
+                <div className="text-xs font-extrabold">
+                  Request Court Payment Plan / Extension
+                </div>
+                <div className="text-[10px] text-slate-800">
+                  Strict deadline: {modal.extensionDeadlineYear} — missing it triggers seizure.
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateState(resolveCourtSummonsChoice(state, modal.loanId, 'ignore'))
+                }
+                className="btn-civic w-full rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-left text-rose-800 hover:bg-rose-100"
+              >
+                <div className="text-xs font-extrabold">Ignore / Default</div>
+                <div className="text-[10px] text-rose-700">
+                  Advances straight to Deputy Sheriff asset seizure order!
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (modal.type === 'sheriff_seizure') {
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Deputy Sheriff Asset Seizure"
+        className="absolute inset-0 z-50 flex items-center justify-center bg-[#1E293B]/80 p-4 backdrop-blur-xs"
+      >
+        <div className="w-full max-w-sm overflow-hidden rounded-2xl border-2 border-rose-700 bg-[#FAFAF9] text-[#1E293B] shadow-2xl">
+          <div className="flex items-start justify-between gap-2 bg-[#1E293B] px-4 py-3 text-white">
+            <div className="min-w-0">
+              <span className="text-[9.5px] font-extrabold tracking-widest text-[#FACC15] uppercase">
+                Writ of Execution · {state.year}
+              </span>
+              <h2 className="font-display text-lg font-bold leading-tight">
+                Deputy Sheriff Asset Seizure
+              </h2>
+            </div>
+            <Gavel className="mt-0.5 h-5 w-5 shrink-0 text-[#FACC15]" />
+          </div>
+          <div className="space-y-3 p-4 max-h-[75dvh] overflow-y-auto thin-scroll">
+            <CharacterSpeechCard
+              kind="sheriff"
+              speakerName="Deputy Sheriff"
+              speakerRole="Enforcement Officer"
+              quote={contextualQuote}
+              tone="slate"
+              compact
+            />
+            <div className="rounded-xl border border-slate-200 bg-white p-3 space-y-1">
+              <div className="text-xs font-extrabold text-[#1E293B]">{modal.loanLabel}</div>
+              <div className="flex items-center justify-between text-[10.5px] font-bold">
+                <span className="text-slate-600">Judgment + Sheriff Fees</span>
+                <span className="font-mono-tabular text-rose-700">
+                  {formatMoney(modal.judgmentTotal)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-[10.5px] font-bold">
+                <span className="text-slate-600">Recovered via Seizure</span>
+                <span className="font-mono-tabular text-[#15803D]">
+                  {formatMoney(modal.recoveredTotal)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-[10.5px] font-bold">
+                <span className="text-slate-600">Remaining Debt</span>
+                <span className="font-mono-tabular text-[#1E293B]">
+                  {formatMoney(modal.remainingBalance)}
+                </span>
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-rose-200 bg-rose-50/80 p-2.5 space-y-1">
+              <div className="text-[9.5px] font-extrabold uppercase tracking-wider text-rose-800">
+                Seized Assets ({modal.seizedItems.length})
+              </div>
+              {modal.seizedItems.length === 0 ? (
+                <div className="text-[11px] font-semibold text-rose-700">
+                  No seizable assets were available to cover the judgment.
+                </div>
+              ) : (
+                <ul className="space-y-0.5 text-[11px] font-bold text-rose-900">
+                  {modal.seizedItems.map((item, idx) => (
+                    <li key={`${item}_${idx}`}>• {item}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[10px] font-extrabold text-[#92400E]">
+              Civic Scandal Hit: {modal.scandalPenaltyText}
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                onUpdateState({ ...state, activeModal: { type: 'none' } })
+              }
+              className="btn-civic w-full rounded-xl border border-[#1E293B] bg-[#FACC15] px-3 py-2.5 text-xs font-extrabold text-[#1E293B] hover:brightness-105"
+            >
+              Acknowledge &amp; Continue
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (modal.type === 'primary_election_reminder') {
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Primary Election Reminder"
+        className="absolute inset-0 z-50 flex items-center justify-center bg-[#1E293B]/75 p-4 backdrop-blur-xs"
+      >
+        <div className="w-full max-w-sm overflow-hidden rounded-2xl border-2 border-[#15803D] bg-[#FAFAF9] text-[#1E293B] shadow-2xl">
+          <div className="flex items-start justify-between gap-2 bg-[#15803D] px-4 py-3 text-white">
+            <div className="min-w-0">
+              <span className="text-[9.5px] font-extrabold tracking-widest text-[#FACC15] uppercase">
+                {state.playerPartyId} Internal Cycle · {state.year}
+              </span>
+              <h2 className="font-display text-lg font-bold leading-tight">
+                Time for Primary Elections
+              </h2>
+            </div>
+            <Vote className="mt-0.5 h-5 w-5 shrink-0 text-[#FACC15]" />
+          </div>
+
+          <div className="space-y-3 p-4">
+            <div className="rounded-xl border border-[#FACC15] bg-amber-50/90 px-3 py-2">
+              <div className="text-[9.5px] font-extrabold uppercase tracking-wider text-amber-800">
+                Current Primary Status
+              </div>
+              <div className="mt-0.5 text-xs font-extrabold text-[#1E293B]">
+                {modal.statusLabel}
+              </div>
+              <div className="mt-1 flex flex-wrap gap-1.5 text-[9.5px] font-bold">
+                <span className="rounded bg-white px-1.5 py-0.5 text-[#15803D] border border-emerald-200">
+                  Target General: {modal.targetGeneralYear}
+                </span>
+                {modal.isDefendingSeat && (
+                  <span className="rounded bg-[#FACC15] px-1.5 py-0.5 text-[#1E293B]">
+                    Defending Seat
+                  </span>
+                )}
+                {modal.hasQueuedApplication && !modal.challengeTriggered && (
+                  <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[#15803D]">
+                    Application Queued
+                  </span>
+                )}
+                {!modal.hasQueuedApplication && !modal.isDefendingSeat && (
+                  <span className="rounded bg-slate-200 px-1.5 py-0.5 text-slate-700">
+                    No Active Application
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <p className="text-[11.5px] leading-relaxed text-slate-700">
+              {modal.detailText}
+            </p>
+
+            <div className="flex flex-col gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (onGoToPrimaries) {
+                    onGoToPrimaries();
+                  } else {
+                    onUpdateState({ ...state, activeModal: { type: 'none' } });
+                  }
+                }}
+                className="btn-civic flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#1E293B] bg-[#FACC15] px-3 py-2.5 text-xs font-extrabold text-[#1E293B] hover:brightness-105"
+              >
+                <span>Go to Party HQ → Primaries</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateState({ ...state, activeModal: { type: 'none' } })
+                }
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (modal.type === 'general_election_next_year_reminder') {
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="General Elections Next Year Reminder"
+        className="absolute inset-0 z-50 flex items-center justify-center bg-[#1E293B]/75 p-4 backdrop-blur-xs"
+      >
+        <div className="w-full max-w-sm overflow-hidden rounded-2xl border-2 border-[#FACC15] bg-[#FAFAF9] text-[#1E293B] shadow-2xl">
+          <div className="flex items-start justify-between gap-2 bg-[#15803D] px-4 py-3 text-white">
+            <div className="min-w-0">
+              <span className="text-[9.5px] font-extrabold tracking-widest text-[#FACC15] uppercase">
+                Countdown · 1 Year Remaining
+              </span>
+              <h2 className="font-display text-lg font-bold leading-tight">
+                General Elections Are Next Year ({modal.electionYear})
+              </h2>
+            </div>
+            <CalendarClock className="mt-0.5 h-5 w-5 shrink-0 text-[#FACC15]" />
+          </div>
+
+          <div className="space-y-3 p-4">
+            <div className="rounded-xl border border-emerald-200 bg-white p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[9.5px] font-extrabold uppercase tracking-wider text-slate-500">
+                  Ballot Status
+                </span>
+                <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-extrabold text-[#15803D] uppercase">
+                  {state.playerPartyId}
+                </span>
+              </div>
+              <div className="text-xs font-extrabold text-[#1E293B]">
+                {modal.statusLabel}
+              </div>
+              {modal.areaName && (
+                <div className="text-[10.5px] font-semibold text-slate-600">
+                  Area: {modal.areaName}
+                </div>
+              )}
+              {modal.contestedTier !== null && modal.playerSupportPct !== null && (
+                <div className="space-y-1 pt-0.5">
+                  <div className="flex items-center justify-between text-[10.5px] font-extrabold">
+                    <span className="text-slate-600">Your Current Standing</span>
+                    <span className="font-mono-tabular text-[#15803D]">
+                      {modal.playerSupportPct}%
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                    <div
+                      className="h-full rounded-full bg-[#15803D] transition-all duration-300"
+                      style={{ width: `${Math.min(100, modal.playerSupportPct)}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2 text-[10px] font-bold text-slate-600">
+                <span>Funds: {formatMoney(state.bankBalance)}</span>
+                <span>Followers: {state.following.toLocaleString('en-US')}</span>
+              </div>
+            </div>
+
+            <p className="text-[11.5px] leading-relaxed text-slate-700">
+              {modal.detailText}
+            </p>
+
+            <div className="flex flex-col gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  if (onGoToCampaignTerritory) {
+                    onGoToCampaignTerritory();
+                  } else {
+                    onUpdateState({ ...state, activeModal: { type: 'none' } });
+                  }
+                }}
+                className="btn-civic flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#1E293B] bg-[#FACC15] px-3 py-2.5 text-xs font-extrabold text-[#1E293B] hover:brightness-105"
+              >
+                <Megaphone className="h-3.5 w-3.5" />
+                <span>Open Campaign / Territory</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateState({ ...state, activeModal: { type: 'none' } })
+                }
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (modal.type === 'general_election_ballot') {
     const tierLabel =

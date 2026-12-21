@@ -4,7 +4,11 @@ import {
   SECURITY_TIER_SPECS,
 } from './constants';
 import { inferJobSector } from './workplaceSystems';
-import { getNonTenderDebtTotal, logBankTransaction } from './loanUnderwriting';
+import {
+  checkDormantJudgmentOnAssetPurchase,
+  getNonTenderDebtTotal,
+  logBankTransaction,
+} from './loanUnderwriting';
 import type {
   GameState,
   HousingPropertyId,
@@ -778,14 +782,17 @@ export function buyHousingProperty(
     ].slice(0, 80),
   };
 
-  const finalState = logBankTransaction(
-    intermediateState,
-    cashPaid,
-    'outflow',
-    'property',
-    payMode === 'cash'
-      ? `Purchased Property: ${spec.name}`
-      : `Mortgage Down Payment: ${spec.name}`
+  const finalState = checkDormantJudgmentOnAssetPurchase(
+    logBankTransaction(
+      intermediateState,
+      cashPaid,
+      'outflow',
+      'property',
+      payMode === 'cash'
+        ? `Purchased Property: ${spec.name}`
+        : `Mortgage Down Payment: ${spec.name}`
+    ),
+    spec.name
   );
 
   return {

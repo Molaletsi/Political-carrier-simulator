@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { PORTFOLIO_LABELS } from '../game/constants';
 import {
   canAccessNationalBudget,
@@ -63,6 +63,10 @@ interface StateTabProps {
   onOpenPersonnelModal: () => void;
   onOpenBudget: (isRenegotiation: boolean) => void;
   onUpdateState: (next: GameState) => void;
+  navRequest?: {
+    subTab: StateSubTab;
+    nonce: number;
+  } | null;
 }
 
 type StateSubTab = 'settlements' | 'districts' | 'economy';
@@ -86,15 +90,23 @@ export const StateTab: React.FC<StateTabProps> = ({
   onPayOffDebt,
   onOpenBudget,
   onUpdateState,
+  navRequest,
 }) => {
   const inPolitics = isActiveInPolitics(state);
   const [subTab, setSubTab] = useState<StateSubTab>(
-    inPolitics ? 'districts' : 'settlements'
+    navRequest?.subTab ?? (inPolitics ? 'districts' : 'settlements')
   );
   const [payDraft, setPayDraft] = useState<number>(150);
   const canBudget = canAccessNationalBudget(state);
   const activeSubTab: StateSubTab =
     !inPolitics && subTab === 'districts' ? 'settlements' : subTab;
+  const navNonce = navRequest?.nonce ?? 0;
+  const navSubTab = navRequest?.subTab ?? null;
+
+  useEffect(() => {
+    if (!navNonce || !navSubTab) return;
+    setSubTab(navSubTab);
+  }, [navNonce, navSubTab]);
 
   const m = state.stateMetrics;
   const ap = state.actionPoints;
