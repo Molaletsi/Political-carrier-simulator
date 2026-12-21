@@ -17,6 +17,11 @@ import type {
 import { BUSINESS_CATALOG, LIFESTYLE_ASSETS, OFFICES } from './constants';
 import { clamp, formatMoney, makeLog, type Rng } from './engine';
 import { getHousingSpec, getOwnedHousingIds } from './housingSystems';
+import {
+  getShowroomCollateralValue,
+  getShowroomEstateSpec,
+  getShowroomVehicleSpec,
+} from './showroomAssets';
 
 export interface UnderwritingResult {
   approved: boolean;
@@ -42,11 +47,15 @@ export function hasSeizableAssets(input: {
   soccerLeague?: GameState['soccerLeague'];
   ownedHousingIds?: GameState['ownedHousingIds'];
   ownedAssets?: string[];
+  ownedVehicles?: GameState['ownedVehicles'];
+  ownedShowroomEstates?: GameState['ownedShowroomEstates'];
 }): boolean {
   if ((input.companies?.length ?? 0) > 0) return true;
   if ((input.businesses?.length ?? 0) > 0) return true;
   if ((input.ownedHousingIds?.length ?? 0) > 0) return true;
+  if ((input.ownedShowroomEstates?.length ?? 0) > 0) return true;
   if ((input.ownedAssets?.length ?? 0) > 0) return true;
+  if ((input.ownedVehicles?.length ?? 0) > 0) return true;
   if (input.soccerLeague) {
     if (input.soccerLeague.clubs.some((c) => c.playerOwned)) return true;
     if (input.soccerLeague.lowerDivisionClubs.some((c) => c.playerOwned)) return true;
@@ -271,7 +280,7 @@ export function getCollateralValue(state: GameState): number {
     const spec = BUSINESS_CATALOG.find((c) => c.id === b.id);
     return sum + (spec ? Math.round(spec.cost * 0.6 * b.level) : 0);
   }, 0);
-  return assetValue + extraHomeValue + bizValue;
+  return assetValue + extraHomeValue + bizValue + getShowroomCollateralValue(state);
 }
 
 export function getAnnualVerifiedIncome(state: GameState): {
@@ -792,6 +801,13 @@ interface SheriffSeizureWorkingState {
   inheritedHousingIds: NonNullable<GameState['inheritedHousingIds']>;
   rentedOutHousingIds: NonNullable<GameState['rentedOutHousingIds']>;
   primaryHousingId: GameState['primaryHousingId'];
+  ownedVehicles: NonNullable<GameState['ownedVehicles']>;
+  activeVehicleId: GameState['activeVehicleId'];
+  inheritedVehicleIds: NonNullable<GameState['inheritedVehicleIds']>;
+  ownedShowroomEstates: NonNullable<GameState['ownedShowroomEstates']>;
+  primaryShowroomEstateId: GameState['primaryShowroomEstateId'];
+  rentedOutShowroomEstates: NonNullable<GameState['rentedOutShowroomEstates']>;
+  inheritedShowroomEstateIds: NonNullable<GameState['inheritedShowroomEstateIds']>;
   businesses: GameState['businesses'];
   companies: GameState['companies'];
   soccerLeague: GameState['soccerLeague'];
@@ -1112,6 +1128,118 @@ function runSheriffSeizureOnLoan(
     );
   }
 
+  // 8b. Non-primary Showroom Estates
+  const nonPrimaryShowroomEstates = w.ownedShowroomEstates
+    .filter((id) => id !== w.primaryShowroomEstateId)
+    .sort((a, b) => (getShowroomEstateSpec(b)?.price ?? 0) - (getShowroomEstateSpec(a)?.price ?? 0));
+  for (const eid of nonPrimaryShowroomEstates) {
+    if (remaining <= 0) break;
+    const spec = getShowroomEstateSpec(eid);
+    const estValue = spec ? Math.round(spec.price * 0.7) : 120000;
+    const creditApplied = Math.min(remaining, estValue);
+    w.ownedShowroomEstates = w.ownedShowroomEstates.filter((id) => id !== eid);
+    w.inheritedShowroomEstateIds = w.inheritedShowroomEstateIds.filter((id) => id !== eid);
+    w.rentedOutShowroomEstates = w.rentedOutShowroomEstates.filter((id) => id !== eid);
+    remaining -= creditApplied;
+    recoveredTotal += creditApplied;
+    seizedItems.push(`Estate: ${spec?.name ?? eid} (${formatMoney(estValue)})`);
+    w.bankStatement = appendStmt(
+      w.bankStatement,
+      year,
+      halfYear,
+      'property',
+      'outflow',
+      creditApplied,
+      w.bankBalance,
+      `Deputy Sheriff Seizure: Auctioned ${spec?.name ?? eid} (${formatMoney(creditApplied)} applied to "${loan.label}")`
+    );
+    extraLogs.push(
+      makeLog(
+        age,
+        year,
+        'scandal',
+        `BANK REPOSSESSION: Sheriff Foreclosed ${spec?.name ?? 'Estate'}!`,
+        `Deputy Sheriff auctioned your secondary estate to offset ${formatMoney(creditApplied)} judgment debt.`
+      )
+    );
+  }
+
+  // 8c. Primary Showroom Estate
+  if (
+    remaining > 0 &&
+    w.primaryShowroomEstateId &&
+    w.ownedShowroomEstates.includes(w.primaryShowroomEstateId)
+  ) {
+    const eid = w.primaryShowroomEstateId;
+    const spec = getShowroomEstateSpec(eid);
+    const estValue = spec ? Math.round(spec.price * 0.7) : 150000;
+    const creditApplied = Math.min(remaining, estValue);
+    w.ownedShowroomEstates = w.ownedShowroomEstates.filter((id) => id !== eid);
+    w.inheritedShowroomEstateIds = w.inheritedShowroomEstateIds.filter((id) => id !== eid);
+    w.rentedOutShowroomEstates = w.rentedOutShowroomEstates.filter((id) => id !== eid);
+    w.primaryShowroomEstateId = w.ownedShowroomEstates[0] ?? null;
+    remaining -= creditApplied;
+    recoveredTotal += creditApplied;
+    seizedItems.push(`Primary Estate: ${spec?.name ?? eid} (${formatMoney(estValue)})`);
+    w.bankStatement = appendStmt(
+      w.bankStatement,
+      year,
+      halfYear,
+      'property',
+      'outflow',
+      creditApplied,
+      w.bankBalance,
+      `Deputy Sheriff Seizure: Foreclosed primary estate ${spec?.name ?? eid} (${formatMoney(creditApplied)} applied to "${loan.label}")`
+    );
+    extraLogs.push(
+      makeLog(
+        age,
+        year,
+        'scandal',
+        `BANK REPOSSESSION: Sheriff Seized Primary Estate (${spec?.name ?? 'Residence'})!`,
+        `Judgment default forced foreclosure of your main estate (${formatMoney(creditApplied)} applied).`
+      )
+    );
+  }
+
+  // 8d. Showroom Vehicles (Pula Motors)
+  const showroomVehiclesSorted = [...w.ownedVehicles].sort(
+    (a, b) => (getShowroomVehicleSpec(b)?.price ?? 0) - (getShowroomVehicleSpec(a)?.price ?? 0)
+  );
+  for (const vid of showroomVehiclesSorted) {
+    if (remaining <= 0) break;
+    const spec = getShowroomVehicleSpec(vid);
+    const estValue = spec ? Math.round(spec.price * 0.7) : 30000;
+    const creditApplied = Math.min(remaining, estValue);
+    w.ownedVehicles = w.ownedVehicles.filter((id) => id !== vid);
+    w.inheritedVehicleIds = w.inheritedVehicleIds.filter((id) => id !== vid);
+    if (w.activeVehicleId === vid) {
+      w.activeVehicleId = w.ownedVehicles[0] ?? null;
+    }
+    remaining -= creditApplied;
+    recoveredTotal += creditApplied;
+    seizedItems.push(`Vehicle: ${spec?.name ?? vid} (${formatMoney(estValue)})`);
+    w.bankStatement = appendStmt(
+      w.bankStatement,
+      year,
+      halfYear,
+      'property',
+      'outflow',
+      creditApplied,
+      w.bankBalance,
+      `Deputy Sheriff Seizure: Repossessed ${spec?.name ?? vid} (${formatMoney(creditApplied)} applied to "${loan.label}")`
+    );
+    extraLogs.push(
+      makeLog(
+        age,
+        year,
+        'scandal',
+        `BANK REPOSSESSION: Sheriff Repossessed ${spec?.name ?? 'Vehicle'}!`,
+        `Deputy Sheriff towed and auctioned your vehicle to offset ${formatMoney(creditApplied)} judgment debt.`
+      )
+    );
+  }
+
   const remainingBalance = Math.max(0, remaining);
   const becameDormant =
     remainingBalance > 0 &&
@@ -1209,6 +1337,13 @@ export function executeDeputySheriffSeizure(
     inheritedHousingIds: [...(state.inheritedHousingIds ?? [])],
     rentedOutHousingIds: [...(state.rentedOutHousingIds ?? [])],
     primaryHousingId: state.primaryHousingId ?? null,
+    ownedVehicles: [...(state.ownedVehicles ?? [])],
+    activeVehicleId: state.activeVehicleId ?? null,
+    inheritedVehicleIds: [...(state.inheritedVehicleIds ?? [])],
+    ownedShowroomEstates: [...(state.ownedShowroomEstates ?? [])],
+    primaryShowroomEstateId: state.primaryShowroomEstateId ?? null,
+    rentedOutShowroomEstates: [...(state.rentedOutShowroomEstates ?? [])],
+    inheritedShowroomEstateIds: [...(state.inheritedShowroomEstateIds ?? [])],
     businesses: state.businesses.map((b) => ({ ...b })),
     companies: state.companies.map((c) => ({ ...c, equipment: { ...c.equipment } })),
     soccerLeague: state.soccerLeague
@@ -1259,6 +1394,13 @@ export function executeDeputySheriffSeizure(
     inheritedHousingIds: working.inheritedHousingIds,
     rentedOutHousingIds: working.rentedOutHousingIds,
     primaryHousingId: working.primaryHousingId,
+    ownedVehicles: working.ownedVehicles,
+    activeVehicleId: working.activeVehicleId,
+    inheritedVehicleIds: working.inheritedVehicleIds,
+    ownedShowroomEstates: working.ownedShowroomEstates,
+    primaryShowroomEstateId: working.primaryShowroomEstateId,
+    rentedOutShowroomEstates: working.rentedOutShowroomEstates,
+    inheritedShowroomEstateIds: working.inheritedShowroomEstateIds,
     businesses: working.businesses,
     companies: working.companies,
     soccerLeague: working.soccerLeague,
@@ -1555,6 +1697,13 @@ export function checkDormantJudgmentOnAssetPurchase(
     inheritedHousingIds: [...(state.inheritedHousingIds ?? [])],
     rentedOutHousingIds: [...(state.rentedOutHousingIds ?? [])],
     primaryHousingId: state.primaryHousingId ?? null,
+    ownedVehicles: [...(state.ownedVehicles ?? [])],
+    activeVehicleId: state.activeVehicleId ?? null,
+    inheritedVehicleIds: [...(state.inheritedVehicleIds ?? [])],
+    ownedShowroomEstates: [...(state.ownedShowroomEstates ?? [])],
+    primaryShowroomEstateId: state.primaryShowroomEstateId ?? null,
+    rentedOutShowroomEstates: [...(state.rentedOutShowroomEstates ?? [])],
+    inheritedShowroomEstateIds: [...(state.inheritedShowroomEstateIds ?? [])],
     businesses: state.businesses.map((b) => ({ ...b })),
     companies: state.companies.map((c) => ({ ...c, equipment: { ...c.equipment } })),
     soccerLeague: state.soccerLeague
@@ -1602,6 +1751,13 @@ export function checkDormantJudgmentOnAssetPurchase(
     inheritedHousingIds: working.inheritedHousingIds,
     rentedOutHousingIds: working.rentedOutHousingIds,
     primaryHousingId: working.primaryHousingId,
+    ownedVehicles: working.ownedVehicles,
+    activeVehicleId: working.activeVehicleId,
+    inheritedVehicleIds: working.inheritedVehicleIds,
+    ownedShowroomEstates: working.ownedShowroomEstates,
+    primaryShowroomEstateId: working.primaryShowroomEstateId,
+    rentedOutShowroomEstates: working.rentedOutShowroomEstates,
+    inheritedShowroomEstateIds: working.inheritedShowroomEstateIds,
     businesses: working.businesses,
     companies: working.companies,
     soccerLeague: working.soccerLeague,
@@ -1734,6 +1890,13 @@ export function processAnnualLoansAndEnforcement(
   inheritedHousingIds: NonNullable<GameState['inheritedHousingIds']>;
   rentedOutHousingIds: NonNullable<GameState['rentedOutHousingIds']>;
   primaryHousingId: GameState['primaryHousingId'];
+  ownedVehicles: NonNullable<GameState['ownedVehicles']>;
+  activeVehicleId: GameState['activeVehicleId'];
+  inheritedVehicleIds: NonNullable<GameState['inheritedVehicleIds']>;
+  ownedShowroomEstates: NonNullable<GameState['ownedShowroomEstates']>;
+  primaryShowroomEstateId: GameState['primaryShowroomEstateId'];
+  rentedOutShowroomEstates: NonNullable<GameState['rentedOutShowroomEstates']>;
+  inheritedShowroomEstateIds: NonNullable<GameState['inheritedShowroomEstateIds']>;
   businesses: GameState['businesses'];
   companies: GameState['companies'];
   soccerLeague: GameState['soccerLeague'];
@@ -1766,6 +1929,13 @@ export function processAnnualLoansAndEnforcement(
     inheritedHousingIds: [...(state.inheritedHousingIds ?? [])],
     rentedOutHousingIds: [...(state.rentedOutHousingIds ?? [])],
     primaryHousingId: state.primaryHousingId ?? null,
+    ownedVehicles: [...(state.ownedVehicles ?? [])],
+    activeVehicleId: state.activeVehicleId ?? null,
+    inheritedVehicleIds: [...(state.inheritedVehicleIds ?? [])],
+    ownedShowroomEstates: [...(state.ownedShowroomEstates ?? [])],
+    primaryShowroomEstateId: state.primaryShowroomEstateId ?? null,
+    rentedOutShowroomEstates: [...(state.rentedOutShowroomEstates ?? [])],
+    inheritedShowroomEstateIds: [...(state.inheritedShowroomEstateIds ?? [])],
     businesses: state.businesses.map((b) => ({ ...b })),
     companies: state.companies.map((c) => ({ ...c, equipment: { ...c.equipment } })),
     soccerLeague: state.soccerLeague
@@ -2364,6 +2534,13 @@ export function processAnnualLoansAndEnforcement(
     inheritedHousingIds: working.inheritedHousingIds,
     rentedOutHousingIds: working.rentedOutHousingIds,
     primaryHousingId: working.primaryHousingId,
+    ownedVehicles: working.ownedVehicles,
+    activeVehicleId: working.activeVehicleId,
+    inheritedVehicleIds: working.inheritedVehicleIds,
+    ownedShowroomEstates: working.ownedShowroomEstates,
+    primaryShowroomEstateId: working.primaryShowroomEstateId,
+    rentedOutShowroomEstates: working.rentedOutShowroomEstates,
+    inheritedShowroomEstateIds: working.inheritedShowroomEstateIds,
     businesses: working.businesses,
     companies: working.companies,
     soccerLeague: working.soccerLeague,

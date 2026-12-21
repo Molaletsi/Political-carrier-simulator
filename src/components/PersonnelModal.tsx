@@ -6,7 +6,7 @@ import {
   RULING_PORTFOLIOS,
 } from '../game/constants';
 import { canManagePartyAndCabinet, getPartyColorHex, getPartyShort } from '../game/engine';
-import { resolveAvatarMoodFromContext } from '../game/avatarTraits';
+import { inferNpcGender, resolveAvatarMoodFromContext } from '../game/avatarTraits';
 import type {
   GameState,
   NpcIdeology,
@@ -192,6 +192,7 @@ export const PersonnelModal: React.FC<PersonnelModalProps> = ({
             <div className="flex items-start gap-2.5">
               <CharacterAvatar
                 seed={npc.id}
+                gender={inferNpcGender(npc.name, 'politician')}
                 age={npc.age}
                 role="politician"
                 mood={resolveAvatarMoodFromContext({

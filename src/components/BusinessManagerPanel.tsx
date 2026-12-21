@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   FileSpreadsheet,
   Gavel,
+  MessageCircle,
   PhoneCall,
   UserCheck,
   UserMinus,
@@ -15,6 +16,7 @@ import {
   getManagerCandidates,
   getOrCreateBusinessOpRecord,
   hireBusinessManager,
+  startDialogueSession,
   sueManagerInCourt,
 } from '../game/engine';
 import type { BusinessOperationRecord, GameState } from '../types/game';
@@ -148,7 +150,29 @@ export const BusinessManagerPanel: React.FC<BusinessManagerPanelProps> = ({
                 </button>
               </div>
               {flaggedEntry && (
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    disabled={locked}
+                    data-testid={`interrogate-manager-${entityId}`}
+                    onClick={() => {
+                      const res = startDialogueSession(state, {
+                        channel: 'in_person',
+                        goal: 'confront_manager',
+                        targetId: entityId,
+                        targetKind: 'manager',
+                        targetName: op.manager?.name,
+                        entityId,
+                        statementEntryId: flaggedEntry.id,
+                        requestedAmount: Math.abs(flaggedEntry.amount),
+                      });
+                      if (res.ok) onUpdateState(res.state);
+                    }}
+                    className="btn-civic inline-flex items-center justify-center gap-1 rounded-lg border border-[#15803D] bg-[#15803D] px-2 py-1.5 text-[9.5px] font-extrabold text-white hover:bg-[#166534] disabled:opacity-40"
+                  >
+                    <MessageCircle className="h-3 w-3" />
+                    Interrogate
+                  </button>
                   <button
                     type="button"
                     disabled={locked}
@@ -159,7 +183,7 @@ export const BusinessManagerPanel: React.FC<BusinessManagerPanelProps> = ({
                     className="btn-civic inline-flex items-center justify-center gap-1 rounded-lg border border-[#1E293B] bg-[#FACC15] px-2 py-1.5 text-[9.5px] font-extrabold text-[#1E293B] disabled:opacity-40"
                   >
                     <PhoneCall className="h-3 w-3" />
-                    Confront (Call)
+                    Call
                   </button>
                   <button
                     type="button"
@@ -171,7 +195,7 @@ export const BusinessManagerPanel: React.FC<BusinessManagerPanelProps> = ({
                     className="btn-civic inline-flex items-center justify-center gap-1 rounded-lg border border-rose-600 bg-rose-600 px-2 py-1.5 text-[9.5px] font-extrabold text-white disabled:opacity-40"
                   >
                     <Gavel className="h-3 w-3" />
-                    Send to Court
+                    Court
                   </button>
                 </div>
               )}

@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { COUNTRIES, HOME_VILLAGES, PARTIES } from '../game/constants';
-import type { CitizenPath, PartyId } from '../types/game';
+import { inferNpcGender } from '../game/avatarTraits';
+import type { CitizenPath, NpcGender, PartyId } from '../types/game';
 import { ChevronRight, MapPin } from 'lucide-react';
 import { OfficeRankBadge, PartyEmblemIcon } from './GameArtwork';
 
 interface TitleScreenProps {
   onStart: (params: {
     playerName: string;
+    playerGender?: NpcGender;
     countryId: string;
     homeVillageId: string;
     homeWard: string;
@@ -25,6 +27,8 @@ const START_PARTY_IDS: Exclude<PartyId, 'CUSTOM'>[] = [
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({ onStart }) => {
   const [playerName, setPlayerName] = useState('Thabo Mokoena');
+  const [playerGender, setPlayerGender] = useState<NpcGender>('male');
+  const [genderTouched, setGenderTouched] = useState(false);
   const [countryId, setCountryId] = useState(COUNTRIES[0].id);
   const [homeVillageId, setHomeVillageId] = useState(HOME_VILLAGES[0].id);
   const [homeWard, setHomeWard] = useState(HOME_VILLAGES[0].defaultWard);
@@ -37,8 +41,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({ onStart }) => {
   };
 
   const handleBegin = () => {
+    const cleanName = playerName.trim() || 'Thabo Mokoena';
     onStart({
-      playerName: playerName.trim() || 'Thabo Mokoena',
+      playerName: cleanName,
+      playerGender: genderTouched ? playerGender : inferNpcGender(cleanName),
       countryId,
       homeVillageId,
       homeWard: homeWard.trim() || HOME_VILLAGES[0].defaultWard,
@@ -101,7 +107,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({ onStart }) => {
               type="text"
               maxLength={32}
               value={playerName}
-              onChange={(e) => setPlayerName(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setPlayerName(next);
+                if (!genderTouched && next.trim()) {
+                  setPlayerGender(inferNpcGender(next));
+                }
+              }}
               placeholder="Enter name"
               className="w-full rounded-xl border-2 border-emerald-700/20 bg-white px-3 py-2 text-xs font-semibold text-[#1E293B] placeholder-slate-400 shadow-xs focus:border-[#15803D] focus:outline-none"
             />
@@ -126,6 +138,31 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({ onStart }) => {
                 </option>
               ))}
             </select>
+          </div>
+        </div>
+
+        {/* Citizen Gender */}
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-700/15 bg-white px-3 py-1.5">
+          <span className="text-xs font-bold text-[#1E293B]">Gender</span>
+          <div className="flex gap-1.5" role="group" aria-label="Citizen Gender">
+            {(['male', 'female'] as const).map((g) => (
+              <button
+                key={g}
+                type="button"
+                data-testid={`title-gender-${g}`}
+                onClick={() => {
+                  setPlayerGender(g);
+                  setGenderTouched(true);
+                }}
+                className={`rounded-lg px-3 py-1 text-[11px] font-extrabold capitalize transition-all ${
+                  playerGender === g
+                    ? 'bg-[#15803D] text-white shadow-xs'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {g}
+              </button>
+            ))}
           </div>
         </div>
 

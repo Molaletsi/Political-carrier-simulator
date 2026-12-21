@@ -8,9 +8,11 @@ import {
   paySpecificLoan,
   takeTenderBackedLoan,
   takeUnderwrittenLoan,
+  triggerSheriffWarning,
 } from '../game/loanUnderwriting';
 import { formatMoney } from '../game/engine';
 import type { BankLoanRecord, GameState, LoanRiskStatus } from '../types/game';
+import { CharacterPortrait } from './CharacterPortrait';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -332,6 +334,70 @@ export const BankLoanModal: React.FC<BankLoanModalProps> = ({ state, onClose, on
                   <div className="font-mono-tabular text-xs font-extrabold text-[#2563EB]">
                     {formatPula(studentDebt)}
                   </div>
+                </div>
+              </div>
+
+              {/* Always-Present Deputy Sheriff Enforcement Card */}
+              <div
+                data-testid="deputy-sheriff-enforcement-card"
+                className="rounded-2xl border-2 border-slate-300 bg-white p-3 space-y-2 shadow-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <CharacterPortrait
+                      kind="sheriff"
+                      seed="deputy_sheriff_persistent"
+                      gender="male"
+                      role="sheriff"
+                      mood="stern"
+                      size={44}
+                    />
+                    <div>
+                      <div className="text-xs font-extrabold text-[#1E293B]">
+                        Kgosietsile Mpho
+                      </div>
+                      <div className="text-[10px] font-bold text-slate-500">
+                        Deputy Sheriff · High Court Enforcement
+                      </div>
+                      <div className="font-mono-tabular text-[9.5px] text-slate-400">
+                        Tel: +267 391 7740
+                      </div>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <span className="inline-block rounded-md border border-slate-300 bg-slate-100 px-2 py-0.5 text-[9.5px] font-extrabold text-slate-700 whitespace-nowrap">
+                      {activeLoans.some((l) => l.delinquencyStage === 'dormant_judgment')
+                        ? 'Monitoring Dormant Judgment'
+                        : activeLoans.some((l) => l.courtSummonsIssued || l.delinquencyStage === 'sheriff_seizure')
+                        ? 'Active Seizure Warrant'
+                        : totalDebt > 0
+                        ? 'Enforcement Standby'
+                        : 'Idle / All Clear'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-[10.5px]">
+                  <span className="text-slate-600 font-medium">
+                    {activeLoans.some((l) => l.delinquencyStage === 'dormant_judgment')
+                      ? 'Dormant writ active: Seizes new assets / 50% cash garnishment if cash > P10k.'
+                      : 'Executes High Court writs and asset attachments on defaulted commercial & personal loans.'}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="call-sheriff-btn"
+                    disabled={activeLoans.filter((l) => l.type !== 'student' && l.interestRate > 0).length === 0}
+                    onClick={() => {
+                      const nonStudent = activeLoans.find((l) => l.type !== 'student' && l.interestRate > 0);
+                      if (nonStudent) {
+                        const nextState = triggerSheriffWarning(state, nonStudent.id, 'call');
+                        onUpdateState(nextState);
+                      }
+                    }}
+                    className="btn-civic shrink-0 rounded-xl bg-[#1E293B] px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-slate-800 disabled:opacity-40"
+                  >
+                    Call Sheriff
+                  </button>
                 </div>
               </div>
 

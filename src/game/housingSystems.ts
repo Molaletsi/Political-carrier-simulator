@@ -9,6 +9,11 @@ import {
   getNonTenderDebtTotal,
   logBankTransaction,
 } from './loanUnderwriting';
+import {
+  getActiveShowroomVehicleSpec,
+  getPrimaryShowroomEstateSpec,
+  getShowroomBillingSummary,
+} from './showroomAssets';
 import type {
   GameState,
   HousingPropertyId,
@@ -16,6 +21,7 @@ import type {
   LifeLogEntry,
   LogCategory,
   OfficialResidenceTier,
+  ShowroomEstateSpec,
 } from '../types/game';
 
 function clamp(n: number, min = 0, max = 100): number {
@@ -234,7 +240,10 @@ export function getActiveOfficialResidence(state: GameState): OfficialResidenceT
 }
 
 export function hasOwnedPrivateHome(state: GameState): boolean {
-  return getOwnedHousingIds(state).length > 0;
+  return (
+    getOwnedHousingIds(state).length > 0 ||
+    (state.ownedShowroomEstates?.length ?? 0) > 0
+  );
 }
 
 export function hasRentedPrivateHome(state: GameState): boolean {
@@ -255,6 +264,7 @@ export function getCurrentResidenceSummary(state: GameState): {
   subtitle: string;
   officialTier: OfficialResidenceTier;
   activeProperty: HousingPropertySpec | undefined;
+  showroomEstate?: ShowroomEstateSpec;
   annualRentCost: number;
   hasHome: boolean;
 } {
@@ -272,7 +282,20 @@ export function getCurrentResidenceSummary(state: GameState): {
     };
   }
 
+  const showroomPrimary = getPrimaryShowroomEstateSpec(state);
   const ownedPrimary = getPrimaryOwnedHousingSpec(state);
+  if (showroomPrimary && (!ownedPrimary || !state.primaryHousingId)) {
+    return {
+      mode: 'owned',
+      title: showroomPrimary.name,
+      subtitle: `Privately owned estate (${showroomPrimary.locationLabel}) · Upkeep ${formatMoney(showroomPrimary.monthlyUpkeep)}/mo (P0 rent).`,
+      officialTier: 'none',
+      activeProperty: undefined,
+      showroomEstate: showroomPrimary,
+      annualRentCost: 0,
+      hasHome: true,
+    };
+  }
   if (ownedPrimary) {
     return {
       mode: 'owned',
@@ -365,15 +388,23 @@ export function getEffectivePersonalProtectionPct(state: GameState): number {
   }
 
   const tierBase = SECURITY_TIER_SPECS[state.personalSecurityTier]?.protectionPct ?? 10;
-  const suvBonus = state.ownedAssets.includes('asset_suv') ? 12 : 0;
+  const suvBonus = Math.max(
+    state.ownedAssets.includes('asset_suv') ? 12 : 0,
+    getActiveShowroomVehicleSpec(state)?.protectionBonus ?? 0
+  );
   const primaryOwned = getPrimaryOwnedHousingSpec(state);
+  const showroomPrimary = getPrimaryShowroomEstateSpec(state);
   const rentedSpec = state.isRentingHouse ? getHousingSpec(state.rentedHousingId) : undefined;
+  const privateHomeProt =
+    showroomPrimary && (!primaryOwned || !state.primaryHousingId)
+      ? showroomPrimary.protectionBonus
+      : primaryOwned?.protectionBonus ?? rentedSpec?.protectionBonus ?? 0;
   const homeBonus =
     official === 'mp_residence'
       ? Math.max(45, tierBase) + (state.personalSecurityTier > 0 ? 15 : 0)
       : official === 'gov_house'
       ? Math.max(22, tierBase) + 6
-      : tierBase + (primaryOwned?.protectionBonus ?? rentedSpec?.protectionBonus ?? 0);
+      : tierBase + privateHomeProt;
 
   return Math.min(99, homeBonus + suvBonus);
 }
@@ -393,7 +424,7 @@ export function getHousingBillingSummary(state: GameState): {
 } {
   const official = getActiveOfficialResidence(state);
   const ownedIds = getOwnedHousingIds(state);
-  const ownsHome = ownedIds.length > 0;
+  const ownsHome = hasOwnedPrivateHome(state);
 
   // Actively renting only when not in prison, no official residence, no owned home, and renting flag on
   const activelyRenting =
@@ -407,23 +438,28 @@ export function getHousingBillingSummary(state: GameState): {
     ? state.annualRentCost ?? rentedSpec?.rentAnnual ?? ANNUAL_HOUSE_RENT
     : 0;
 
-  // Property upkeep for owned houses (legacy asset_townhouse/asset_estate excluded in general assetUpkeep loop if mapped here)
-  const propertyUpkeep = ownedIds.reduce((sum, id) => {
+  const showroomBilling = getShowroomBillingSummary(state);
+
+  // Property upkeep for owned houses & Showroom vehicles/estates
+  const catalogUpkeep = ownedIds.reduce((sum, id) => {
     const spec = getHousingSpec(id);
     return sum + (spec ? spec.annualUpkeep : 0);
   }, 0);
+  const propertyUpkeep =
+    catalogUpkeep + showroomBilling.estateUpkeepAnnual + showroomBilling.vehicleUpkeepAnnual;
 
   // Rental income from privately owned houses while living in Official Residence (or spare houses)
   const primaryOwned = getPrimaryOwnedHousingSpec(state);
   const rentedOutIds = (state.rentedOutHousingIds ?? []).filter((id) =>
     ownedIds.includes(id)
   );
-  const rentalIncome = rentedOutIds.reduce((sum, id) => {
+  const catalogRentalIncome = rentedOutIds.reduce((sum, id) => {
     // Only earn rent if living in Official Residence OR it's a secondary house not currently occupied
     if (official === 'none' && primaryOwned?.id === id) return sum;
     const spec = getHousingSpec(id);
     return sum + (spec ? getPrivateHomeRentalIncome(spec) : 0);
   }, 0);
+  const rentalIncome = catalogRentalIncome + showroomBilling.estateRentalIncomeAnnual;
 
   // State House has 100% free security; Family Yard charges P0 security upkeep
   const secSpec = SECURITY_TIER_SPECS[state.personalSecurityTier];

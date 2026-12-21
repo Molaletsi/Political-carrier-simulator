@@ -20,6 +20,7 @@ import {
   evaluateCongressRoleOdds,
   evaluatePartyMembershipChance,
   formatMoney,
+  formatPlayerDisplayName,
   fundDistrictFromPartyTreasury,
   getActiveContestStandings,
   getActiveContestedOffice,
@@ -35,6 +36,7 @@ import {
   getPrimaryWindowStatus,
   isDefendingIncumbentSeat,
   isPartyMember,
+  isPlaceholderVpName,
   isPlayerLeaderOfOpposition,
   isPlayerPartyTreasurer,
   launchPartyRolePrimary,
@@ -75,6 +77,7 @@ import {
 import { getPartyColorHex } from '../game/engine';
 import { PartyEmblemIcon } from './GameArtwork';
 import { CharacterAvatar } from './CharacterAvatar';
+import { inferNpcGender } from '../game/avatarTraits';
 
 interface PartyHQPanelProps {
   state: GameState;
@@ -121,9 +124,14 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
   const pendingRequests = state.treasuryRequests.filter(
     (r) => r.status === 'pending'
   );
-  const swapCandidates = state.personnel
-    .filter((p) => p.alive && !p.retired)
-    .slice(0, 6);
+  const partyMembers = state.personnel.filter(
+    (p) => p.alive && !p.retired && p.partyId === state.playerPartyId
+  );
+  const swapCandidates = partyMembers.slice(0, 6);
+  const vpSlot = structure.find((s) => s.role === 'vice_president');
+  const rulingVpMissing =
+    state.route === 'ruling' &&
+    (!vpSlot || (!vpSlot.isPlayer && isPlaceholderVpName(vpSlot.holderName)));
 
   const togglePromise = (pid: ManifestoPromiseId) => {
     if (!canSetManifesto) return;
@@ -1360,6 +1368,40 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
           <p className="text-[9.5px] text-slate-500">
             All 10 positions require an Elective Congress Primary. Hold at least <strong>Additional Member</strong> to contest Parliament. Losing a challenge for Chairman, Vice President, or Party President slashes Loyalty by -25% to -45%!
           </p>
+          {state.isPartyLeader && rulingVpMissing && (
+            <div
+              data-testid="appoint-ruling-vp-banner"
+              className="rounded-xl border-2 border-[#FACC15] bg-amber-50 p-2.5 space-y-1.5"
+            >
+              <div className="text-[10.5px] font-extrabold text-[#92400E]">
+                National Vice President Vacant — Appoint a {pShort} Member
+              </div>
+              <p className="text-[9.5px] text-slate-700">
+                By constitutional rule, the Vice President of Botswana must be the Ruling Party&apos;s Vice President (party members only).
+              </p>
+              {partyMembers.length > 0 ? (
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {partyMembers.slice(0, 5).map((npc) => (
+                    <button
+                      key={npc.id}
+                      type="button"
+                      onClick={() =>
+                        onUpdateState(appointNpcToPartyRole(state, 'vice_president', npc.id))
+                      }
+                      className="btn-civic rounded-lg border border-[#15803D] bg-white px-2 py-1 text-[9.5px] font-extrabold text-[#15803D] hover:bg-emerald-50"
+                    >
+                      Appoint {npc.name}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[9.5px] font-bold text-rose-700">
+                  No active {pShort} members available in roster to appoint right now.
+                </p>
+              )}
+            </div>
+          )}
+
           {roleNotice && (
             <div
               data-testid="party-role-alert"
@@ -1400,6 +1442,13 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
                     <div className="flex items-start gap-2 min-w-0">
                       <CharacterAvatar
                         seed={slot.isPlayer ? state.playerName : slot.npcId || slot.holderName}
+                        gender={
+                          slot.isPlayer
+                            ? state.playerGender
+                            : state.people?.find((p) => p.id === slot.npcId)?.gender ??
+                              state.politicians?.find((p) => p.id === slot.npcId)?.gender ??
+                              inferNpcGender(slot.holderName, 'politician')
+                        }
                         role={slot.isPlayer && state.office === 6 ? 'president' : 'politician'}
                         mood={slot.loyalty < 45 ? 'angry' : slot.isPlayer ? 'neutral' : 'stern'}
                         partyColor={getPartyColorHex(state.playerPartyId, state.customParty)}
@@ -1417,6 +1466,11 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
                         <span className="text-[11px] font-extrabold text-[#1E293B]">
                           {slot.title}
                         </span>
+                        {slot.role === 'vice_president' && state.route === 'ruling' && (
+                          <span className="rounded bg-[#FACC15] px-1.5 py-0 text-[8.5px] font-extrabold text-[#1E293B] uppercase">
+                            National VP
+                          </span>
+                        )}
                         {slot.isPlayer && (
                           <span className="rounded bg-[#15803D] px-1.5 py-0 text-[8.5px] font-extrabold text-white uppercase">
                             You
@@ -1431,7 +1485,7 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
                         )}
                       </div>
                       <div className="text-[10.5px] font-bold text-[#15803D]">
-                        {slot.holderName}
+                        {slot.isPlayer ? formatPlayerDisplayName(state) : slot.holderName}
                       </div>
                       <div className="text-[9px] text-slate-500">{slot.description}</div>
                       {req && !slot.isPlayer && (
@@ -1507,19 +1561,25 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
 
                   {selectedRoleForSwap === slot.role && (
                     <div className="flex flex-wrap gap-1 pt-1">
-                      {swapCandidates.map((npc) => (
-                        <button
-                          key={npc.id}
-                          type="button"
-                          onClick={() => {
-                            onUpdateState(appointNpcToPartyRole(state, slot.role, npc.id));
-                            setSelectedRoleForSwap(null);
-                          }}
-                          className="rounded-md border border-[#15803D] bg-white px-2 py-0.5 text-[9px] font-extrabold text-[#15803D] hover:bg-emerald-50"
-                        >
-                          {npc.name}
-                        </button>
-                      ))}
+                      {swapCandidates.length > 0 ? (
+                        swapCandidates.map((npc) => (
+                          <button
+                            key={npc.id}
+                            type="button"
+                            onClick={() => {
+                              onUpdateState(appointNpcToPartyRole(state, slot.role, npc.id));
+                              setSelectedRoleForSwap(null);
+                            }}
+                            className="rounded-md border border-[#15803D] bg-white px-2 py-0.5 text-[9px] font-extrabold text-[#15803D] hover:bg-emerald-50"
+                          >
+                            {npc.name}
+                          </button>
+                        ))
+                      ) : (
+                        <span className="text-[9px] font-semibold text-slate-500">
+                          No eligible {pShort} members found.
+                        </span>
+                      )}
                     </div>
                   )}
                 </div>

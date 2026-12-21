@@ -2,8 +2,10 @@ import React from 'react';
 import { OFFICES } from '../game/constants';
 import {
   formatMoney,
+  formatPlayerDisplayName,
   getPartyShort,
   isPlayerLeaderOfParty,
+  isPlayerVicePresident,
   resolvePlayerOfficeTitle,
 } from '../game/engine';
 import type { GameState } from '../types/game';
@@ -63,6 +65,7 @@ export const HeaderHUD: React.FC<HeaderHUDProps> = ({ state, onOpenSaveMenu }) =
           <div className="relative shrink-0">
             <CharacterPortrait
               seed={state.playerName}
+              gender={state.playerGender}
               office={state.office}
               route={state.route}
               age={state.age}
@@ -92,11 +95,19 @@ export const HeaderHUD: React.FC<HeaderHUDProps> = ({ state, onOpenSaveMenu }) =
                 {state.country.flag}
               </span>
               <h1 className="truncate text-sm font-extrabold text-white leading-tight">
-                {state.playerName}
+                {formatPlayerDisplayName(state)}
               </h1>
               {isPlayerLeaderOfParty(state, state.playerPartyId) && (
                 <span className="shrink-0 rounded bg-[#FACC15] px-1 py-0 text-[9px] font-extrabold text-[#1E293B] uppercase">
                   Leader
+                </span>
+              )}
+              {isPlayerVicePresident(state) && (
+                <span
+                  data-testid="hud-vp-badge"
+                  className="shrink-0 rounded bg-[#FACC15] px-1 py-0 text-[9px] font-extrabold text-[#1E293B] uppercase"
+                >
+                  VP
                 </span>
               )}
             </div>

@@ -18,6 +18,7 @@ import {
   createProtestCrisis,
   evaluateCabinetLobby,
   formatMoney,
+  formatPlayerDisplayName,
   getDraftTeamCost,
   getDutiesForOffice,
   getGeneralElectionNominationFee,
@@ -33,6 +34,7 @@ import {
   lobbyForCabinetMinistry,
   performDisOperation,
   resolvePlayerOfficeTitle,
+  startDialogueSession,
 } from '../game/engine';
 import type { SecurityActionId } from './StateTab';
 import type {
@@ -55,6 +57,7 @@ import {
   GraduationCap,
   Handshake,
   Lock,
+  MessageCircle,
   Radar,
   Shield,
   ShieldAlert,
@@ -66,7 +69,9 @@ import {
 } from 'lucide-react';
 import { ActionArtworkIcon, OfficeRankBadge, PartyEmblemIcon } from './GameArtwork';
 import { CharacterAvatar } from './CharacterAvatar';
+import { inferNpcGender } from '../game/avatarTraits';
 import { PartyHQPanel } from './PartyHQPanel';
+import { MilestonesLegacyPanel } from './MilestonesLegacyPanel';
 
 interface PoliticsTabProps {
   state: GameState;
@@ -695,7 +700,7 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
                               : 'Party Appointment'
                             : officeId === 5
                             ? state.route === 'ruling'
-                              ? 'Party VP + Gen Win'
+                              ? 'Ruling Party VP Rule'
                               : state.office >= 3 && isPlayerLeaderOfOpposition(state)
                               ? 'Majority Opp Leader'
                               : 'Party / Opp Role'
@@ -731,7 +736,7 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
                     )}
                     {officeId === 5 && officeId > state.office && (
                       <p className="mt-1.5 text-[10px] font-semibold text-slate-600">
-                        Party-derived — win the General Election while holding Party Vice President, or hold an MP seat as Leader of the largest opposition party.
+                        Party-derived — the Ruling Party&apos;s Vice President unconditionally becomes Vice President of Botswana, or lead the largest opposition party in Parliament.
                       </p>
                     )}
                     {officeId === 6 && officeId > state.office && (
@@ -793,14 +798,34 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
                   {appointedRoster.slice(0, 5).map((npc) => (
                     <div
                       key={npc.id}
-                      className="flex items-center justify-between rounded-lg border border-slate-200 bg-[#FAFAF9] px-2.5 py-1.5 text-[11px]"
+                      className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-[#FAFAF9] px-2.5 py-1.5 text-[11px]"
                     >
                       <span className="font-bold text-[#1E293B] truncate">
                         {npc.name}
                       </span>
-                      <span className="shrink-0 font-semibold text-[#15803D]">
-                        {PORTFOLIO_LABELS[npc.portfolio]} ({npc.loyalty}%)
-                      </span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <span className="font-semibold text-[#15803D]">
+                          {PORTFOLIO_LABELS[npc.portfolio]} ({npc.loyalty}%)
+                        </span>
+                        <button
+                          type="button"
+                          data-testid={`parliament-talk-btn-${npc.id}`}
+                          disabled={state.inPrisonYears > 0}
+                          onClick={() => {
+                            const res = startDialogueSession(state, {
+                              channel: 'in_person',
+                              goal: 'political_support',
+                              targetId: npc.id,
+                              targetKind: 'politician',
+                            });
+                            if (res.ok) onUpdateState(res.state);
+                          }}
+                          className="btn-civic inline-flex items-center gap-0.5 rounded-md border border-[#15803D] bg-[#15803D] px-1.5 py-0.5 text-[9.5px] font-extrabold text-white hover:bg-[#166534] disabled:opacity-40"
+                        >
+                          <MessageCircle className="h-2.5 w-2.5" />
+                          <span>Talk</span>
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -846,14 +871,34 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
                       <div className="truncate font-bold text-[#1E293B]">{npc.name}</div>
                       <div className="text-[9px] text-slate-500">{npc.role} · {npc.partyId} · Loy {npc.loyalty}%</div>
                     </div>
-                    <button
-                      type="button"
-                      disabled={!canManageParty || state.actionPoints <= 0 || state.bankBalance < draftCost}
-                      onClick={() => onDraftTeamMember(npc.id)}
-                      className="btn-civic shrink-0 rounded-lg border border-[#15803D] bg-emerald-50 px-2 py-1 text-[10px] font-extrabold text-[#15803D] hover:bg-emerald-100 disabled:opacity-40"
-                    >
-                      Draft
-                    </button>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        data-testid={`draft-talk-btn-${npc.id}`}
+                        disabled={state.inPrisonYears > 0}
+                        onClick={() => {
+                          const res = startDialogueSession(state, {
+                            channel: 'in_person',
+                            goal: 'political_support',
+                            targetId: npc.id,
+                            targetKind: 'politician',
+                          });
+                          if (res.ok) onUpdateState(res.state);
+                        }}
+                        className="btn-civic inline-flex items-center gap-0.5 rounded-lg border border-slate-300 bg-white px-2 py-1 text-[10px] font-extrabold text-[#1E293B] hover:border-[#15803D] disabled:opacity-40"
+                      >
+                        <MessageCircle className="h-3 w-3" />
+                        <span>Talk</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!canManageParty || state.actionPoints <= 0 || state.bankBalance < draftCost}
+                        onClick={() => onDraftTeamMember(npc.id)}
+                        className="btn-civic shrink-0 rounded-lg border border-[#15803D] bg-emerald-50 px-2 py-1 text-[10px] font-extrabold text-[#15803D] hover:bg-emerald-100 disabled:opacity-40"
+                      >
+                        Draft
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -955,12 +1000,22 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
             {(() => {
               const leadership = getParliamentLeadershipInfo(state);
               const presIsPlayer = leadership.presidentName === state.playerName;
+              const vpIsPlayer =
+                leadership.hasNamedVicePresident &&
+                leadership.vicePresidentName === state.playerName;
               const oppIsPlayer = leadership.leaderOfOppositionName === state.playerName;
               return (
                 <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                   <div className="flex items-center gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/75 px-2.5 py-2 text-[10.5px]">
                     <CharacterAvatar
                       seed={leadership.presidentName}
+                      gender={
+                        presIsPlayer
+                          ? state.playerGender
+                          : state.politicians?.find((p) => p.name === leadership.presidentName)?.gender ??
+                            state.people?.find((p) => p.name === leadership.presidentName)?.gender ??
+                            inferNpcGender(leadership.presidentName, 'president')
+                      }
                       role="president"
                       office={6}
                       mood={presIsPlayer && state.stats.approval >= 60 ? 'happy' : 'stern'}
@@ -975,11 +1030,47 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
                         {getPartyShort(leadership.rulingPartyId, state.customParty)} ({leadership.rulingSeats} seats)
                       </div>
                       <div className="text-slate-600 truncate">
-                        Pres: <strong>{leadership.presidentName}</strong>
+                        Pres:{' '}
+                        <strong>
+                          {presIsPlayer ? formatPlayerDisplayName(state) : leadership.presidentName}
+                        </strong>
                         {presIsPlayer && (
                           <span className="ml-1 rounded bg-[#FACC15] px-1 py-0 text-[9px] font-extrabold text-[#1E293B]">
                             You
                           </span>
+                        )}
+                      </div>
+                      <div
+                        data-testid="parliament-vp-row"
+                        className="text-slate-600 truncate"
+                      >
+                        VP:{' '}
+                        {leadership.hasNamedVicePresident && leadership.vicePresidentName ? (
+                          <>
+                            <strong>
+                              {vpIsPlayer
+                                ? formatPlayerDisplayName(state)
+                                : leadership.vicePresidentName}
+                            </strong>
+                            {vpIsPlayer && (
+                              <span className="ml-1 rounded bg-[#FACC15] px-1 py-0 text-[9px] font-extrabold text-[#1E293B]">
+                                You
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <span className="italic text-amber-800">Vacant</span>
+                            {state.isPartyLeader && state.route === 'ruling' && (
+                              <button
+                                type="button"
+                                onClick={() => setSubTab('party_hq')}
+                                className="ml-1 rounded bg-[#FACC15] px-1.5 py-0 text-[8.5px] font-extrabold text-[#1E293B] hover:brightness-105"
+                              >
+                                Appoint in Party HQ
+                              </button>
+                            )}
+                          </>
                         )}
                       </div>
                     </div>
@@ -987,6 +1078,13 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
                   <div className="flex items-center gap-2.5 rounded-xl border border-blue-200 bg-blue-50/75 px-2.5 py-2 text-[10.5px]">
                     <CharacterAvatar
                       seed={leadership.leaderOfOppositionName}
+                      gender={
+                        oppIsPlayer
+                          ? state.playerGender
+                          : state.politicians?.find((p) => p.name === leadership.leaderOfOppositionName)?.gender ??
+                            state.people?.find((p) => p.name === leadership.leaderOfOppositionName)?.gender ??
+                            inferNpcGender(leadership.leaderOfOppositionName, 'rival')
+                      }
                       role={oppIsPlayer ? 'politician' : 'rival'}
                       mood="stern"
                       partyColor={getPartyColorHex(leadership.officialOppositionPartyId, state.customParty)}
@@ -1000,13 +1098,20 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
                         {getPartyShort(leadership.officialOppositionPartyId, state.customParty)} ({leadership.officialOppositionSeats} seats)
                       </div>
                       <div className="text-slate-600 truncate">
-                        Leader: <strong>{leadership.leaderOfOppositionName}</strong>
+                        Leader:{' '}
+                        <strong>
+                          {oppIsPlayer
+                            ? formatPlayerDisplayName(state)
+                            : leadership.leaderOfOppositionName}
+                        </strong>
                       </div>
                     </div>
                   </div>
                 </div>
               );
             })()}
+
+            <MilestonesLegacyPanel state={state} />
 
             <div className="rounded-xl border border-slate-200 bg-[#FAFAF9] px-2.5 py-1.5 text-[10.5px] font-bold text-slate-700">
               Tax Tier: <span className="uppercase">{m.taxRate}</span> · Min Wage: ${m.minimumWage}/mo ·{' '}

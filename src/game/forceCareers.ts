@@ -1,4 +1,6 @@
 import type {
+  AcademyExamAnswerRecord,
+  ActiveForceCourseTraining,
   CivilianJobState,
   ForceBadgeId,
   ForceBranch,
@@ -14,6 +16,8 @@ import type {
   PhoneContact,
   SocialNpc,
 } from '../types/game';
+import { createAcademyExamState, pickNonRepeatingWashoutLine } from './academyExams';
+import { publishChronicleArticle } from './chronicleSystem';
 import { logBankTransaction } from './loanUnderwriting';
 
 export type ForceRng = () => number;
@@ -29,15 +33,17 @@ export interface ForceRankSpec {
   perkSummary: string;
 }
 
+export const FORCE_OPS_CAP_PER_HALF = 4;
+
 export const POLICE_RANKS: ForceRankSpec[] = [
   {
     index: 0,
     title: 'Special Constable',
     shortCode: 'S/Cst',
     track: 'non_commissioned',
-    salary: 34000,
-    minYearsInRank: 1,
-    minDiscipline: 45,
+    salary: 26400, // P2,200/mo
+    minYearsInRank: 2,
+    minDiscipline: 78,
     perkSummary: 'Foot patrol, Stop & Search, and citizen arrest powers.',
   },
   {
@@ -45,9 +51,9 @@ export const POLICE_RANKS: ForceRankSpec[] = [
     title: 'Constable',
     shortCode: 'Cst',
     track: 'non_commissioned',
-    salary: 44000,
-    minYearsInRank: 1,
-    minDiscipline: 50,
+    salary: 31200, // P2,600/mo
+    minYearsInRank: 2,
+    minDiscipline: 78,
     perkSummary: 'Station charge office & community beat authority.',
   },
   {
@@ -55,9 +61,9 @@ export const POLICE_RANKS: ForceRankSpec[] = [
     title: 'Senior Constable',
     shortCode: 'Snr Cst',
     track: 'non_commissioned',
-    salary: 56000,
+    salary: 37200, // P3,100/mo
     minYearsInRank: 2,
-    minDiscipline: 54,
+    minDiscipline: 80,
     perkSummary: 'Shift supervision & highway checkpoint leadership.',
   },
   {
@@ -65,9 +71,9 @@ export const POLICE_RANKS: ForceRankSpec[] = [
     title: 'Sergeant',
     shortCode: 'Sgt',
     track: 'non_commissioned',
-    salary: 72000,
+    salary: 43200, // P3,600/mo
     minYearsInRank: 2,
-    minDiscipline: 58,
+    minDiscipline: 82,
     perkSummary: 'Desk sergeant overseeing ward policing dockets.',
   },
   {
@@ -75,9 +81,9 @@ export const POLICE_RANKS: ForceRankSpec[] = [
     title: 'Sub-Inspector',
     shortCode: 'Sub-Insp',
     track: 'non_commissioned',
-    salary: 92000,
-    minYearsInRank: 2,
-    minDiscipline: 62,
+    salary: 51600, // P4,300/mo
+    minYearsInRank: 3,
+    minDiscipline: 84,
     perkSummary: 'Senior NCO bridge to commissioned station command.',
   },
   {
@@ -85,9 +91,9 @@ export const POLICE_RANKS: ForceRankSpec[] = [
     title: 'Inspector',
     shortCode: 'Insp',
     track: 'commissioned',
-    salary: 124000,
-    minYearsInRank: 2,
-    minDiscipline: 65,
+    salary: 66000, // P5,500/mo
+    minYearsInRank: 3,
+    minDiscipline: 86,
     perkSummary: 'Commissioned Officer entry for University Degree holders.',
   },
   {
@@ -95,9 +101,9 @@ export const POLICE_RANKS: ForceRankSpec[] = [
     title: 'Chief Inspector',
     shortCode: 'Ch Insp',
     track: 'commissioned',
-    salary: 152000,
-    minYearsInRank: 2,
-    minDiscipline: 68,
+    salary: 81600, // P6,800/mo
+    minYearsInRank: 3,
+    minDiscipline: 87,
     perkSummary: 'Station Commander directing district CID detectives.',
   },
   {
@@ -105,9 +111,9 @@ export const POLICE_RANKS: ForceRankSpec[] = [
     title: 'Assistant Superintendent',
     shortCode: 'ASP',
     track: 'commissioned',
-    salary: 186000,
-    minYearsInRank: 2,
-    minDiscipline: 72,
+    salary: 102000, // P8,500/mo
+    minYearsInRank: 4,
+    minDiscipline: 89,
     perkSummary: 'Divisional operations & public order command.',
   },
   {
@@ -115,9 +121,9 @@ export const POLICE_RANKS: ForceRankSpec[] = [
     title: 'Superintendent',
     shortCode: 'Supt',
     track: 'commissioned',
-    salary: 228000,
-    minYearsInRank: 2,
-    minDiscipline: 75,
+    salary: 117600, // P9,800/mo
+    minYearsInRank: 4,
+    minDiscipline: 90,
     perkSummary: 'District Police Chief overseeing regional units.',
   },
   {
@@ -125,9 +131,9 @@ export const POLICE_RANKS: ForceRankSpec[] = [
     title: 'Senior Superintendent',
     shortCode: 'Snr Supt',
     track: 'commissioned',
-    salary: 278000,
-    minYearsInRank: 2,
-    minDiscipline: 78,
+    salary: 134400, // P11,200/mo
+    minYearsInRank: 4,
+    minDiscipline: 91,
     perkSummary: 'National Branch Head (CID / Traffic / Cyber).',
   },
   {
@@ -135,9 +141,9 @@ export const POLICE_RANKS: ForceRankSpec[] = [
     title: 'Assistant Commissioner',
     shortCode: 'ACP',
     track: 'commissioned',
-    salary: 340000,
-    minYearsInRank: 2,
-    minDiscipline: 82,
+    salary: 150000, // P12,500/mo
+    minYearsInRank: 4,
+    minDiscipline: 92,
     perkSummary: 'Regional Police Directorate & high-profile probes.',
   },
   {
@@ -145,9 +151,9 @@ export const POLICE_RANKS: ForceRankSpec[] = [
     title: 'Deputy Commissioner',
     shortCode: 'DCP',
     track: 'commissioned',
-    salary: 415000,
-    minYearsInRank: 2,
-    minDiscipline: 85,
+    salary: 192000, // P16,000/mo
+    minYearsInRank: 5,
+    minDiscipline: 94,
     perkSummary: 'Second-in-Command of Botswana Police Service.',
   },
   {
@@ -155,9 +161,9 @@ export const POLICE_RANKS: ForceRankSpec[] = [
     title: 'Police Commissioner',
     shortCode: 'Comm.',
     track: 'commissioned',
-    salary: 520000,
+    salary: 264000, // P22,000/mo
     minYearsInRank: 0,
-    minDiscipline: 88,
+    minDiscipline: 95,
     perkSummary: 'Top Police Rank — national law enforcement authority & massive political clout.',
   },
 ];
@@ -168,9 +174,9 @@ export const MILITARY_RANKS: ForceRankSpec[] = [
     title: 'Private',
     shortCode: 'Pte',
     track: 'non_commissioned',
-    salary: 32000,
-    minYearsInRank: 1,
-    minDiscipline: 45,
+    salary: 26400, // P2,200/mo
+    minYearsInRank: 2,
+    minDiscipline: 78,
     perkSummary: 'Enlisted infantry soldier — border patrols & base duties.',
   },
   {
@@ -178,9 +184,9 @@ export const MILITARY_RANKS: ForceRankSpec[] = [
     title: 'Lance Corporal',
     shortCode: 'L/Cpl',
     track: 'non_commissioned',
-    salary: 40000,
-    minYearsInRank: 1,
-    minDiscipline: 50,
+    salary: 31200, // P2,600/mo
+    minYearsInRank: 2,
+    minDiscipline: 78,
     perkSummary: 'Fireteam deputy in anti-poaching deployments.',
   },
   {
@@ -188,9 +194,9 @@ export const MILITARY_RANKS: ForceRankSpec[] = [
     title: 'Corporal',
     shortCode: 'Cpl',
     track: 'non_commissioned',
-    salary: 50000,
-    minYearsInRank: 1,
-    minDiscipline: 54,
+    salary: 37200, // P3,100/mo
+    minYearsInRank: 2,
+    minDiscipline: 80,
     perkSummary: 'Section leader — unlocks SADC Peacekeeping deployments.',
   },
   {
@@ -198,9 +204,9 @@ export const MILITARY_RANKS: ForceRankSpec[] = [
     title: 'Sergeant',
     shortCode: 'Sgt',
     track: 'non_commissioned',
-    salary: 64000,
+    salary: 43200, // P3,600/mo
     minYearsInRank: 2,
-    minDiscipline: 58,
+    minDiscipline: 82,
     perkSummary: 'Platoon Sergeant overseeing barracks discipline & readiness.',
   },
   {
@@ -208,9 +214,9 @@ export const MILITARY_RANKS: ForceRankSpec[] = [
     title: 'Staff Sergeant',
     shortCode: 'S/Sgt',
     track: 'non_commissioned',
-    salary: 78000,
-    minYearsInRank: 2,
-    minDiscipline: 62,
+    salary: 49200, // P4,100/mo
+    minYearsInRank: 3,
+    minDiscipline: 84,
     perkSummary: 'Company quartermaster & field logistics.',
   },
   {
@@ -218,9 +224,9 @@ export const MILITARY_RANKS: ForceRankSpec[] = [
     title: 'Warrant Officer Class II',
     shortCode: 'WO2',
     track: 'non_commissioned',
-    salary: 94000,
-    minYearsInRank: 2,
-    minDiscipline: 65,
+    salary: 54000, // P4,500/mo
+    minYearsInRank: 3,
+    minDiscipline: 85,
     perkSummary: 'Company Sergeant Major — senior enlisted mentor.',
   },
   {
@@ -228,9 +234,9 @@ export const MILITARY_RANKS: ForceRankSpec[] = [
     title: 'Warrant Officer Class I',
     shortCode: 'WO1',
     track: 'non_commissioned',
-    salary: 112000,
-    minYearsInRank: 2,
-    minDiscipline: 68,
+    salary: 58800, // P4,900/mo
+    minYearsInRank: 3,
+    minDiscipline: 86,
     perkSummary: 'Regimental Sergeant Major — highest NCO billet.',
   },
   {
@@ -238,9 +244,9 @@ export const MILITARY_RANKS: ForceRankSpec[] = [
     title: 'Second Lieutenant',
     shortCode: '2Lt',
     track: 'commissioned',
-    salary: 138000,
-    minYearsInRank: 1,
-    minDiscipline: 66,
+    salary: 66000, // P5,500/mo
+    minYearsInRank: 3,
+    minDiscipline: 86,
     perkSummary: 'Commissioned Officer entry for Degree holders — unlocks Tactical Exercises.',
   },
   {
@@ -248,9 +254,9 @@ export const MILITARY_RANKS: ForceRankSpec[] = [
     title: 'Lieutenant',
     shortCode: 'Lt',
     track: 'commissioned',
-    salary: 162000,
-    minYearsInRank: 2,
-    minDiscipline: 70,
+    salary: 75600, // P6,300/mo
+    minYearsInRank: 3,
+    minDiscipline: 87,
     perkSummary: 'Platoon Commander leading border & mechanized columns.',
   },
   {
@@ -258,9 +264,9 @@ export const MILITARY_RANKS: ForceRankSpec[] = [
     title: 'Captain',
     shortCode: 'Capt',
     track: 'commissioned',
-    salary: 195000,
-    minYearsInRank: 2,
-    minDiscipline: 72,
+    salary: 86400, // P7,200/mo
+    minYearsInRank: 4,
+    minDiscipline: 88,
     perkSummary: 'Company Commander & staff operations planner.',
   },
   {
@@ -268,9 +274,9 @@ export const MILITARY_RANKS: ForceRankSpec[] = [
     title: 'Major',
     shortCode: 'Maj',
     track: 'commissioned',
-    salary: 235000,
-    minYearsInRank: 2,
-    minDiscipline: 75,
+    salary: 102000, // P8,500/mo
+    minYearsInRank: 4,
+    minDiscipline: 90,
     perkSummary: 'Field-grade Battalion executive officer.',
   },
   {
@@ -278,9 +284,9 @@ export const MILITARY_RANKS: ForceRankSpec[] = [
     title: 'Lieutenant Colonel',
     shortCode: 'Lt Col',
     track: 'commissioned',
-    salary: 282000,
-    minYearsInRank: 2,
-    minDiscipline: 78,
+    salary: 122400, // P10,200/mo
+    minYearsInRank: 4,
+    minDiscipline: 91,
     perkSummary: 'Battalion Commander overseeing regional brigades.',
   },
   {
@@ -288,9 +294,9 @@ export const MILITARY_RANKS: ForceRankSpec[] = [
     title: 'Colonel',
     shortCode: 'Col',
     track: 'commissioned',
-    salary: 335000,
-    minYearsInRank: 2,
-    minDiscipline: 80,
+    salary: 150000, // P12,500/mo
+    minYearsInRank: 4,
+    minDiscipline: 92,
     perkSummary: 'Senior Regiment & Air Arm Staff Director.',
   },
   {
@@ -298,9 +304,9 @@ export const MILITARY_RANKS: ForceRankSpec[] = [
     title: 'Brigadier',
     shortCode: 'Brig',
     track: 'commissioned',
-    salary: 395000,
-    minYearsInRank: 2,
-    minDiscipline: 82,
+    salary: 180000, // P15,000/mo
+    minYearsInRank: 4,
+    minDiscipline: 93,
     perkSummary: 'General Staff — unlocks Defence Budget Review & National Security Briefing.',
   },
   {
@@ -308,9 +314,9 @@ export const MILITARY_RANKS: ForceRankSpec[] = [
     title: 'Major General',
     shortCode: 'Maj Gen',
     track: 'commissioned',
-    salary: 465000,
-    minYearsInRank: 2,
-    minDiscipline: 85,
+    salary: 206400, // P17,200/mo
+    minYearsInRank: 5,
+    minDiscipline: 94,
     perkSummary: 'Division Commander advising Cabinet on strategic defence.',
   },
   {
@@ -318,9 +324,9 @@ export const MILITARY_RANKS: ForceRankSpec[] = [
     title: 'Lieutenant General',
     shortCode: 'Lt Gen',
     track: 'commissioned',
-    salary: 545000,
-    minYearsInRank: 2,
-    minDiscipline: 88,
+    salary: 234000, // P19,500/mo
+    minYearsInRank: 5,
+    minDiscipline: 94,
     perkSummary: 'Deputy Commander of the Botswana Defence Force.',
   },
   {
@@ -328,9 +334,9 @@ export const MILITARY_RANKS: ForceRankSpec[] = [
     title: 'Defence Force Commander',
     shortCode: 'Cmdr.',
     track: 'commissioned',
-    salary: 650000,
+    salary: 264000, // P22,000/mo
     minYearsInRank: 0,
-    minDiscipline: 90,
+    minDiscipline: 95,
     perkSummary: 'Top Military Rank — supreme BDF command & immense State House prestige.',
   },
 ];
@@ -551,11 +557,16 @@ export interface ForceSpecialistCourseSpec {
   cost: number;
   apCost: number;
   stressCost: number;
+  durationHalves: number;
+  monthlyStressDrain: number;
   minRankIndex: number;
   minRankLabel: string;
   minSmarts: number;
   minDiscipline: number;
   minReadiness: number;
+  minOpsRequired: number;
+  cooldownYearsOnFail: number;
+  examRequiredCorrect: number;
   basePassRate: number;
   annualPayBonus: number;
   boardScoreBonus: number;
@@ -571,96 +582,121 @@ export const FORCE_SPECIALIST_COURSES: ForceSpecialistCourseSpec[] = [
     branch: 'military',
     title: 'Military Pilot Course',
     badgeId: 'pilot_wings',
-    cost: 8500,
-    apCost: 1,
-    stressCost: 12,
-    minRankIndex: 0,
-    minRankLabel: 'All Ranks (Private+)',
-    minSmarts: 55,
-    minDiscipline: 60,
-    minReadiness: 55,
-    basePassRate: 0.78,
+    cost: 28000,
+    apCost: 2,
+    stressCost: 18,
+    durationHalves: 3,
+    monthlyStressDrain: 8,
+    minRankIndex: 2,
+    minRankLabel: 'Corporal+ (Rank 3+)',
+    minSmarts: 68,
+    minDiscipline: 76,
+    minReadiness: 72,
+    minOpsRequired: 3,
+    cooldownYearsOnFail: 2,
+    examRequiredCorrect: 3,
+    basePassRate: 0.65,
     annualPayBonus: 18000,
     boardScoreBonus: 8,
     perkSummary: 'Pilot Wings · +P18,000/yr Flight Pay · Air Support Sorties',
-    description: 'Train at Thebephatshwa Air Base to earn gold Pilot Wings, flight pay, and Air Arm sorties.',
+    description: '18-month Thebephatshwa Air Base syllabus + 3-scenario Flight Board exam. Requires clean record and prior field ops.',
   },
   {
     id: 'mil_paratrooper',
     branch: 'military',
     title: 'Paratrooper / Airborne Course',
     badgeId: 'jump_wings',
-    cost: 3500,
+    cost: 9500,
     apCost: 1,
-    stressCost: 14,
-    minRankIndex: 0,
-    minRankLabel: 'All Ranks (Private+)',
-    minSmarts: 40,
-    minDiscipline: 58,
-    minReadiness: 58,
-    basePassRate: 0.84,
+    stressCost: 16,
+    durationHalves: 2,
+    monthlyStressDrain: 7,
+    minRankIndex: 1,
+    minRankLabel: 'Lance Corporal+ (Rank 2+)',
+    minSmarts: 50,
+    minDiscipline: 68,
+    minReadiness: 68,
+    minOpsRequired: 2,
+    cooldownYearsOnFail: 1,
+    examRequiredCorrect: 2,
+    basePassRate: 0.78,
     annualPayBonus: 4500,
     boardScoreBonus: 6,
     perkSummary: 'Jump Wings · +10 Readiness · +5 Discipline · +P4,500/yr',
-    description: 'Complete static-line airborne jumps to earn silver Jump Wings and boost combat readiness.',
+    description: '12-month static-line airborne qualification + Jump Master safety exam.',
   },
   {
     id: 'mil_commando',
     branch: 'military',
     title: 'Special Forces / Commando Selection',
     badgeId: 'commando_beret',
-    cost: 6000,
-    apCost: 1,
-    stressCost: 18,
-    minRankIndex: 2,
-    minRankLabel: 'Corporal+ (Rank 3+)',
-    minSmarts: 50,
-    minDiscipline: 68,
-    minReadiness: 68,
-    basePassRate: 0.62,
+    cost: 22000,
+    apCost: 2,
+    stressCost: 24,
+    durationHalves: 3,
+    monthlyStressDrain: 10,
+    minRankIndex: 3,
+    minRankLabel: 'Sergeant+ (Rank 4+)',
+    minSmarts: 60,
+    minDiscipline: 80,
+    minReadiness: 78,
+    minOpsRequired: 4,
+    cooldownYearsOnFail: 2,
+    examRequiredCorrect: 3,
+    basePassRate: 0.55,
     annualPayBonus: 12000,
     boardScoreBonus: 10,
     perkSummary: 'Commando Beret · +P12,000/yr · Elite Commando Raids · +8 Infl',
-    description: 'Grueling selection endurance week. Earn the Commando Beret, massive prestige & elite raids.',
+    description: 'Grueling 18-month endurance selection + 3-scenario Special Forces Board. High washout risk.',
   },
   {
     id: 'mil_technical_corps',
     branch: 'military',
     title: 'Artillery, Armour & Engineering',
     badgeId: 'technical_corps',
-    cost: 4500,
+    cost: 12500,
     apCost: 1,
-    stressCost: 10,
-    minRankIndex: 0,
-    minRankLabel: 'All Ranks (Private+)',
-    minSmarts: 50,
-    minDiscipline: 55,
-    minReadiness: 52,
-    basePassRate: 0.88,
+    stressCost: 12,
+    durationHalves: 2,
+    monthlyStressDrain: 6,
+    minRankIndex: 1,
+    minRankLabel: 'Lance Corporal+ (Rank 2+)',
+    minSmarts: 60,
+    minDiscipline: 66,
+    minReadiness: 62,
+    minOpsRequired: 2,
+    cooldownYearsOnFail: 1,
+    examRequiredCorrect: 2,
+    basePassRate: 0.82,
     annualPayBonus: 6000,
     boardScoreBonus: 8,
     perkSummary: 'Tech Corps Badge · Faster Mid-Rank Promotion (-1 yr) · +6 Readiness',
-    description: 'Master mechanized artillery & combat engineering to fast-track mid-rank promotions.',
+    description: '12-month mechanized artillery & combat engineering syllabus + ordnance safety exam.',
   },
   {
     id: 'mil_staff_college',
     branch: 'military',
     title: 'Staff College / Senior Command Course',
     badgeId: 'psc_star',
-    cost: 14000,
-    apCost: 1,
-    stressCost: 12,
-    minRankIndex: 9,
-    minRankLabel: 'Captain+ (Rank 10+)',
-    minSmarts: 58,
-    minDiscipline: 75,
-    minReadiness: 66,
-    basePassRate: 0.8,
+    cost: 36000,
+    apCost: 2,
+    stressCost: 16,
+    durationHalves: 3,
+    monthlyStressDrain: 7,
+    minRankIndex: 10,
+    minRankLabel: 'Major+ (Rank 11+)',
+    minSmarts: 68,
+    minDiscipline: 84,
+    minReadiness: 76,
+    minOpsRequired: 5,
+    cooldownYearsOnFail: 2,
+    examRequiredCorrect: 3,
+    basePassRate: 0.72,
     annualPayBonus: 15000,
     boardScoreBonus: 12,
     requiredForSeniorCommand: true,
     perkSummary: 'PSC Star · REQUIRED for Colonel / Brigadier / Commander · +10 Infl',
-    description: 'Joint Defence Staff College qualification mandatory for General Staff and Commander boards.',
+    description: '18-month Joint Defence Staff College + 3-scenario Command Board mandatory for Colonel+.',
   },
   // POLICE SERVICE COURSES
   {
@@ -668,96 +704,121 @@ export const FORCE_SPECIALIST_COURSES: ForceSpecialistCourseSpec[] = [
     branch: 'police',
     title: 'CID / Criminal Investigation Course',
     badgeId: 'detective_shield',
-    cost: 4200,
+    cost: 12000,
     apCost: 1,
-    stressCost: 10,
-    minRankIndex: 0,
-    minRankLabel: 'All Ranks (S/Cst+)',
-    minSmarts: 50,
-    minDiscipline: 55,
-    minReadiness: 50,
-    basePassRate: 0.86,
+    stressCost: 13,
+    durationHalves: 2,
+    monthlyStressDrain: 6,
+    minRankIndex: 1,
+    minRankLabel: 'Constable+ (Rank 2+)',
+    minSmarts: 60,
+    minDiscipline: 68,
+    minReadiness: 60,
+    minOpsRequired: 2,
+    cooldownYearsOnFail: 1,
+    examRequiredCorrect: 2,
+    basePassRate: 0.8,
     annualPayBonus: 7000,
     boardScoreBonus: 8,
     perkSummary: 'Detective Shield · +18% Search/Arrest Detection · +P600 Case Bonus',
-    description: 'Qualify as a CID Detective with sharper interrogation, warrant tracking & clearance bonuses.',
+    description: '12-month Criminal Investigation Division training + chain-of-custody & ethics exam.',
   },
   {
     id: 'pol_ssg',
     branch: 'police',
     title: 'Tactical / Special Support Group (SSG)',
     badgeId: 'tactical_unit',
-    cost: 4800,
-    apCost: 1,
-    stressCost: 15,
-    minRankIndex: 0,
-    minRankLabel: 'All Ranks (S/Cst+)',
-    minSmarts: 42,
-    minDiscipline: 62,
-    minReadiness: 62,
-    basePassRate: 0.78,
+    cost: 15500,
+    apCost: 2,
+    stressCost: 20,
+    durationHalves: 2,
+    monthlyStressDrain: 9,
+    minRankIndex: 2,
+    minRankLabel: 'Senior Constable+ (Rank 3+)',
+    minSmarts: 52,
+    minDiscipline: 74,
+    minReadiness: 72,
+    minOpsRequired: 3,
+    cooldownYearsOnFail: 2,
+    examRequiredCorrect: 2,
+    basePassRate: 0.72,
     annualPayBonus: 8000,
     boardScoreBonus: 8,
     perkSummary: 'Tactical Unit Badge · +8 Discipline · +8 Readiness · +P800 Arrest Bonus',
-    description: 'Tactical response & riot control wing boosting Discipline, Readiness & high-risk arrest payouts.',
+    description: '12-month tactical response & hostage restraint course + SSG scenario exam.',
   },
   {
     id: 'pol_traffic',
     branch: 'police',
     title: 'Traffic & Highway Patrol Wing',
     badgeId: 'traffic_wings',
-    cost: 2800,
+    cost: 8000,
     apCost: 1,
-    stressCost: 9,
-    minRankIndex: 0,
-    minRankLabel: 'All Ranks (S/Cst+)',
-    minSmarts: 38,
-    minDiscipline: 52,
-    minReadiness: 50,
-    basePassRate: 0.92,
+    stressCost: 11,
+    durationHalves: 2,
+    monthlyStressDrain: 5,
+    minRankIndex: 1,
+    minRankLabel: 'Constable+ (Rank 2+)',
+    minSmarts: 48,
+    minDiscipline: 64,
+    minReadiness: 58,
+    minOpsRequired: 1,
+    cooldownYearsOnFail: 1,
+    examRequiredCorrect: 2,
+    basePassRate: 0.86,
     annualPayBonus: 6000,
     boardScoreBonus: 6,
     perkSummary: 'Traffic Wings · +P6,000/yr Patrol Pay · +P450 Roadblock Hit Bonus',
-    description: 'Earn Traffic & Highway Patrol wings for extra annual patrol allowance and roadblock stipends.',
+    description: '12-month A1 Highway Patrol certification + pursuit & Road Traffic Act exam.',
   },
   {
     id: 'pol_cyber_forensics',
     branch: 'police',
     title: 'Cybercrime & Digital Forensics',
     badgeId: 'cyber_pin',
-    cost: 5500,
-    apCost: 1,
-    stressCost: 11,
-    minRankIndex: 1,
-    minRankLabel: 'Constable+ (Rank 2+)',
-    minSmarts: 56,
-    minDiscipline: 60,
-    minReadiness: 52,
-    basePassRate: 0.84,
+    cost: 18000,
+    apCost: 2,
+    stressCost: 14,
+    durationHalves: 2,
+    monthlyStressDrain: 6,
+    minRankIndex: 3,
+    minRankLabel: 'Sergeant+ (Rank 4+)',
+    minSmarts: 66,
+    minDiscipline: 72,
+    minReadiness: 62,
+    minOpsRequired: 3,
+    cooldownYearsOnFail: 1,
+    examRequiredCorrect: 2,
+    basePassRate: 0.78,
     annualPayBonus: 9500,
     boardScoreBonus: 9,
     perkSummary: 'Cyber Pin · Solves FB Leaks, Fraud & Embezzlement · +P900 Bonus',
-    description: 'Trace online harassment, financial fraud & embezzlement trails for superior conviction rates.',
+    description: '12-month digital forensics & trace analysis course + evidence integrity exam.',
   },
   {
     id: 'pol_command_college',
     branch: 'police',
     title: 'Senior Police Command College',
     badgeId: 'command_ribbon',
-    cost: 13500,
-    apCost: 1,
-    stressCost: 12,
-    minRankIndex: 8,
-    minRankLabel: 'Superintendent+ (Rank 9+)',
-    minSmarts: 58,
-    minDiscipline: 75,
-    minReadiness: 65,
-    basePassRate: 0.8,
+    cost: 34000,
+    apCost: 2,
+    stressCost: 16,
+    durationHalves: 3,
+    monthlyStressDrain: 7,
+    minRankIndex: 9,
+    minRankLabel: 'Snr Superintendent+ (Rank 10+)',
+    minSmarts: 68,
+    minDiscipline: 84,
+    minReadiness: 76,
+    minOpsRequired: 5,
+    cooldownYearsOnFail: 2,
+    examRequiredCorrect: 3,
+    basePassRate: 0.72,
     annualPayBonus: 16000,
     boardScoreBonus: 12,
     requiredForSeniorCommand: true,
     perkSummary: 'Command Ribbon · REQUIRED for Asst. Commissioner to Commissioner',
-    description: 'Executive policing command college required before Assistant, Deputy & Police Commissioner boards.',
+    description: '18-month Executive Policing Command College + 3-scenario Board mandatory for ACP+.',
   },
 ];
 
@@ -806,6 +867,214 @@ export function getBadgePrestigeSummary(state: Pick<GameState, 'forceCareer'>): 
     headlineLabel: topBadge?.name ?? null,
     reactionLine: topBadge?.npcReactionLine ?? null,
   };
+}
+
+const FORCE_ABBREV_MAP: Record<ForceBranch, Record<string, string>> = {
+  military: {
+    'Private': 'Pte.',
+    'Lance Corporal': 'L/Cpl.',
+    'Corporal': 'Cpl.',
+    'Sergeant': 'Sgt.',
+    'Staff Sergeant': 'S/Sgt.',
+    'Warrant Officer Class II': 'WO2',
+    'Warrant Officer Class I': 'WO1',
+    'Second Lieutenant': '2Lt.',
+    'Lieutenant': 'Lt.',
+    'Captain': 'Capt.',
+    'Major': 'Maj.',
+    'Lieutenant Colonel': 'Lt. Col.',
+    'Colonel': 'Col.',
+    'Brigadier': 'Brig.',
+    'Major General': 'Maj. Gen.',
+    'Lieutenant General': 'Lt. Gen.',
+    'Defence Force Commander': 'Cmdr.',
+  },
+  police: {
+    'Special Constable': 'S/Cst.',
+    'Constable': 'Cst.',
+    'Senior Constable': 'Snr. Cst.',
+    'Sergeant': 'Sgt.',
+    'Sub-Inspector': 'Sub-Insp.',
+    'Inspector': 'Insp.',
+    'Chief Inspector': 'Ch. Insp.',
+    'Assistant Superintendent': 'ASP',
+    'Superintendent': 'Supt.',
+    'Senior Superintendent': 'Snr. Supt.',
+    'Assistant Commissioner': 'ACP',
+    'Deputy Commissioner': 'DCP',
+    'Police Commissioner': 'Comm.',
+  },
+};
+
+export function getForceRankAbbrev(
+  branch: ForceBranch,
+  rankTitleOrIndex: string | number
+): string {
+  const ranks = getRanksForBranch(branch);
+  const spec =
+    typeof rankTitleOrIndex === 'number'
+      ? getForceRankSpec(branch, rankTitleOrIndex)
+      : ranks.find((r) => r.title.toLowerCase() === rankTitleOrIndex.toLowerCase()) ??
+        null;
+  const title = spec?.title ?? (typeof rankTitleOrIndex === 'string' ? rankTitleOrIndex : '');
+  const mapped = FORCE_ABBREV_MAP[branch][title];
+  if (mapped) return mapped;
+  if (spec?.shortCode) {
+    return spec.shortCode.endsWith('.') || /^[A-Z0-9]{2,}$/.test(spec.shortCode)
+      ? spec.shortCode
+      : `${spec.shortCode}.`;
+  }
+  return title;
+}
+
+export function getRetiredCourtesyClearPatch(): {
+  retiredRankTitle: null;
+  retiredRankAbbrev: null;
+  retiredService: null;
+  retirementStatus: 'dishonorable';
+} {
+  return {
+    retiredRankTitle: null,
+    retiredRankAbbrev: null,
+    retiredService: null,
+    retirementStatus: 'dishonorable',
+  };
+}
+
+export function getActiveRetiredRank(
+  state: Pick<
+    GameState,
+    | 'retiredRankTitle'
+    | 'retiredRankAbbrev'
+    | 'retiredService'
+    | 'retirementStatus'
+    | 'forceCareer'
+  >
+): {
+  title: string;
+  abbrev: string;
+  service: ForceBranch;
+  rankIndex: number;
+} | null {
+  const fc = state.forceCareer;
+  if (fc?.active) return null;
+  if (fc?.courtMartialed || fc?.dismissed) return null;
+  if (state.retirementStatus === 'dishonorable') return null;
+
+  const isHonorable =
+    state.retirementStatus === 'honorable' || Boolean(fc?.retiredWithHonor);
+  if (!isHonorable) return null;
+
+  const service: ForceBranch | null =
+    state.retiredService ?? fc?.honorBranch ?? (fc ? fc.branch : null);
+  const title = state.retiredRankTitle ?? fc?.honorRankTitle ?? null;
+  if (!service || !title) return null;
+
+  const abbrev = state.retiredRankAbbrev ?? getForceRankAbbrev(service, title);
+  const ranks = getRanksForBranch(service);
+  const matched = ranks.find((r) => r.title.toLowerCase() === title.toLowerCase());
+  const rankIndex = matched?.index ?? (fc?.branch === service ? fc.rankIndex : -1);
+
+  return { title, abbrev, service, rankIndex };
+}
+
+export function hasHonorableRetiredRank(
+  state: Pick<
+    GameState,
+    | 'retiredRankTitle'
+    | 'retiredRankAbbrev'
+    | 'retiredService'
+    | 'retirementStatus'
+    | 'forceCareer'
+  >
+): boolean {
+  return getActiveRetiredRank(state) !== null;
+}
+
+export function formatPlayerDisplayName(
+  state: Pick<
+    GameState,
+    | 'playerName'
+    | 'office'
+    | 'isVicePresident'
+    | 'retiredRankTitle'
+    | 'retiredRankAbbrev'
+    | 'retiredService'
+    | 'retirementStatus'
+    | 'forceCareer'
+  >,
+  opts?: { includeOfficePrefix?: boolean }
+): string {
+  const rawName = (state.playerName ?? '').trim();
+  if (!rawName) return '';
+  const retired = getActiveRetiredRank(state);
+  if (!retired) return rawName;
+
+  const includeOfficePrefix = opts?.includeOfficePrefix !== false;
+  const escapedAbbrev = retired.abbrev.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const alreadyPrefixed = new RegExp(`(^|\\s)${escapedAbbrev}(\\s|$)`, 'i').test(rawName);
+  const rankCore = alreadyPrefixed ? rawName : `${retired.abbrev} ${rawName}`;
+
+  if (!includeOfficePrefix) return rankCore;
+
+  if (state.office === 6) {
+    return /^Pres\.\s/i.test(rankCore) ? rankCore : `Pres. ${rankCore}`;
+  }
+  if (state.office >= 3 || state.isVicePresident) {
+    return /^Hon\.\s/i.test(rankCore) ? rankCore : `Hon. ${rankCore}`;
+  }
+  return rankCore;
+}
+
+export function isRetiredSeniorOfficer(
+  state: Pick<
+    GameState,
+    | 'retiredRankTitle'
+    | 'retiredRankAbbrev'
+    | 'retiredService'
+    | 'retirementStatus'
+    | 'forceCareer'
+  >
+): 'military_general' | 'military_field' | 'military_junior' | 'police_command' | 'police_inspector' | null {
+  const retired = getActiveRetiredRank(state);
+  if (!retired) return null;
+  if (retired.service === 'military') {
+    if (retired.rankIndex >= 13) return 'military_general'; // Brig, Maj Gen, Lt Gen, Cmdr
+    if (retired.rankIndex >= 10) return 'military_field'; // Maj, Lt Col, Col
+    if (retired.rankIndex >= 7) return 'military_junior'; // 2Lt, Lt, Capt
+    return null;
+  }
+  if (retired.rankIndex >= 10) return 'police_command'; // ACP, DCP, Comm
+  if (retired.rankIndex >= 5) return 'police_inspector'; // Insp → Snr Supt
+  return null;
+}
+
+export function getRetiredOfficerReactionLine(
+  state: Pick<
+    GameState,
+    | 'retiredRankTitle'
+    | 'retiredRankAbbrev'
+    | 'retiredService'
+    | 'retirementStatus'
+    | 'forceCareer'
+  >
+): string | null {
+  const retired = getActiveRetiredRank(state);
+  const tier = isRetiredSeniorOfficer(state);
+  if (!retired || !tier) return null;
+  if (tier === 'military_general') {
+    return `General, I know you left the force, but I'm not testing you.`;
+  }
+  if (tier === 'military_field') {
+    return `Even out of uniform, ${retired.title}, people still sit up straight when you call.`;
+  }
+  if (tier === 'military_junior') {
+    return `Respect to your officer service, ${retired.title} — discipline shows even in civilian clothes.`;
+  }
+  if (tier === 'police_command') {
+    return `Commissioner, even out of uniform, nobody in Gaborone forgets who led the force.`;
+  }
+  return `Even after leaving the station, ${retired.title}, your record still commands respect.`;
 }
 
 export interface UniformInsigniaSpec {
@@ -887,6 +1156,33 @@ export function hasBlockingCriminalRecord(
   state: Pick<GameState, 'criminalRecord' | 'treasonWarrantActive'>
 ): boolean {
   return (state.criminalRecord ?? []).length > 0 || Boolean(state.treasonWarrantActive);
+}
+
+export function hasUnpaidCourtJudgment(state: Pick<GameState, 'loans'>): boolean {
+  return (state.loans ?? []).some(
+    (loan) =>
+      !loan.paidOff &&
+      loan.balance > 0 &&
+      (Boolean(loan.courtOrderActive) ||
+        loan.delinquencyStage === 'dormant_judgment' ||
+        loan.delinquencyStage === 'payment_order' ||
+        loan.delinquencyStage === 'sheriff_seizure')
+  );
+}
+
+export function getTotalPriorForceOps(fc?: ForceCareerState | null): number {
+  if (!fc) return 0;
+  return fc.branch === 'police'
+    ? fc.validArrests + Math.max(0, fc.commendations)
+    : fc.operationsCompleted;
+}
+
+export function getCurrentRankFieldOps(fc?: ForceCareerState | null): number {
+  if (!fc) return 0;
+  if (fc.branch === 'police') {
+    return (fc.arrestsInCurrentRank ?? 0) + (fc.opsInCurrentRank ?? 0);
+  }
+  return fc.opsInCurrentRank ?? 0;
 }
 
 export function getEnlistmentEntrySpec(
@@ -1110,11 +1406,13 @@ export interface ForcePromotionRequirements {
   minCourses: number;
   minMedals: number;
   minCommendations: number;
+  minOpsInRank: number;
   requiredBadge: ForceBadgeId | null;
   requiredBadgeName: string | null;
   cleanRecentScandalYears: number;
   boardCompetitive: boolean;
   rivalBenchmark: number;
+  baseBoardPassPct: number;
 }
 
 export interface ForcePromotionCheckItem {
@@ -1130,135 +1428,202 @@ export function getRankPromotionRequirements(
 ): ForcePromotionRequirements {
   const ranks = getRanksForBranch(branch);
   const clampedNext = Math.max(1, Math.min(ranks.length - 1, nextRankIndex));
-  const currentSpec = ranks[clampedNext - 1];
   const nextSpec = ranks[clampedNext];
   const hasTechCorps = branch === 'military' && earnedBadges.includes('technical_corps');
 
   if (branch === 'police') {
-    // Junior ranks: 1..3 (Constable, Senior Constable, Sergeant)
+    // Junior NCO ranks: 1..3 (Constable: 15, Senior Constable: 20, Sergeant: 25)
     if (clampedNext <= 3) {
+      const opsTable = [15, 15, 20, 25];
       return {
         tierLabel: 'Junior Enlisted',
-        minYearsInRank: Math.max(1, currentSpec.minYearsInRank),
-        minYearsServed: 0,
-        minDiscipline: nextSpec.minDiscipline,
-        minReadiness: 50,
+        minYearsInRank: 2,
+        minYearsServed: clampedNext >= 2 ? clampedNext * 2 - 2 : 0,
+        minDiscipline: [78, 78, 80, 82][clampedNext],
+        minReadiness: 68 + (clampedNext - 1) * 4,
         minInfluence: 0,
         minCourses: 0,
         minMedals: 0,
-        minCommendations: clampedNext >= 3 ? 1 : 0,
+        minCommendations: clampedNext >= 3 ? 4 : clampedNext >= 2 ? 2 : 1,
+        minOpsInRank: opsTable[clampedNext],
         requiredBadge: null,
         requiredBadgeName: null,
-        cleanRecentScandalYears: 0,
-        boardCompetitive: false,
-        rivalBenchmark: 0,
+        cleanRecentScandalYears: 2,
+        boardCompetitive: clampedNext === 3,
+        rivalBenchmark: clampedNext === 3 ? 62 : 0,
+        baseBoardPassPct: clampedNext === 3 ? 65 : 100,
       };
     }
-    // Mid ranks: 4..8 (Sub-Inspector .. Superintendent)
-    if (clampedNext <= 8) {
-      const minCourses = clampedNext >= 6 ? 1 : 0;
-      const minComm = clampedNext >= 7 ? 3 : clampedNext >= 5 ? 2 : 1;
+    // Senior NCO: 4 (Sub-Inspector: 30 ops, 3 yrs)
+    if (clampedNext === 4) {
       return {
         tierLabel: 'Mid-Rank Command',
-        minYearsInRank: clampedNext >= 7 ? 2 : Math.max(2, currentSpec.minYearsInRank),
-        minYearsServed: clampedNext >= 7 ? 4 : 0,
-        minDiscipline: Math.max(nextSpec.minDiscipline, 64 + (clampedNext - 4) * 3),
-        minReadiness: 58 + (clampedNext - 4) * 3,
-        minInfluence: clampedNext >= 7 ? 14 : clampedNext >= 5 ? 8 : 0,
-        minCourses,
+        minYearsInRank: 3,
+        minYearsServed: 6,
+        minDiscipline: 84,
+        minReadiness: 74,
+        minInfluence: 5,
+        minCourses: 0,
         minMedals: 0,
-        minCommendations: minComm,
+        minCommendations: 5,
+        minOpsInRank: 30,
         requiredBadge: null,
         requiredBadgeName: null,
-        cleanRecentScandalYears: clampedNext >= 7 ? 2 : 0,
-        boardCompetitive: false,
-        rivalBenchmark: 0,
+        cleanRecentScandalYears: 3,
+        boardCompetitive: true,
+        rivalBenchmark: 65,
+        baseBoardPassPct: 65,
       };
     }
-    // Senior & Top Command: 9 (Snr Supt), 10 (ACP), 11 (DCP), 12 (Police Commissioner)
+    // Junior / Mid Commissioned: 5..8 (Insp: 40, Ch Insp: 45, ASP: 50, Supt: 60)
+    if (clampedNext <= 8) {
+      const opsTable: Record<number, number> = { 5: 40, 6: 45, 7: 50, 8: 60 };
+      const yrTable: Record<number, number> = { 5: 3, 6: 3, 7: 4, 8: 4 };
+      const discTable: Record<number, number> = { 5: 86, 6: 87, 7: 89, 8: 90 };
+      const oddsTable: Record<number, number> = { 5: 55, 6: 50, 7: 45, 8: 45 };
+      return {
+        tierLabel: 'Mid-Rank Command',
+        minYearsInRank: yrTable[clampedNext],
+        minYearsServed: clampedNext >= 7 ? 10 : 6,
+        minDiscipline: discTable[clampedNext],
+        minReadiness: 76 + (clampedNext - 5) * 2,
+        minInfluence: clampedNext >= 7 ? 18 : 10,
+        minCourses: clampedNext >= 7 ? 2 : 1,
+        minMedals: clampedNext >= 8 ? 1 : 0,
+        minCommendations: clampedNext >= 7 ? 7 : 5,
+        minOpsInRank: opsTable[clampedNext],
+        requiredBadge: null,
+        requiredBadgeName: null,
+        cleanRecentScandalYears: 3,
+        boardCompetitive: true,
+        rivalBenchmark: 66 + (clampedNext - 5) * 3,
+        baseBoardPassPct: oddsTable[clampedNext],
+      };
+    }
+    // Senior & Top Command: 9 (Snr Supt: 65), 10 (ACP: 70), 11 (DCP: 75), 12 (Police Commissioner: 85)
     const isCommissioner = clampedNext === ranks.length - 1;
     const needsCommandCollege = clampedNext >= 10;
+    const opsTable: Record<number, number> = { 9: 65, 10: 70, 11: 75, 12: 85 };
+    const yrTable: Record<number, number> = { 9: 4, 10: 4, 11: 5, 12: 5 };
+    const discTable: Record<number, number> = { 9: 91, 10: 92, 11: 94, 12: 95 };
+    const oddsTable: Record<number, number> = { 9: 35, 10: 30, 11: 25, 12: 20 };
     return {
       tierLabel: isCommissioner ? 'Supreme Command Board' : 'Senior Selection Board',
-      minYearsInRank: isCommissioner ? 4 : 3,
-      minYearsServed: isCommissioner ? 10 : clampedNext >= 10 ? 7 : 5,
-      minDiscipline: isCommissioner ? 90 : 80 + (clampedNext - 9) * 3,
-      minReadiness: isCommissioner ? 82 : 72 + (clampedNext - 9) * 3,
-      minInfluence: isCommissioner ? 50 : 22 + (clampedNext - 9) * 9,
+      minYearsInRank: yrTable[clampedNext] ?? 5,
+      minYearsServed: isCommissioner ? 18 : clampedNext >= 10 ? 12 : 9,
+      minDiscipline: discTable[clampedNext] ?? 95,
+      minReadiness: isCommissioner ? 90 : 84 + (clampedNext - 9) * 2,
+      minInfluence: isCommissioner ? 60 : 28 + (clampedNext - 9) * 10,
       minCourses: isCommissioner ? 3 : clampedNext >= 10 ? 2 : 1,
       minMedals: isCommissioner ? 2 : clampedNext >= 11 ? 2 : 1,
-      minCommendations: isCommissioner ? 10 : 4 + (clampedNext - 9) * 2,
+      minCommendations: isCommissioner ? 14 : 8 + (clampedNext - 9) * 2,
+      minOpsInRank: opsTable[clampedNext] ?? 85,
       requiredBadge: needsCommandCollege ? 'command_ribbon' : null,
       requiredBadgeName: needsCommandCollege ? 'Command Ribbon (Senior Police Command College)' : null,
       cleanRecentScandalYears: isCommissioner ? 5 : 4,
       boardCompetitive: true,
-      rivalBenchmark: isCommissioner ? 82 : 66 + (clampedNext - 9) * 5,
+      rivalBenchmark: isCommissioner ? 88 : 74 + (clampedNext - 9) * 4,
+      baseBoardPassPct: oddsTable[clampedNext] ?? 20,
     };
   }
 
   // MILITARY (17 ranks: 0..16)
-  // Junior ranks: 1..3 (Lance Corporal, Corporal, Sergeant)
+  // Junior NCO ranks: 1..3 (Lance Corporal: 15, Corporal: 20, Sergeant: 25)
   if (clampedNext <= 3) {
+    const opsTable = [15, 15, 20, 25];
     return {
       tierLabel: 'Junior Enlisted',
-      minYearsInRank: Math.max(1, currentSpec.minYearsInRank),
-      minYearsServed: 0,
-      minDiscipline: nextSpec.minDiscipline,
-      minReadiness: 50,
+      minYearsInRank: 2,
+      minYearsServed: clampedNext >= 2 ? clampedNext * 2 - 2 : 0,
+      minDiscipline: [78, 78, 80, 82][clampedNext],
+      minReadiness: 68 + (clampedNext - 1) * 4,
       minInfluence: 0,
       minCourses: 0,
       minMedals: 0,
-      minCommendations: clampedNext >= 3 ? 1 : 0,
+      minCommendations: clampedNext >= 3 ? 4 : clampedNext >= 2 ? 2 : 1,
+      minOpsInRank: opsTable[clampedNext],
       requiredBadge: null,
       requiredBadgeName: null,
-      cleanRecentScandalYears: 0,
-      boardCompetitive: false,
-      rivalBenchmark: 0,
+      cleanRecentScandalYears: 2,
+      boardCompetitive: clampedNext === 3,
+      rivalBenchmark: clampedNext === 3 ? 62 : 0,
+      baseBoardPassPct: clampedNext === 3 ? 65 : 100,
     };
   }
-  // Mid ranks: 4..10 (Staff Sergeant .. Major)
-  if (clampedNext <= 10) {
-    const baseYears = clampedNext >= 9 ? 3 : 2;
-    const minYearsInRank = hasTechCorps ? Math.max(1, baseYears - 1) : baseYears;
-    const minCourses = clampedNext >= 8 ? 1 : 0;
-    const minComm = clampedNext >= 9 ? 3 : clampedNext >= 6 ? 2 : 1;
+  // Senior NCO / Warrant Officer ranks: 4..6 (S/Sgt: 30, WO2: 35, WO1: 40)
+  if (clampedNext <= 6) {
+    const opsTable: Record<number, number> = { 4: 30, 5: 35, 6: 40 };
+    const discTable: Record<number, number> = { 4: 84, 5: 85, 6: 86 };
     return {
       tierLabel: 'Mid-Rank Command',
-      minYearsInRank,
-      minYearsServed: clampedNext >= 9 ? 4 : 0,
-      minDiscipline: Math.max(nextSpec.minDiscipline, 62 + (clampedNext - 4) * 2),
-      minReadiness: 58 + (clampedNext - 4) * 2,
-      minInfluence: clampedNext >= 9 ? 14 : clampedNext >= 7 ? 8 : 0,
-      minCourses,
-      minMedals: clampedNext >= 10 ? 1 : 0,
-      minCommendations: minComm,
+      minYearsInRank: hasTechCorps ? 2 : 3,
+      minYearsServed: 4 + (clampedNext - 3) * 2,
+      minDiscipline: discTable[clampedNext],
+      minReadiness: 72 + (clampedNext - 4) * 2,
+      minInfluence: clampedNext >= 6 ? 8 : 0,
+      minCourses: clampedNext >= 6 ? 1 : 0,
+      minMedals: 0,
+      minCommendations: 4 + (clampedNext - 4),
+      minOpsInRank: opsTable[clampedNext],
       requiredBadge: null,
       requiredBadgeName: null,
-      cleanRecentScandalYears: clampedNext >= 9 ? 2 : 0,
-      boardCompetitive: false,
-      rivalBenchmark: 0,
+      cleanRecentScandalYears: 3,
+      boardCompetitive: clampedNext >= 5,
+      rivalBenchmark: clampedNext >= 5 ? 64 : 0,
+      baseBoardPassPct: clampedNext >= 5 ? 65 : 100,
     };
   }
-  // Senior & Top Command: 11 (Lt Col), 12 (Colonel), 13 (Brigadier), 14 (Maj Gen), 15 (Lt Gen), 16 (Commander)
+  // Junior / Mid Commissioned Officers: 7..10 (2Lt: 40, Lt: 45, Capt: 50, Maj: 60)
+  if (clampedNext <= 10) {
+    const opsTable: Record<number, number> = { 7: 40, 8: 45, 9: 50, 10: 60 };
+    const baseYr: Record<number, number> = { 7: 3, 8: 3, 9: 4, 10: 4 };
+    const discTable: Record<number, number> = { 7: 86, 8: 87, 9: 88, 10: 90 };
+    const oddsTable: Record<number, number> = { 7: 55, 8: 50, 9: 45, 10: 45 };
+    return {
+      tierLabel: 'Mid-Rank Command',
+      minYearsInRank: hasTechCorps ? Math.max(2, baseYr[clampedNext] - 1) : baseYr[clampedNext],
+      minYearsServed: clampedNext >= 9 ? 10 : 6,
+      minDiscipline: discTable[clampedNext],
+      minReadiness: 76 + (clampedNext - 7) * 2,
+      minInfluence: clampedNext >= 9 ? 18 : 10,
+      minCourses: clampedNext >= 9 ? 2 : 1,
+      minMedals: clampedNext >= 10 ? 1 : 0,
+      minCommendations: clampedNext >= 9 ? 7 : 5,
+      minOpsInRank: opsTable[clampedNext],
+      requiredBadge: null,
+      requiredBadgeName: null,
+      cleanRecentScandalYears: 3,
+      boardCompetitive: clampedNext >= 9,
+      rivalBenchmark: clampedNext >= 9 ? 66 + (clampedNext - 9) * 4 : 0,
+      baseBoardPassPct: clampedNext >= 9 ? oddsTable[clampedNext] : 100,
+    };
+  }
+  // Senior & Top Command: 11 (Lt Col: 65), 12 (Col: 70), 13 (Brig: 75), 14 (Maj Gen: 80), 15 (Lt Gen: 80), 16 (Cmdr: 85)
   const isCommander = clampedNext === ranks.length - 1;
   const needsPscStar = clampedNext >= 12;
-  const baseSeniorYears = isCommander ? 4 : 3;
+  const opsTable: Record<number, number> = { 11: 65, 12: 70, 13: 75, 14: 80, 15: 80, 16: 85 };
+  const yrTable: Record<number, number> = { 11: 4, 12: 4, 13: 4, 14: 5, 15: 5, 16: 5 };
+  const discTable: Record<number, number> = { 11: 91, 12: 92, 13: 93, 14: 94, 15: 94, 16: 95 };
+  const oddsTable: Record<number, number> = { 11: 35, 12: 30, 13: 30, 14: 25, 15: 25, 16: 20 };
+  const baseSeniorYears = yrTable[clampedNext] ?? 5;
   return {
     tierLabel: isCommander ? 'Supreme Command Board' : 'Senior Selection Board',
     minYearsInRank:
-      clampedNext === 11 && hasTechCorps ? Math.max(2, baseSeniorYears - 1) : baseSeniorYears,
-    minYearsServed: isCommander ? 12 : 5 + (clampedNext - 11),
-    minDiscipline: isCommander ? 92 : 78 + (clampedNext - 11) * 3,
-    minReadiness: isCommander ? 85 : 74 + (clampedNext - 11) * 2,
-    minInfluence: isCommander ? 58 : 22 + (clampedNext - 11) * 7,
+      clampedNext === 11 && hasTechCorps ? Math.max(3, baseSeniorYears - 1) : baseSeniorYears,
+    minYearsServed: isCommander ? 20 : 12 + (clampedNext - 11),
+    minDiscipline: discTable[clampedNext] ?? 95,
+    minReadiness: isCommander ? 90 : 84 + Math.min(6, (clampedNext - 11) * 1.4),
+    minInfluence: isCommander ? 60 : 28 + (clampedNext - 11) * 7,
     minCourses: isCommander ? 3 : clampedNext >= 13 ? 2 : 1,
     minMedals: isCommander ? 3 : clampedNext >= 13 ? 2 : 1,
-    minCommendations: isCommander ? 12 : 4 + (clampedNext - 11) * 2,
+    minCommendations: isCommander ? 16 : 8 + (clampedNext - 11) * 2,
+    minOpsInRank: opsTable[clampedNext] ?? 85,
     requiredBadge: needsPscStar ? 'psc_star' : null,
     requiredBadgeName: needsPscStar ? 'PSC Star (Staff College / Senior Command)' : null,
     cleanRecentScandalYears: isCommander ? 5 : 4,
     boardCompetitive: true,
-    rivalBenchmark: isCommander ? 84 : 64 + (clampedNext - 11) * 4,
+    rivalBenchmark: isCommander ? 88 : 72 + (clampedNext - 11) * 3,
+    baseBoardPassPct: oddsTable[clampedNext] ?? 20,
   };
 }
 
@@ -1392,28 +1757,79 @@ export function getForcePromotionProgress(state: GameState): {
   const completedCourses = fc.completedCourses ?? [];
   const reqs = getRankPromotionRequirements(fc.branch, next.index, earnedBadges);
   const criminalBlocked = hasBlockingCriminalRecord(state);
+  const judgmentBlocked = hasUnpaidCourtJudgment(state);
+  const freezeUntil = fc.promotionFreezeUntilYear ?? null;
+  const freezeActive = typeof freezeUntil === 'number' && state.year < freezeUntil;
+  const boardCooldownUntil = fc.boardCooldownUntilYear ?? null;
+  const boardCooldownActive =
+    typeof boardCooldownUntil === 'number' && state.year < boardCooldownUntil;
   const recentScandalBlocked =
     reqs.cleanRecentScandalYears > 0 &&
     typeof fc.lastScandalYear === 'number' &&
     state.year - fc.lastScandalYear < reqs.cleanRecentScandalYears;
+  const opsInRank = getCurrentRankFieldOps(fc);
+  const perfScore = state.job?.performance ?? fc.discipline;
+  const cleanRecordMet =
+    !criminalBlocked &&
+    !judgmentBlocked &&
+    !freezeActive &&
+    !recentScandalBlocked &&
+    !boardCooldownActive;
 
   const checklist: ForcePromotionCheckItem[] = [
     {
-      label: 'Rank Tenure',
+      label: 'Years in Rank',
       met: fc.yearsInRank >= reqs.minYearsInRank,
       detail: `${fc.yearsInRank}/${reqs.minYearsInRank} yr(s)`,
     },
     {
-      label: 'Discipline',
-      met: fc.discipline >= reqs.minDiscipline,
-      detail: `${fc.discipline}/${reqs.minDiscipline}%`,
+      label: 'Field Ops in Rank',
+      met: opsInRank >= reqs.minOpsInRank,
+      detail: `${opsInRank} / ${reqs.minOpsInRank}`,
+    },
+    {
+      label: 'Discipline / Performance',
+      met: fc.discipline >= reqs.minDiscipline && perfScore >= Math.max(60, reqs.minDiscipline - 6),
+      detail: `${fc.discipline}% / ${reqs.minDiscipline}% (perf ${perfScore}%)`,
     },
     {
       label: 'Readiness',
       met: fc.readiness >= reqs.minReadiness,
-      detail: `${fc.readiness}/${reqs.minReadiness}%`,
+      detail: `${fc.readiness}% / ${reqs.minReadiness}%`,
     },
   ];
+
+  if (reqs.requiredBadge) {
+    checklist.push({
+      label: 'Required Specialist Course / Wing',
+      met: earnedBadges.includes(reqs.requiredBadge),
+      detail: earnedBadges.includes(reqs.requiredBadge)
+        ? `${FORCE_BADGE_SPECS[reqs.requiredBadge].shortLabel} Earned`
+        : reqs.requiredBadgeName ?? 'Required',
+    });
+  } else if (reqs.minCourses > 0) {
+    checklist.push({
+      label: 'Required Specialist Course / Wing',
+      met: completedCourses.length >= reqs.minCourses,
+      detail: `${completedCourses.length}/${reqs.minCourses} Academy course(s)`,
+    });
+  }
+
+  checklist.push({
+    label: 'Clean Record & No Active Freeze',
+    met: cleanRecordMet,
+    detail: criminalBlocked
+      ? 'Criminal record'
+      : judgmentBlocked
+      ? 'Unpaid court judgment'
+      : freezeActive
+      ? `Frozen until ${freezeUntil}`
+      : boardCooldownActive
+      ? `Board cooldown until ${boardCooldownUntil}`
+      : recentScandalBlocked
+      ? `Recent IA/scandal (${fc.lastScandalYear})`
+      : `Clean (${reqs.cleanRecentScandalYears}y)`,
+  });
 
   if (reqs.minYearsServed > 0) {
     checklist.push({
@@ -1436,36 +1852,11 @@ export function getForcePromotionProgress(state: GameState): {
       detail: `${fc.commendations}/${reqs.minCommendations}`,
     });
   }
-  if (reqs.minCourses > 0) {
-    checklist.push({
-      label: 'Specialist Courses',
-      met: completedCourses.length >= reqs.minCourses,
-      detail: `${completedCourses.length}/${reqs.minCourses}`,
-    });
-  }
   if (reqs.minMedals > 0) {
     checklist.push({
       label: 'Service Medals',
       met: fc.medals.length >= reqs.minMedals,
       detail: `${fc.medals.length}/${reqs.minMedals}`,
-    });
-  }
-  if (reqs.requiredBadge) {
-    checklist.push({
-      label: reqs.requiredBadgeName ?? 'Command College',
-      met: earnedBadges.includes(reqs.requiredBadge),
-      detail: earnedBadges.includes(reqs.requiredBadge) ? 'Earned' : 'Required',
-    });
-  }
-  if (reqs.cleanRecentScandalYears > 0) {
-    checklist.push({
-      label: 'Clean Conduct',
-      met: !criminalBlocked && !recentScandalBlocked,
-      detail: recentScandalBlocked
-        ? `Recent IA/scandal (${fc.lastScandalYear})`
-        : criminalBlocked
-        ? 'Criminal record'
-        : `Clean (${reqs.cleanRecentScandalYears}y)`,
     });
   }
 
@@ -1477,18 +1868,28 @@ export function getForcePromotionProgress(state: GameState): {
 
   let blockedReason: string | null = null;
   if (criminalBlocked) {
-    blockedReason = `Criminal record blocks promotion (${state.criminalRecord[0] ?? 'Warrant'})`;
+    blockedReason = `Criminal record blocks promotion (${state.criminalRecord[0] ?? 'Warrant'}).`;
+  } else if (judgmentBlocked) {
+    blockedReason = 'Unpaid court judgment freezes force promotions until settled.';
+  } else if (freezeActive) {
+    blockedReason = `Promotion freeze active from disciplinary file until ${freezeUntil}.`;
+  } else if (boardCooldownActive) {
+    blockedReason = `Passed over at Promotion Board — 1-year cooldown until ${boardCooldownUntil}.`;
   } else if (recentScandalBlocked) {
     const yearsWait = reqs.cleanRecentScandalYears - (state.year - (fc.lastScandalYear ?? state.year));
     blockedReason = `Recent IA/scandal on file (${fc.lastScandalYear}) — wait ${Math.max(1, yearsWait)} clean yr(s) before ${next.title}.`;
   } else if (reqs.requiredBadge && !earnedBadges.includes(reqs.requiredBadge)) {
     blockedReason = `Requires ${reqs.requiredBadgeName} before ${next.title}.`;
-  } else if (fc.discipline < reqs.minDiscipline) {
-    blockedReason = `Needs ${reqs.minDiscipline}% Discipline (currently ${fc.discipline}%).`;
-  } else if (fc.readiness < reqs.minReadiness) {
-    blockedReason = `Needs ${reqs.minReadiness}% Readiness (currently ${fc.readiness}%).`;
   } else if (completedCourses.length < reqs.minCourses) {
     blockedReason = `Needs ${reqs.minCourses} specialist course(s) (${completedCourses.length}/${reqs.minCourses}).`;
+  } else if (fc.discipline < reqs.minDiscipline) {
+    blockedReason = `Needs ${reqs.minDiscipline}% Discipline (currently ${fc.discipline}%).`;
+  } else if (perfScore < Math.max(60, reqs.minDiscipline - 6)) {
+    blockedReason = `Needs ${Math.max(60, reqs.minDiscipline - 6)}% Performance standing (currently ${perfScore}%).`;
+  } else if (fc.readiness < reqs.minReadiness) {
+    blockedReason = `Needs ${reqs.minReadiness}% Readiness (currently ${fc.readiness}%).`;
+  } else if (opsInRank < reqs.minOpsInRank) {
+    blockedReason = `Need ${reqs.minOpsInRank - opsInRank} more ${fc.branch === 'police' ? 'field op(s)/arrest(s)' : 'field operation(s)'} in current rank (${opsInRank}/${reqs.minOpsInRank}).`;
   } else if (fc.medals.length < reqs.minMedals) {
     blockedReason = `Needs ${reqs.minMedals} service medal(s) (${fc.medals.length}/${reqs.minMedals}).`;
   } else if (fc.commendations < reqs.minCommendations) {
@@ -1664,10 +2065,16 @@ export function enlistInForce(
     wrongfulArrests: state.forceCareer?.wrongfulArrests ?? 0,
     bribesTaken: 0,
     operationsCompleted: state.forceCareer?.operationsCompleted ?? 0,
+    opsInCurrentRank: 0,
+    arrestsInCurrentRank: 0,
+    commendationsInCurrentRank: 0,
+    promotionFreezeUntilYear: null,
     operationsDoneThisHalf: [],
     medals: [...(state.forceCareer?.medals ?? [])],
     completedCourses: keptCourses,
     earnedBadges: keptBadges,
+    activeCourseTraining: null,
+    courseCooldowns: state.forceCareer?.courseCooldowns ?? {},
     lastPromotionBoardNote: null,
     promotionPassedOverCount: 0,
     lastScandalYear: state.forceCareer?.lastScandalYear ?? null,
@@ -1775,6 +2182,11 @@ export function promoteForceCareerRank(
     rankTitle: nextSpec.title,
     track: nextSpec.track,
     yearsInRank: 0,
+    opsInCurrentRank: 0,
+    arrestsInCurrentRank: 0,
+    commendationsInCurrentRank: 0,
+    countedOpsThisHalf: 0,
+    boardCooldownUntilYear: null,
     lastPromotionBoardNote: reasonNote ?? null,
     serviceLog: [
       mkServiceEntry(
@@ -1865,18 +2277,28 @@ export function attemptForcePromotionReview(
     return { state: promo.state, promoted: promo.promoted, passedOver: false, message: promo.message };
   }
 
+  const badgesCount = (fc.earnedBadges ?? []).length;
+  const medalsCount = fc.medals.length;
+  const badgeBoost = Math.min(15, badgesCount * 3);
+  const medalBoost = Math.min(8, medalsCount * 2);
+  const discBoost = Math.min(5, Math.max(0, Math.floor((fc.discipline - reqs.minDiscipline) / 2)));
+  const iaDrag = Math.min(24, fc.internalAffairsInvestigations * 10 + fc.bribesTaken * 10);
+  const finalPassOddsPct = clamp(
+    reqs.baseBoardPassPct + badgeBoost + medalBoost + discBoost - iaDrag,
+    5,
+    88
+  );
+  const rollPct = rng() * 100;
   const board = computeForceBoardScore(state, fc.rankIndex + 1);
-  const rivalVariance = Math.round((rng() - 0.35) * 12);
-  const rivalScore = clamp(board.rivalBenchmark + rivalVariance, 55, 96);
 
-  if (board.playerScore < rivalScore) {
+  if (rollPct >= finalPassOddsPct) {
     const misses: string[] = [];
-    if ((fc.earnedBadges?.length ?? 0) < 3) misses.push('earn another specialist course/wing');
-    if (fc.medals.length < 2) misses.push('earn a service medal via field ops');
-    if (state.influence < 50) misses.push('raise Influence');
-    if (fc.internalAffairsInvestigations > 0) misses.push('offset past Internal Affairs file with extra years in rank');
-    const tip = misses.length > 0 ? misses.slice(0, 2).join(' & ') : 'serve another year to strengthen tenure';
-    const note = `PASSED OVER for ${progress.nextRankTitle}: Selection Board scored you ${board.playerScore}/100 vs Rival Candidate ${rivalScore}/100. To win next review: ${tip}.`;
+    if (badgesCount < 3) misses.push('earn another specialist course/wing');
+    if (medalsCount < 2) misses.push('earn a service medal via field ops');
+    if (fc.discipline < reqs.minDiscipline + 4) misses.push('push discipline even higher');
+    if (fc.internalAffairsInvestigations > 0) misses.push('keep a spotless record to clear IA drag');
+    const tip = misses.length > 0 ? misses.slice(0, 2).join(' & ') : 'strengthen seniority and try again';
+    const note = `BOARD DEBRIEF — PASSED OVER for ${progress.nextRankTitle}: Competing officers edged you out (Board Odds ${finalPassOddsPct}%, Score ${board.playerScore}/100). 1-year cooldown active until ${state.year + 1} — ${tip}.`;
 
     return {
       promoted: false,
@@ -1886,6 +2308,7 @@ export function attemptForcePromotionReview(
         ...state,
         forceCareer: {
           ...fc,
+          boardCooldownUntilYear: state.year + 1,
           lastPromotionBoardNote: note,
           promotionPassedOverCount: (fc.promotionPassedOverCount ?? 0) + 1,
           serviceLog: [
@@ -1903,59 +2326,144 @@ export function attemptForcePromotionReview(
 
   const promo = promoteForceCareerRank(
     state,
-    `Selected by Promotion Board (Score ${board.playerScore}/100 vs Rival ${rivalScore}/100) for ${progress.nextRankTitle}!`
+    `Selected by Competitive Promotion Board (Odds ${finalPassOddsPct}%, Score ${board.playerScore}/100) for ${progress.nextRankTitle}!`
   );
   return { state: promo.state, promoted: promo.promoted, passedOver: false, message: promo.message };
 }
 
-export function completeForceSpecialistCourse(
+export interface CourseEligibilityResult {
+  canEnroll: boolean;
+  completed: boolean;
+  isCurrentlyEnrolled: boolean;
+  otherCourseInProgress: boolean;
+  cooldownUntilYear: number | null;
+  blockedReason: string | null;
+  checklist: ForcePromotionCheckItem[];
+}
+
+export function getCourseEligibility(
   state: GameState,
-  courseId: ForceSpecialistCourseId,
-  rng: ForceRng = Math.random
-): { state: GameState; ok: boolean; passed: boolean; message: string } {
+  courseId: ForceSpecialistCourseId
+): CourseEligibilityResult {
+  const spec = FORCE_SPECIALIST_COURSES.find((c) => c.id === courseId);
+  const fc = state.forceCareer;
+  if (!spec || !fc || !fc.active || spec.branch !== fc.branch) {
+    return {
+      canEnroll: false,
+      completed: false,
+      isCurrentlyEnrolled: false,
+      otherCourseInProgress: false,
+      cooldownUntilYear: null,
+      blockedReason: 'Course unavailable for current service branch.',
+      checklist: [],
+    };
+  }
+  const completed = (fc.completedCourses ?? []).includes(courseId);
+  const activeCourse = fc.activeCourseTraining ?? null;
+  const isCurrentlyEnrolled = activeCourse?.courseId === courseId;
+  const otherCourseInProgress = Boolean(activeCourse && activeCourse.courseId !== courseId);
+  const cooldownRaw = fc.courseCooldowns?.[courseId];
+  const cooldownUntilYear = typeof cooldownRaw === 'number' && cooldownRaw > state.year ? cooldownRaw : null;
+  const crimeBlocked = hasBlockingCriminalRecord(state);
+  const judgmentBlocked = hasUnpaidCourtJudgment(state);
+  const priorOps = getTotalPriorForceOps(fc);
+  const rankOk = fc.rankIndex >= spec.minRankIndex;
+  const smartsOk = state.stats.smarts >= spec.minSmarts;
+  const discOk = fc.discipline >= spec.minDiscipline;
+  const readOk = fc.readiness >= spec.minReadiness;
+  const opsOk = priorOps >= spec.minOpsRequired;
+  const cleanOk = !crimeBlocked && !judgmentBlocked && (fc.promotionFreezeUntilYear ?? 0) <= state.year;
+  const apOk = state.actionPoints >= spec.apCost;
+  const cashOk = state.bankBalance >= spec.cost;
+
+  const checklist: ForcePromotionCheckItem[] = [
+    { label: 'Rank', met: rankOk, detail: spec.minRankLabel },
+    { label: 'Smarts', met: smartsOk, detail: `${state.stats.smarts}/${spec.minSmarts}` },
+    { label: 'Disc.', met: discOk, detail: `${fc.discipline}/${spec.minDiscipline}%` },
+    { label: 'Read.', met: readOk, detail: `${fc.readiness}/${spec.minReadiness}%` },
+    { label: fc.branch === 'police' ? 'Prior Ops/Arrests' : 'Prior Ops', met: opsOk, detail: `${priorOps}/${spec.minOpsRequired}` },
+    { label: 'Clean Record', met: cleanOk, detail: cleanOk ? 'Clear' : 'Blocked' },
+  ];
+
+  let blockedReason: string | null = null;
+  if (completed) {
+    blockedReason = 'Already graduated.';
+  } else if (isCurrentlyEnrolled) {
+    blockedReason = `Currently enrolled (${activeCourse?.halvesRemaining ?? 1} half-year turn(s) remaining).`;
+  } else if (otherCourseInProgress) {
+    blockedReason = 'Finish your active Academy course first.';
+  } else if (state.inPrisonYears > 0) {
+    blockedReason = 'Unavailable while incarcerated.';
+  } else if (cooldownUntilYear) {
+    blockedReason = `Washout cooldown — reapply in ${cooldownUntilYear}.`;
+  } else if (crimeBlocked) {
+    blockedReason = 'Criminal record blocks Academy clearance.';
+  } else if (judgmentBlocked) {
+    blockedReason = 'Unpaid court judgment blocks Academy enrollment.';
+  } else if ((fc.promotionFreezeUntilYear ?? 0) > state.year) {
+    blockedReason = `Disciplinary freeze blocks Academy until ${fc.promotionFreezeUntilYear}.`;
+  } else if (!rankOk) {
+    blockedReason = `Requires ${spec.minRankLabel}.`;
+  } else if (!opsOk) {
+    blockedReason = `Requires ${spec.minOpsRequired} prior ${fc.branch === 'police' ? 'arrests/commendations' : 'field ops'} (${priorOps}/${spec.minOpsRequired}).`;
+  } else if (!smartsOk) {
+    blockedReason = `Needs ${spec.minSmarts}+ Smarts (${state.stats.smarts}).`;
+  } else if (!discOk) {
+    blockedReason = `Needs ${spec.minDiscipline}% Discipline (${fc.discipline}%).`;
+  } else if (!readOk) {
+    blockedReason = `Needs ${spec.minReadiness}% Readiness (${fc.readiness}%).`;
+  } else if (!apOk) {
+    blockedReason = `Needs ${spec.apCost} AP to enroll.`;
+  } else if (!cashOk) {
+    blockedReason = `Needs ${fmtPula(spec.cost)} tuition.`;
+  }
+
+  return {
+    canEnroll: blockedReason === null,
+    completed,
+    isCurrentlyEnrolled,
+    otherCourseInProgress,
+    cooldownUntilYear,
+    blockedReason,
+    checklist,
+  };
+}
+
+export function enrollInForceSpecialistCourse(
+  state: GameState,
+  courseId: ForceSpecialistCourseId
+): { state: GameState; ok: boolean; enrolled: boolean; message: string } {
   const fc = state.forceCareer;
   if (!fc || !fc.active) {
-    return { state, ok: false, passed: false, message: 'Must be serving in Police or Military to attend Academy courses.' };
-  }
-  if (state.inPrisonYears > 0) {
-    return { state, ok: false, passed: false, message: 'Academy courses unavailable while incarcerated.' };
-  }
-  const spec = FORCE_SPECIALIST_COURSES.find((c) => c.id === courseId);
-  if (!spec) {
-    return { state, ok: false, passed: false, message: 'Unknown specialist course.' };
-  }
-  if (spec.branch !== fc.branch) {
     return {
       state,
       ok: false,
-      passed: false,
-      message: `${spec.title} is only open to ${spec.branch === 'police' ? 'Botswana Police Service' : 'Botswana Defence Force'} personnel.`,
+      enrolled: false,
+      message: 'Must be serving in Police or Military to attend Academy courses.',
     };
   }
-  if (hasBlockingCriminalRecord(state)) {
-    return { state, ok: false, passed: false, message: 'Criminal record blocks Academy security clearance.' };
+  const spec = FORCE_SPECIALIST_COURSES.find((c) => c.id === courseId);
+  if (!spec) {
+    return { state, ok: false, enrolled: false, message: 'Unknown specialist course.' };
   }
-  if ((fc.completedCourses ?? []).includes(courseId)) {
-    return { state, ok: false, passed: false, message: `Already completed ${spec.title} (${FORCE_BADGE_SPECS[spec.badgeId].name}).` };
+  const elig = getCourseEligibility(state, courseId);
+  if (!elig.canEnroll) {
+    return {
+      state,
+      ok: false,
+      enrolled: false,
+      message: elig.blockedReason ?? `Cannot enroll in ${spec.title}.`,
+    };
   }
-  if (fc.rankIndex < spec.minRankIndex) {
-    return { state, ok: false, passed: false, message: `Locked: ${spec.title} requires ${spec.minRankLabel}.` };
-  }
-  if (state.stats.smarts < spec.minSmarts) {
-    return { state, ok: false, passed: false, message: `Needs ${spec.minSmarts}+ Smarts for ${spec.title} (currently ${state.stats.smarts}).` };
-  }
-  if (fc.discipline < spec.minDiscipline) {
-    return { state, ok: false, passed: false, message: `Needs ${spec.minDiscipline}% Discipline for ${spec.title} (currently ${fc.discipline}%).` };
-  }
-  if (fc.readiness < spec.minReadiness) {
-    return { state, ok: false, passed: false, message: `Needs ${spec.minReadiness}% Readiness for ${spec.title} (currently ${fc.readiness}%).` };
-  }
-  if (state.actionPoints < spec.apCost) {
-    return { state, ok: false, passed: false, message: `Need ${spec.apCost} AP to enroll in ${spec.title}.` };
-  }
-  if (state.bankBalance < spec.cost) {
-    return { state, ok: false, passed: false, message: `Need ${fmtPula(spec.cost)} tuition & kit fee for ${spec.title}.` };
-  }
+
+  const training: ActiveForceCourseTraining = {
+    courseId,
+    startedYear: state.year,
+    startedHalf: (state.halfYear ?? 0) === 1 ? 1 : 0,
+    halvesTotal: spec.durationHalves,
+    halvesRemaining: spec.durationHalves,
+    tuitionPaid: spec.cost,
+  };
 
   let nextState = logBankTransaction(
     {
@@ -1966,92 +2474,319 @@ export function completeForceSpecialistCourse(
     spec.cost,
     'outflow',
     'education',
-    `Force Academy: ${spec.title}`
+    `Force Academy Tuition: ${spec.title}`
   );
 
-  const smartsBonus = Math.max(0, (state.stats.smarts - spec.minSmarts) * 0.004);
-  const discBonus = Math.max(0, (fc.discipline - spec.minDiscipline) * 0.003);
-  const passChance = Math.min(0.97, spec.basePassRate + smartsBonus + discBonus);
-  const passed = rng() < passChance;
-  const badgeSpec = FORCE_BADGE_SPECS[spec.badgeId];
+  const months = spec.durationHalves * 6;
+  const msg = `Enrolled in ${spec.title} (${months} months / ${spec.durationHalves} half-year turns). Tuition ${fmtPula(spec.cost)} paid. Complete all turns to sit the final Selection Exam.`;
 
-  if (!passed) {
-    const failMsg = `Did not pass ${spec.title} selection check (${Math.round(passChance * 100)}% odds). Raise Smarts/Readiness/Discipline before reapplying.`;
+  nextState = {
+    ...nextState,
+    forceCareer: {
+      ...fc,
+      activeCourseTraining: training,
+      serviceLog: [
+        mkServiceEntry(state.year, 'op', `Enrolled: ${spec.title}`, `${months}-month commitment began (${fmtPula(spec.cost)} tuition).`),
+        ...fc.serviceLog,
+      ].slice(0, 40),
+    },
+    logs: [
+      mkLog(state.age, state.year, 'career', `Academy Enrolled: ${spec.title}`, msg),
+      ...nextState.logs,
+    ].slice(0, 80),
+  };
+
+  return { state: nextState, ok: true, enrolled: true, message: msg };
+}
+
+export function advanceForceCourseTrainingHalfYear(
+  state: GameState,
+  rng: ForceRng = Math.random
+): { state: GameState; examOpened: boolean; message: string | null } {
+  const fc = state.forceCareer;
+  if (!fc || !fc.active || !fc.activeCourseTraining || state.inPrisonYears > 0) {
+    return { state, examOpened: false, message: null };
+  }
+  const training = fc.activeCourseTraining;
+  const spec = FORCE_SPECIALIST_COURSES.find((c) => c.id === training.courseId);
+  if (!spec) {
     return {
-      ok: true,
-      passed: false,
-      message: failMsg,
+      state: { ...state, forceCareer: { ...fc, activeCourseTraining: null } },
+      examOpened: false,
+      message: null,
+    };
+  }
+
+  const nextRemaining = training.halvesRemaining - 1;
+  const nextStress = clamp((state.stress ?? 10) + spec.monthlyStressDrain);
+
+  if (nextRemaining > 0) {
+    const msg = `Academy Progress: ${spec.title} (${training.halvesTotal - nextRemaining}/${training.halvesTotal} turns complete · ${nextRemaining * 6} mo left).`;
+    return {
+      examOpened: false,
+      message: msg,
       state: {
-        ...nextState,
+        ...state,
+        stress: nextStress,
         forceCareer: {
           ...fc,
-          serviceLog: [
-            mkServiceEntry(state.year, 'discipline', `Course Washout: ${spec.title}`, failMsg),
-            ...fc.serviceLog,
-          ].slice(0, 40),
+          activeCourseTraining: { ...training, halvesRemaining: nextRemaining },
+          readiness: clamp(fc.readiness + 1),
         },
-        logs: [mkLog(state.age, state.year, 'career', `Academy Washout: ${spec.title}`, failMsg), ...nextState.logs].slice(0, 80),
+        logs: [mkLog(state.age, state.year, 'career', `Academy Term Completed: ${spec.title}`, msg), ...state.logs].slice(0, 80),
       },
     };
   }
 
-  const nextCourses = [...(fc.completedCourses ?? []), courseId];
-  const nextBadges = (fc.earnedBadges ?? []).includes(spec.badgeId)
-    ? [...(fc.earnedBadges ?? [])]
-    : [...(fc.earnedBadges ?? []), spec.badgeId];
+  // Training finished -> NEVER auto-graduate! Open the interactive Academy Selection Exam modal!
+  const exam = createAcademyExamState({
+    courseId: spec.id,
+    branch: spec.branch,
+    courseTitle: spec.title,
+    badgeId: spec.badgeId,
+    discipline: fc.discipline,
+    readiness: fc.readiness,
+    stress: nextStress,
+    rng,
+  });
 
-  const discGain = courseId === 'pol_ssg' ? 8 : courseId === 'mil_commando' || courseId === 'mil_staff_college' || courseId === 'pol_command_college' ? 6 : 4;
-  const readGain = courseId === 'mil_paratrooper' ? 10 : courseId === 'mil_commando' || courseId === 'pol_ssg' ? 8 : 4;
-  const inflGain =
-    courseId === 'mil_staff_college' || courseId === 'pol_command_college'
-      ? 10
-      : courseId === 'mil_commando'
-      ? 8
-      : courseId === 'mil_pilot' || courseId === 'pol_cyber_forensics'
-      ? 5
-      : 4;
-
-  const updatedFc: ForceCareerState = {
-    ...fc,
-    completedCourses: nextCourses,
-    earnedBadges: nextBadges,
-    discipline: clamp(fc.discipline + discGain),
-    readiness: clamp(fc.readiness + readGain),
-    commendations: fc.commendations + 1,
-    serviceLog: [
-      mkServiceEntry(
-        state.year,
-        'honor',
-        `Graduated: ${spec.title} (${badgeSpec.name})`,
-        `Earned ${badgeSpec.name} insignia (${spec.perkSummary}).`
-      ),
-      ...fc.serviceLog,
-    ].slice(0, 40),
-  };
-
-  const updatedJob = buildForceJobState(fc.branch, fc.rankIndex, nextState.job, updatedFc);
-  const passMsg = `GRADUATED: ${spec.title}! Awarded ${badgeSpec.name} on your uniform (+${inflGain} Influence${spec.annualPayBonus > 0 ? `, +${fmtPula(spec.annualPayBonus)}/yr specialist pay` : ''}).`;
-
+  const examMsg = `Training complete for ${spec.title}! Report to the Selection Board for your ${exam.questions.length}-scenario oral exam.`;
   return {
-    ok: true,
-    passed: true,
-    message: passMsg,
+    examOpened: true,
+    message: examMsg,
     state: {
-      ...nextState,
+      ...state,
+      stress: nextStress,
+      activeModal:
+        state.activeModal.type === 'none'
+          ? { type: 'academy_exam', exam }
+          : state.activeModal,
+      forceCareer: {
+        ...fc,
+        activeCourseTraining: { ...training, halvesRemaining: 0 },
+        serviceLog: [
+          mkServiceEntry(state.year, 'op', `Exam Ready: ${spec.title}`, examMsg),
+          ...fc.serviceLog,
+        ].slice(0, 40),
+      },
+      logs: [mkLog(state.age, state.year, 'career', `Academy Exam Summons: ${spec.title}`, examMsg), ...state.logs].slice(0, 80),
+    },
+  };
+}
+
+export function answerAcademyExamQuestion(
+  state: GameState,
+  choiceId: string,
+  rng: ForceRng = Math.random
+): { state: GameState; ok: boolean; completed: boolean; passed: boolean; message: string } {
+  if (state.activeModal.type !== 'academy_exam') {
+    return { state, ok: false, completed: false, passed: false, message: 'No active Academy exam.' };
+  }
+  const exam = state.activeModal.exam;
+  const fc = state.forceCareer;
+  if (!fc || !fc.active) {
+    return { state: { ...state, activeModal: { type: 'none' } }, ok: false, completed: false, passed: false, message: 'No active uniformed service.' };
+  }
+  if (exam.completed) {
+    return { state, ok: false, completed: true, passed: exam.passed, message: exam.summaryMessage ?? 'Exam already completed.' };
+  }
+
+  const question = exam.questions[exam.currentIndex];
+  if (!question) {
+    return { state, ok: false, completed: true, passed: false, message: 'Exam question not found.' };
+  }
+  const chosen = question.choices.find((c) => c.id === choiceId);
+  const correctChoice = question.choices.find((c) => c.correct) ?? question.choices[0];
+  if (!chosen) {
+    return { state, ok: false, completed: false, passed: false, message: 'Select an option.' };
+  }
+
+  const record: AcademyExamAnswerRecord = {
+    questionId: question.id,
+    choiceId: chosen.id,
+    correct: chosen.correct,
+    feedback: chosen.feedback,
+    questionPrompt: question.prompt,
+    chosenText: chosen.text,
+    correctText: correctChoice.text,
+  };
+  const nextAnswers = [...exam.answers, record];
+  const isLast = exam.currentIndex + 1 >= exam.questions.length;
+
+  if (!isLast) {
+    return {
+      ok: true,
+      completed: false,
+      passed: false,
+      message: chosen.correct ? 'Strong call — answer recorded.' : 'Board noted a weak judgment call.',
+      state: {
+        ...state,
+        activeModal: {
+          type: 'academy_exam',
+          exam: {
+            ...exam,
+            answers: nextAnswers,
+            currentIndex: exam.currentIndex + 1,
+          },
+        },
+      },
+    };
+  }
+
+  // Final scoring & pass/washout outcome
+  const spec = FORCE_SPECIALIST_COURSES.find((c) => c.id === exam.courseId)!;
+  const badgeSpec = FORCE_BADGE_SPECS[spec.badgeId];
+  const correctCount = nextAnswers.filter((a) => a.correct).length;
+  const passed = correctCount >= exam.requiredCorrect;
+
+  if (passed) {
+    const nextCourses = (fc.completedCourses ?? []).includes(spec.id)
+      ? [...(fc.completedCourses ?? [])]
+      : [...(fc.completedCourses ?? []), spec.id];
+    const nextBadges = (fc.earnedBadges ?? []).includes(spec.badgeId)
+      ? [...(fc.earnedBadges ?? [])]
+      : [...(fc.earnedBadges ?? []), spec.badgeId];
+
+    const discGain = spec.id === 'pol_ssg' ? 8 : spec.id === 'mil_commando' || spec.id === 'mil_staff_college' || spec.id === 'pol_command_college' ? 6 : 4;
+    const readGain = spec.id === 'mil_paratrooper' ? 10 : spec.id === 'mil_commando' || spec.id === 'pol_ssg' ? 8 : 4;
+    const inflGain =
+      spec.id === 'mil_staff_college' || spec.id === 'pol_command_college'
+        ? 10
+        : spec.id === 'mil_commando'
+        ? 8
+        : spec.id === 'mil_pilot' || spec.id === 'pol_cyber_forensics'
+        ? 5
+        : 4;
+
+    const updatedFc: ForceCareerState = {
+      ...fc,
+      activeCourseTraining: null,
+      completedCourses: nextCourses,
+      earnedBadges: nextBadges,
+      discipline: clamp(fc.discipline + discGain),
+      readiness: clamp(fc.readiness + readGain),
+      commendations: fc.commendations + 1,
+      commendationsInCurrentRank: (fc.commendationsInCurrentRank ?? 0) + 1,
+      serviceLog: [
+        mkServiceEntry(
+          state.year,
+          'honor',
+          `Graduated: ${spec.title} (${badgeSpec.name})`,
+          `Passed Selection Board (${correctCount}/${exam.questions.length}). Awarded ${badgeSpec.name} (${spec.perkSummary}).`
+        ),
+        ...fc.serviceLog,
+      ].slice(0, 40),
+    };
+
+    const updatedJob = buildForceJobState(fc.branch, fc.rankIndex, state.job, updatedFc);
+    const passMsg = `PASSED (${correctCount}/${exam.questions.length})! Graduated ${spec.title} and earned ${badgeSpec.name} (+${inflGain} Influence${spec.annualPayBonus > 0 ? `, +${fmtPula(spec.annualPayBonus)}/yr` : ''}).`;
+
+    let nextState: GameState = {
+      ...state,
       forceCareer: updatedFc,
       job: updatedJob,
-      influence: clamp(nextState.influence + inflGain),
-      following: nextState.following + (inflGain >= 8 ? 350 : 120),
+      influence: clamp(state.influence + inflGain),
+      following: state.following + (inflGain >= 8 ? 350 : 120),
       stats: {
-        ...nextState.stats,
-        approval: clamp(nextState.stats.approval + 2),
-        integrity: clamp(nextState.stats.integrity + (courseId === 'pol_cyber_forensics' ? 5 : 1)),
+        ...state.stats,
+        approval: clamp(state.stats.approval + 2),
+        integrity: clamp(state.stats.integrity + (spec.id === 'pol_cyber_forensics' ? 5 : 1)),
       },
       logs: [
         mkLog(state.age, state.year, 'victory', `Earned ${badgeSpec.name}`, passMsg),
-        ...nextState.logs,
+        ...state.logs,
       ].slice(0, 80),
+      activeModal: {
+        type: 'academy_exam',
+        exam: {
+          ...exam,
+          answers: nextAnswers,
+          completed: true,
+          passed: true,
+          summaryMessage: passMsg,
+        },
+      },
+    };
+
+    nextState = publishChronicleArticle(nextState, {
+      year: state.year,
+      section: 'milestone',
+      kicker: fc.branch === 'police' ? 'BPS ACADEMY' : 'BDF ACADEMY',
+      headline: `${fc.rankTitle} ${state.playerName} Earns ${badgeSpec.name} Qualification`,
+      body: `After ${spec.durationHalves * 6} months of rigorous training and scoring ${correctCount}/${exam.questions.length} before the Selection Board, ${state.playerName} graduated from ${spec.title} and received the permanent ${badgeSpec.name} insignia.`,
+      isPlayerStory: true,
+      isLead: false,
+    });
+
+    return { ok: true, completed: true, passed: true, message: passMsg, state: nextState };
+  }
+
+  // FAIL / WASHOUT — NO badge, forfeit tuition/time, stress hit, 1–2 yr cooldown, non-repeating stern instructor bubble
+  const cooldownUntil = state.year + spec.cooldownYearsOnFail;
+  const washoutPick = pickNonRepeatingWashoutLine(state, fc.branch, rng);
+  const tuitionForfeited = fc.activeCourseTraining?.tuitionPaid ?? spec.cost;
+  const failMsg = `WASHOUT (${correctCount}/${exam.questions.length}, needed ${exam.requiredCorrect}): Failed ${spec.title}. Tuition ${fmtPula(tuitionForfeited)} forfeited, +10 Stress, reapply in ${cooldownUntil}.`;
+
+  return {
+    ok: true,
+    completed: true,
+    passed: false,
+    message: failMsg,
+    state: {
+      ...state,
+      stress: clamp((state.stress ?? 10) + 10),
+      spokenDialogueHistory: washoutPick.spokenDialogueHistory,
+      forceCareer: {
+        ...fc,
+        activeCourseTraining: null,
+        courseCooldowns: {
+          ...(fc.courseCooldowns ?? {}),
+          [spec.id]: cooldownUntil,
+        },
+        discipline: clamp(fc.discipline - 2),
+        serviceLog: [
+          mkServiceEntry(state.year, 'discipline', `Academy Washout: ${spec.title}`, failMsg),
+          ...fc.serviceLog,
+        ].slice(0, 40),
+      },
+      logs: [
+        mkLog(state.age, state.year, 'career', `Academy Washout: ${spec.title}`, failMsg),
+        ...state.logs,
+      ].slice(0, 80),
+      activeModal: {
+        type: 'academy_exam',
+        exam: {
+          ...exam,
+          answers: nextAnswers,
+          completed: true,
+          passed: false,
+          washoutLine: washoutPick.line,
+          summaryMessage: failMsg,
+          cooldownYears: spec.cooldownYearsOnFail,
+          tuitionForfeited,
+        },
+      },
     },
+  };
+}
+
+export function dismissAcademyExamModal(state: GameState): GameState {
+  if (state.activeModal.type !== 'academy_exam') return state;
+  return { ...state, activeModal: { type: 'none' } };
+}
+
+export function completeForceSpecialistCourse(
+  state: GameState,
+  courseId: ForceSpecialistCourseId,
+  _rng: ForceRng = Math.random
+): { state: GameState; ok: boolean; passed: boolean; message: string } {
+  // No instant 1-click graduation: delegates strictly to multi-turn enrollment.
+  const res = enrollInForceSpecialistCourse(state, courseId);
+  return {
+    state: res.state,
+    ok: res.ok,
+    passed: false,
+    message: res.message,
   };
 }
 
@@ -2071,6 +2806,7 @@ export function processAnnualForceTurn(
     ...fc,
     yearsServed: fc.yearsServed + 1,
     yearsInRank: fc.yearsInRank + 1,
+    countedOpsThisHalf: 0,
     operationsDoneThisHalf: [],
   };
 
@@ -2386,6 +3122,16 @@ export function policeStopAndSearch(
     const hasTraffic = hasForceBadge(state, 'traffic_wings');
     const hasCid = hasForceBadge(state, 'detective_shield');
     const reward = 600 + (hasTraffic ? 450 : 0) + (hasCid ? 300 : 0);
+    const countedNow = fc.countedOpsThisHalf ?? 0;
+    const withinHalfCap = countedNow < FORCE_OPS_CAP_PER_HALF;
+    const highStressHit = (state.stress ?? 0) >= 75;
+    const nextReprimands = highStressHit ? (fc.reprimandCount ?? 0) + 1 : fc.reprimandCount ?? 0;
+    const capNote = withinHalfCap
+      ? ''
+      : ` (Half-year counted ops cap ${FORCE_OPS_CAP_PER_HALF}/${FORCE_OPS_CAP_PER_HALF} reached — did not count toward rank progress.)`;
+    const stressNote = highStressHit
+      ? ' High-stress reprimand issued (-5 Discipline, -4 Performance).'
+      : '';
     let nextState: GameState = {
       ...state,
       ...patch,
@@ -2395,17 +3141,31 @@ export function policeStopAndSearch(
         ...state.stats,
         approval: clamp(state.stats.approval + 2),
       },
+      job: state.job
+        ? {
+            ...state.job,
+            performance: clamp(state.job.performance + (highStressHit ? -4 : 1)),
+          }
+        : state.job,
       forceCareer: {
         ...fc,
         commendations: fc.commendations + 1,
-        discipline: clamp(fc.discipline + 4),
-        readiness: clamp(fc.readiness + 3),
+        commendationsInCurrentRank: (fc.commendationsInCurrentRank ?? 0) + (withinHalfCap ? 1 : 0),
+        opsInCurrentRank: (fc.opsInCurrentRank ?? 0) + (withinHalfCap ? 1 : 0),
+        countedOpsThisHalf: withinHalfCap ? countedNow + 1 : countedNow,
+        reprimandCount: nextReprimands,
+        promotionFreezeUntilYear:
+          highStressHit && nextReprimands % 2 === 0
+            ? Math.max(fc.promotionFreezeUntilYear ?? 0, state.year + 2)
+            : fc.promotionFreezeUntilYear ?? null,
+        discipline: clamp(fc.discipline + (highStressHit ? -5 : 4)),
+        readiness: clamp(fc.readiness + (highStressHit ? -3 : 3)),
         serviceLog: [
           mkServiceEntry(
             state.year,
-            'commendation',
+            highStressHit ? 'discipline' : 'commendation',
             `Stop & Search Hit: ${target.name}`,
-            `Confiscated ${inspection.reason} (+${fmtPula(reward)} seizure stipend).`
+            `Confiscated ${inspection.reason} (+${fmtPula(reward)} seizure stipend).${capNote}${stressNote}`
           ),
           ...fc.serviceLog,
         ].slice(0, 40),
@@ -2414,9 +3174,9 @@ export function policeStopAndSearch(
         mkLog(
           state.age,
           state.year,
-          'victory',
+          highStressHit ? 'scandal' : 'victory',
           `Police Search Seizure: ${target.name}`,
-          `Found ${inspection.reason}! Citizen flagged for arrest (+1 Commendation, +${fmtPula(reward)} stipend).`
+          `Found ${inspection.reason}! Citizen flagged for arrest (+1 Commendation, +${fmtPula(reward)} stipend).${capNote}${stressNote}`
         ),
         ...state.logs,
       ].slice(0, 80),
@@ -2552,24 +3312,48 @@ export function policeArrestCitizen(
         ...state.stateMetrics,
         policeStrength: clamp(state.stateMetrics.policeStrength + 2),
       },
-      forceCareer: {
-        ...fc,
-        arrestsMade: fc.arrestsMade + 1,
-        validArrests: fc.validArrests + 1,
-        commendations: fc.commendations + 2,
-        discipline: clamp(fc.discipline + (hasForceBadge(state, 'tactical_unit') ? 8 : 6)),
-        readiness: clamp(fc.readiness + 4),
-        medals: nextMedals,
-        serviceLog: [
-          mkServiceEntry(
-            state.year,
-            'commendation',
-            `Arrested ${target.name} -> Magistrate Court`,
-            `Booked on verified evidence (${inspection.reason}).`
+      job: state.job
+        ? {
+            ...state.job,
+            performance: clamp(state.job.performance + ((state.stress ?? 0) >= 75 ? -5 : 2)),
+          }
+        : state.job,
+      forceCareer: (() => {
+        const countedNow = fc.countedOpsThisHalf ?? 0;
+        const withinHalfCap = countedNow < FORCE_OPS_CAP_PER_HALF;
+        const highStressHit = (state.stress ?? 0) >= 75;
+        const nextReprimands = highStressHit ? (fc.reprimandCount ?? 0) + 1 : fc.reprimandCount ?? 0;
+        return {
+          ...fc,
+          arrestsMade: fc.arrestsMade + 1,
+          validArrests: fc.validArrests + 1,
+          arrestsInCurrentRank: (fc.arrestsInCurrentRank ?? 0) + (withinHalfCap ? 1 : 0),
+          countedOpsThisHalf: withinHalfCap ? countedNow + 1 : countedNow,
+          reprimandCount: nextReprimands,
+          promotionFreezeUntilYear:
+            highStressHit && nextReprimands % 2 === 0
+              ? Math.max(fc.promotionFreezeUntilYear ?? 0, state.year + 2)
+              : fc.promotionFreezeUntilYear ?? null,
+          commendations: fc.commendations + 2,
+          commendationsInCurrentRank: (fc.commendationsInCurrentRank ?? 0) + (withinHalfCap ? 2 : 0),
+          discipline: clamp(
+            fc.discipline + (highStressHit ? -5 : hasForceBadge(state, 'tactical_unit') ? 8 : 6)
           ),
-          ...fc.serviceLog,
-        ].slice(0, 40),
-      },
+          readiness: clamp(fc.readiness + (highStressHit ? -3 : 4)),
+          medals: nextMedals,
+          serviceLog: [
+            mkServiceEntry(
+              state.year,
+              highStressHit ? 'discipline' : 'commendation',
+              `Arrested ${target.name} -> Magistrate Court`,
+              `Booked on verified evidence (${inspection.reason}).${
+                withinHalfCap ? '' : ` Half-year ops cap (${FORCE_OPS_CAP_PER_HALF}/${FORCE_OPS_CAP_PER_HALF}) reached.`
+              }${highStressHit ? ' High-stress reprimand issued.' : ''}`
+            ),
+            ...fc.serviceLog,
+          ].slice(0, 40),
+        };
+      })(),
       logs: [
         mkLog(state.age, state.year, 'victory', `Police Arrest: ${target.name}`, msg),
         ...state.logs,
@@ -2614,12 +3398,16 @@ export function policeArrestCitizen(
     ...fc,
     active: stillActive,
     dismissed: !stillActive,
+    ...(!stillActive
+      ? { retiredWithHonor: false, honorBranch: undefined, honorRankTitle: undefined }
+      : {}),
     rankIndex: nextRankIndex,
     rankTitle: getForceRankSpec('police', nextRankIndex).title,
     arrestsMade: fc.arrestsMade + 1,
     wrongfulArrests: fc.wrongfulArrests + 1,
     internalAffairsInvestigations: nextIa,
     lastScandalYear: state.year,
+    promotionFreezeUntilYear: state.year + 2,
     discipline: nextDiscipline,
     serviceLog: [
       mkServiceEntry(
@@ -2636,6 +3424,7 @@ export function policeArrestCitizen(
     state: {
       ...state,
       ...patch,
+      ...(!stillActive ? getRetiredCourtesyClearPatch() : {}),
       stress: nextStress,
       crimeHeat: clamp(state.crimeHeat + 10),
       stats: {
@@ -2728,6 +3517,7 @@ export function policeAbusePower(
       state: {
         ...nextState,
         ...patch,
+        ...(dismissed ? getRetiredCourtesyClearPatch() : {}),
         crimeHeat: clamp(nextState.crimeHeat + heatGain + 12),
         bannedFromGovJobs: dismissed ? true : nextState.bannedFromGovJobs,
         criminalRecord:
@@ -2743,11 +3533,15 @@ export function policeAbusePower(
           ...fc,
           active: !dismissed,
           dismissed,
+          ...(dismissed
+            ? { retiredWithHonor: false, honorBranch: undefined, honorRankTitle: undefined }
+            : {}),
           rankIndex: dismissed ? fc.rankIndex : demotedIndex,
           rankTitle: nextRankSpec.title,
           bribesTaken: bribeCount,
           internalAffairsInvestigations: nextIa,
           lastScandalYear: state.year,
+          promotionFreezeUntilYear: state.year + 3,
           discipline: clamp(fc.discipline - 22),
           serviceLog: [
             mkServiceEntry(
@@ -2859,13 +3653,32 @@ export function performMilitaryOperation(
     };
   }
 
+  const countedNow = fc.countedOpsThisHalf ?? 0;
+  const withinHalfCap = countedNow < FORCE_OPS_CAP_PER_HALF;
+  const highStressHit = (state.stress ?? 0) >= 75;
+  const nextReprimands = highStressHit ? (fc.reprimandCount ?? 0) + 1 : fc.reprimandCount ?? 0;
+
   let nextState: GameState = {
     ...state,
     stress: clamp((state.stress ?? 10) + spec.stressCost),
+    job: state.job
+      ? {
+          ...state.job,
+          performance: clamp(state.job.performance + (highStressHit ? -5 : 1)),
+        }
+      : state.job,
   };
   let nextFc: ForceCareerState = {
     ...fc,
     operationsCompleted: fc.operationsCompleted + 1,
+    opsInCurrentRank: (fc.opsInCurrentRank ?? 0) + (withinHalfCap ? 1 : 0),
+    countedOpsThisHalf: withinHalfCap ? countedNow + 1 : countedNow,
+    reprimandCount: nextReprimands,
+    discipline: highStressHit ? clamp(fc.discipline - 5) : fc.discipline,
+    promotionFreezeUntilYear:
+      highStressHit && nextReprimands % 2 === 0
+        ? Math.max(fc.promotionFreezeUntilYear ?? 0, state.year + 2)
+        : fc.promotionFreezeUntilYear ?? null,
     operationsDoneThisHalf: [...(fc.operationsDoneThisHalf ?? []), opKey],
   };
 
@@ -3260,6 +4073,7 @@ export function performMilitaryOperation(
       message: msg,
       state: {
         ...nextState,
+        ...getRetiredCourtesyClearPatch(),
         crimeHeat: clamp(nextState.crimeHeat + 30),
         bannedFromGovJobs: true,
         criminalRecord: nextState.criminalRecord.includes('Military Procurement Fraud (Court Martial)')
@@ -3276,6 +4090,9 @@ export function performMilitaryOperation(
           active: false,
           courtMartialed: true,
           dismissed: true,
+          retiredWithHonor: false,
+          honorBranch: undefined,
+          honorRankTitle: undefined,
           bribesTaken: nextFc.bribesTaken + 1,
           discipline: 10,
           serviceLog: [
@@ -3360,12 +4177,17 @@ export function retireForceWithHonour(
     `${employer} Honourable Retirement Gratuity (${fc.rankTitle})`
   );
 
-  const msg = `Retired with Honour as ${fc.rankTitle} (${employer})! Received ${fmtPula(gratuity)} pension gratuity, +${inflGain} Influence, +${approvalGain}% Approval, +${followersGain.toLocaleString()} Followers — ready for Party HQ & Elections!`;
+  const rankAbbrev = getForceRankAbbrev(fc.branch, fc.rankTitle);
+  const msg = `Retired with Honour as ${fc.rankTitle} (${employer})! Courtesy rank ${rankAbbrev} retained permanently. Received ${fmtPula(gratuity)} pension gratuity, +${inflGain} Influence, +${approvalGain}% Approval, +${followersGain.toLocaleString()} Followers — ready for Party HQ & Elections!`;
 
   nextState = {
     ...nextState,
     job: null,
     enteredPolitics: true,
+    retiredRankTitle: fc.rankTitle,
+    retiredRankAbbrev: rankAbbrev,
+    retiredService: fc.branch,
+    retirementStatus: 'honorable',
     influence: clamp(nextState.influence + inflGain),
     following: nextState.following + followersGain,
     popularityScore: clamp((nextState.popularityScore ?? 15) + (isTopRank ? 18 : 10)),
@@ -3397,7 +4219,7 @@ export function retireForceWithHonour(
           state.year,
           'honor',
           `Retired with Honour: ${fc.rankTitle}`,
-          `Stepped into civilian/political life with ${fmtPula(gratuity)} gratuity & full command prestige.`
+          `Stepped into civilian/political life as ${rankAbbrev} ${state.playerName} with ${fmtPula(gratuity)} gratuity & full command prestige.`
         ),
         ...fc.serviceLog,
       ].slice(0, 40),
@@ -3409,8 +4231,8 @@ export function retireForceWithHonour(
         editionNumber: Math.max(1, state.year - 2025),
         section: 'milestone' as const,
         kicker: fc.branch === 'police' ? 'POLICE COMMAND' : 'DEFENCE FORCE',
-        headline: `${fc.rankTitle} ${state.playerName} Retires With Honour to Eye Political Office`,
-        body: `After ${fc.yearsServed} years in ${employer} and ${fc.medals.length} medal(s), ${state.playerName} enters national politics with formidable public standing.`,
+        headline: `${rankAbbrev} ${state.playerName} Retires With Honour to Eye Political Office`,
+        body: `After ${fc.yearsServed} years in ${employer} and ${fc.medals.length} medal(s), ${rankAbbrev} ${state.playerName} enters national politics with formidable public standing.`,
         isPlayerStory: true,
         isLead: isTopRank,
       },

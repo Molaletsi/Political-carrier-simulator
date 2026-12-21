@@ -532,8 +532,23 @@ export function performWorkAction(
             integrity: clamp(state.stats.integrity - 16),
             approval: clamp(state.stats.approval - 10),
           },
+          ...(state.forceCareer?.active
+            ? {
+                retiredRankTitle: null,
+                retiredRankAbbrev: null,
+                retiredService: null,
+                retirementStatus: 'dishonorable' as const,
+              }
+            : {}),
           forceCareer: state.forceCareer?.active
-            ? { ...state.forceCareer, active: false, dismissed: true }
+            ? {
+                ...state.forceCareer,
+                active: false,
+                dismissed: true,
+                retiredWithHonor: false,
+                honorBranch: undefined,
+                honorRankTitle: undefined,
+              }
             : state.forceCareer,
           job: null,
           logs: [

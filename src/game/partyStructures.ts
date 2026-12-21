@@ -315,6 +315,32 @@ export function isPlayerLeaderOfOpposition(state: GameState): boolean {
   return playerSeats > 0 && playerSeats >= maxOppSeats;
 }
 
+export function isPlaceholderVpName(name?: string | null): boolean {
+  if (!name) return true;
+  const trimmed = name.trim();
+  if (!trimmed) return true;
+  return /^(sitting vice president|vacant|none|tbd|unknown|unknown leader|unassigned|placeholder)$/i.test(
+    trimmed
+  );
+}
+
+export function isPlayerVicePresident(state: GameState): boolean {
+  if (state.playerPartyId === 'IND') return false;
+  const rulingPartyId = state.stateMetrics.rulingPartyId;
+  if (state.playerPartyId !== rulingPartyId) return false;
+  if (isPlayerLeaderOfParty(state, rulingPartyId)) return false;
+  const rulingPartySeats =
+    state.stateMetrics.partySeats?.[rulingPartyId] ??
+    state.stateMetrics.rulingSeats ??
+    0;
+  if (rulingPartySeats <= 0) return false;
+  if (state.playerPartyRole === 'vice_president') return true;
+  const vpSlot = state.partyStructures?.[rulingPartyId]?.find(
+    (s) => s.role === 'vice_president'
+  );
+  return Boolean(vpSlot?.isPlayer);
+}
+
 export function resolvePlayerOfficeTitle(state: GameState): string {
   if (state.playerPartyId === 'IND') {
     const cappedOffice = Math.min(state.office, 3) as OfficeId;
@@ -322,6 +348,9 @@ export function resolvePlayerOfficeTitle(state: GameState): string {
   }
   if (state.office === 6) {
     return OFFICES[6].rulingTitle;
+  }
+  if (isPlayerVicePresident(state)) {
+    return OFFICES[5].rulingTitle;
   }
   if (state.office === 5) {
     if (state.route === 'ruling') return OFFICES[5].rulingTitle;
@@ -434,6 +463,8 @@ export function syncPoliticalRolesAndTitles(
     0;
   const isRulingPartyLeader =
     isRulingParty && isPartyPresident && rulingPartySeats > 0;
+  const isRulingPartyVp =
+    isRulingParty && isPartyVp && !isPartyPresident && rulingPartySeats > 0;
 
   let nextOffice: OfficeId = provisional.office;
   let nextMinistry = provisional.ministry;
@@ -448,6 +479,11 @@ export function syncPoliticalRolesAndTitles(
     // Unconditional Rule: Leader/Founder of the Ruling Party (majority OR governing plurality) IS President.
     // Winning or contesting an individual MP seat is NOT required.
     nextOffice = 6;
+    nextMinistry = null;
+  } else if (isRulingPartyVp) {
+    // Unconditional Rule: Vice President of the Ruling Party (majority OR governing plurality) IS Vice President.
+    // Never blocked by whether they won a personal MP seat, and never filled by an opposition politician or random MP.
+    nextOffice = 5;
     nextMinistry = null;
   } else if (provisional.office === 6) {
     if (!(isRulingParty && isPartyPresident)) {
@@ -473,7 +509,11 @@ export function syncPoliticalRolesAndTitles(
     nextMinistry = null;
   }
 
+  const nextIsVicePresident =
+    nextOffice === 5 && isRulingPartyVp && state.playerPartyId !== 'IND';
   const promotedToPresident = nextOffice === 6 && state.office !== 6;
+  const promotedToVicePresident =
+    nextIsVicePresident && !(state.office === 5 && state.route === 'ruling' && state.isVicePresident);
   const nextHighest = Math.max(provisional.highestOffice, nextOffice) as OfficeId;
   const clearSabotage =
     state.playerPartyId === 'IND' ||
@@ -484,11 +524,15 @@ export function syncPoliticalRolesAndTitles(
     office: nextOffice,
     highestOffice: nextHighest,
     ministry: nextMinistry,
-    activeContestedOffice: nextOffice === 6 ? null : provisional.activeContestedOffice,
-    primaryWonForOffice: nextOffice === 6 ? null : provisional.primaryWonForOffice,
-    primaryNominationSeat: nextOffice === 6 ? null : provisional.primaryNominationSeat,
+    isVicePresident: nextIsVicePresident,
+    activeContestedOffice:
+      nextOffice === 6 || nextIsVicePresident ? null : provisional.activeContestedOffice,
+    primaryWonForOffice:
+      nextOffice === 6 || nextIsVicePresident ? null : provisional.primaryWonForOffice,
+    primaryNominationSeat:
+      nextOffice === 6 || nextIsVicePresident ? null : provisional.primaryNominationSeat,
     pendingPrimaryApplications:
-      nextOffice === 6 ? [] : provisional.pendingPrimaryApplications,
+      nextOffice === 6 || nextIsVicePresident ? [] : provisional.pendingPrimaryApplications,
     leadershipSabotage: clearSabotage ? null : provisional.leadershipSabotage,
     yearsInCurrentOffice:
       nextOffice !== state.office ? 0 : provisional.yearsInCurrentOffice,
@@ -516,6 +560,40 @@ export function syncPoliticalRolesAndTitles(
           ...result.logs,
         ].slice(0, 80),
       };
+    }
+  }
+
+  if (promotedToVicePresident) {
+    const alreadyLoggedVp = result.logs.some(
+      (l) => l.year === result.year && l.headline.includes('Sworn In as Vice President')
+    );
+    const partyShort =
+      result.playerPartyId === 'CUSTOM' && result.customParty
+        ? result.customParty.shortCode
+        : result.playerPartyId;
+    if (!alreadyLoggedVp) {
+      result = {
+        ...result,
+        logs: [
+          mkLog(
+            result.age,
+            result.year,
+            'victory',
+            `Sworn In as Vice President (${partyShort} ${rulingPartySeats}/67)`,
+            `As Vice President of ${partyShort}, the governing party in Parliament (${rulingPartySeats}/67 seats), you unconditionally assumed the Vice Presidency of Botswana.`
+          ),
+          ...result.logs,
+        ].slice(0, 80),
+      };
+      result = publishChronicleArticle(result, {
+        year: result.year,
+        section: 'milestone',
+        kicker: 'State House Edition',
+        headline: `${result.playerName} Sworn In as Vice President of Botswana`,
+        body: `As Party Vice President of ruling ${partyShort} (${rulingPartySeats}/67 seats), ${result.playerName} automatically assumes the national Vice Presidency.`,
+        isPlayerStory: true,
+        isLead: true,
+      });
     }
   }
 
@@ -1174,7 +1252,14 @@ export function appointNpcToPartyRole(
   npcId: string
 ): GameState {
   if (!state.isPartyLeader || state.playerPartyId === 'IND') return state;
-  const npc = state.personnel.find((p) => p.id === npcId && p.alive && !p.retired);
+  // Strictly enforce party-member-only appointments (e.g., Ruling Party VP MUST be a party member).
+  const npc = state.personnel.find(
+    (p) =>
+      p.id === npcId &&
+      p.alive &&
+      !p.retired &&
+      p.partyId === state.playerPartyId
+  );
   if (!npc) return state;
 
   const nextStructures = { ...state.partyStructures };

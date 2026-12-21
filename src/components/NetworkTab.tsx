@@ -55,13 +55,17 @@ import {
   policeStopAndSearch,
   repayAllyLoan,
   savePhoneContact,
+  startDialogueSession,
 } from '../game/engine';
 import { SportsLeaguePanel } from './SportsLeaguePanel';
+import { ShowroomPanel } from './ShowroomPanel';
 import { CharacterAvatar } from './CharacterAvatar';
-import { resolveAvatarMoodFromContext } from '../game/avatarTraits';
+import { inferNpcGender, resolveAvatarMoodFromContext } from '../game/avatarTraits';
 import { PARTIES } from '../game/constants';
 import type { GameState, HousingPropertyId, PartyId, SecurityTier, WeddingTierId } from '../types/game';
 import { HomePlotDiorama } from './HomePlotDiorama';
+import { HouseIllustration, type HouseVisualId } from './HouseIllustration';
+import { VehicleIllustration, type VehicleModelId } from './VehicleIllustration';
 import {
   AlertTriangle,
   Baby,
@@ -78,6 +82,7 @@ import {
   KeyRound,
   Lock,
   MapPin,
+  MessageCircle,
   Phone,
   PhoneCall,
   Plane,
@@ -125,6 +130,7 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
   onDesignateHeir,
 }) => {
   const [subTab, setSubTab] = useState<NetworkSubTab>('lifestyle');
+  const [assetsView, setAssetsView] = useState<'showroom' | 'security_housing'>('showroom');
   const [peopleSubTab, setPeopleSubTab] = useState<'citizen' | 'politician' | 'allies'>('citizen');
   const [weddingTier, setWeddingTier] = useState<WeddingTierId>('classic');
   const [showSports, setShowSports] = useState(false);
@@ -909,6 +915,30 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
                             : 'Ask Out'}
                         </button>
                       )}
+                      <button
+                        type="button"
+                        data-testid={`people-talk-btn-${npc.id}`}
+                        disabled={locked}
+                        onClick={() => {
+                          const hasNpcGrudge = Boolean(getNpcGrudge(state, npc));
+                          const res = startDialogueSession(state, {
+                            channel: 'in_person',
+                            goal: hasNpcGrudge
+                              ? 'settle_dispute'
+                              : canRomance
+                              ? 'chat'
+                              : 'political_support',
+                            targetId: npc.id,
+                            targetKind: npc.roleType === 'politician' ? 'politician' : 'citizen',
+                          });
+                          if (res.ok) onUpdateState(res.state);
+                          else setPeopleFeedback({ tone: 'amber', text: res.message });
+                        }}
+                        className="btn-civic inline-flex items-center justify-center gap-1 rounded-lg border border-[#15803D] bg-[#15803D] px-1.5 py-1.5 text-[9.5px] font-extrabold text-white hover:bg-[#166534] disabled:opacity-40"
+                      >
+                        <MessageCircle className="h-3 w-3" />
+                        <span>{getNpcGrudge(state, npc) ? 'Settle Dispute' : 'Talk'}</span>
+                      </button>
                     </div>
 
                     {canRomance && (npc.relationshipType === 'dating' || npc.relationshipType === 'partner') && (
@@ -1282,9 +1312,42 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
         );
       })()}
 
-      {/* SUBTAB 1: PERSONAL SECURITY + HOUSING MARKET + LIFESTYLE ASSETS */}
+      {/* SUBTAB 1: SHOWROOM & REAL ESTATE + PERSONAL SECURITY + CLASSIC HOUSING */}
       {subTab === 'lifestyle' && (
         <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-1 rounded-xl border border-emerald-700/20 bg-white p-1 shadow-xs">
+            <button
+              type="button"
+              data-testid="assets-subview-showroom"
+              onClick={() => setAssetsView('showroom')}
+              className={`btn-civic rounded-lg py-2 px-2 text-[10.5px] font-extrabold transition-colors ${
+                assetsView === 'showroom'
+                  ? 'bg-[#15803D] text-[#FACC15] shadow-xs'
+                  : 'text-slate-600 hover:bg-emerald-50'
+              }`}
+            >
+              Showroom &amp; Real Estate
+            </button>
+            <button
+              type="button"
+              data-testid="assets-subview-security"
+              onClick={() => setAssetsView('security_housing')}
+              className={`btn-civic rounded-lg py-2 px-2 text-[10.5px] font-extrabold transition-colors ${
+                assetsView === 'security_housing'
+                  ? 'bg-[#15803D] text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-emerald-50'
+              }`}
+            >
+              Security &amp; Classic Housing
+            </button>
+          </div>
+
+          {assetsView === 'showroom' && (
+            <ShowroomPanel state={state} onUpdateState={onUpdateState} />
+          )}
+
+          {assetsView === 'security_housing' && (
+            <div className="space-y-3">
           {/* Personal Home Security & Burglary Protection */}
           <section
             data-testid="personal-security-section"
@@ -1497,6 +1560,7 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
                         : 'border-slate-200 bg-[#FAFAF9]'
                     }`}
                   >
+                    <HouseIllustration propertyId={spec.id} label={spec.name} />
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -1757,15 +1821,32 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
                 ? Car
                 : Home;
 
+            const vehicleVisualId: VehicleModelId | null =
+              asset.id === 'asset_sedan' || asset.id === 'asset_suv'
+                ? asset.id
+                : null;
+            const houseVisualId: HouseVisualId | null =
+              asset.id === 'asset_townhouse' ||
+              asset.id === 'asset_estate' ||
+              asset.id === 'asset_plot'
+                ? asset.id
+                : null;
+
             return (
               <div
                 key={asset.id}
-                className={`rounded-2xl border p-3 shadow-xs ${
+                className={`rounded-2xl border p-3 shadow-xs space-y-2 ${
                   owned
                     ? 'border-[#15803D]/50 bg-emerald-50/75'
                     : 'border-slate-200 bg-white'
                 }`}
               >
+                {vehicleVisualId && (
+                  <VehicleIllustration modelId={vehicleVisualId} label={asset.name} />
+                )}
+                {houseVisualId && (
+                  <HouseIllustration propertyId={houseVisualId} label={asset.name} />
+                )}
                 <div className="flex items-start justify-between gap-2.5">
                   <div>
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -1845,6 +1926,8 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
               </div>
             );
           })}
+            </div>
+          )}
         </div>
       )}
 
@@ -1975,6 +2058,25 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
                     <span>Defect (P18k)</span>
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  data-testid={`ally-talk-btn-${ally.id}`}
+                  disabled={locked}
+                  onClick={() => {
+                    const res = startDialogueSession(state, {
+                      channel: 'in_person',
+                      goal: 'political_support',
+                      targetId: ally.id,
+                      targetKind: 'ally',
+                    });
+                    if (res.ok) onUpdateState(res.state);
+                  }}
+                  className="btn-civic inline-flex items-center justify-center gap-1 rounded-xl border border-[#15803D] bg-[#15803D] py-1.5 text-[10px] font-extrabold text-white hover:bg-[#166534] disabled:opacity-40 min-h-[36px]"
+                >
+                  <MessageCircle className="h-3 w-3" />
+                  <span>Talk / Lobby</span>
+                </button>
               </div>
             </div>
           ))}
@@ -2011,6 +2113,11 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
                     <div className="flex items-center gap-2 min-w-0">
                       <CharacterAvatar
                         seed={state.spouse.name}
+                        gender={
+                          state.people?.find((p) => p.name === state.spouse?.name)?.gender ??
+                          state.phoneContacts?.find((c) => c.name === state.spouse?.name)?.gender ??
+                          inferNpcGender(state.spouse.name, 'spouse')
+                        }
                         role="spouse"
                         mood={
                           (state.spouse.happiness ?? state.spouse.loyalty) < 40
@@ -2075,6 +2182,33 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
                       </button>
                     ))}
                   </div>
+                  <button
+                    type="button"
+                    data-testid="spouse-talk-btn"
+                    disabled={locked}
+                    onClick={() => {
+                      const spouseId = state.spouse?.spouseNpcId ?? 'spouse';
+                      const hasSpouseGrudge = Boolean(
+                        getNpcGrudge(state, {
+                          id: spouseId,
+                          name: state.spouse?.name ?? '',
+                        })
+                      );
+                      const res = startDialogueSession(state, {
+                        channel: 'in_person',
+                        goal: hasSpouseGrudge ? 'settle_dispute' : 'chat',
+                        targetId: spouseId,
+                        targetKind: 'spouse',
+                        targetName: state.spouse?.name,
+                        targetGender: inferNpcGender(state.spouse?.name ?? 'Kabo'),
+                      });
+                      if (res.ok) onUpdateState(res.state);
+                    }}
+                    className="btn-civic flex w-full items-center justify-center gap-1.5 rounded-lg border border-[#15803D] bg-[#15803D] py-1.5 text-[10px] font-extrabold text-white hover:bg-[#166534] disabled:opacity-40"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" />
+                    <span>Talk With Spouse</span>
+                  </button>
                   {familyFeedback && (
                     <div className="text-[10px] font-bold text-[#15803D]">{familyFeedback}</div>
                   )}

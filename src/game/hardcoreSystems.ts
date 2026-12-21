@@ -30,8 +30,10 @@ import type {
 } from '../types/game';
 import { clamp, formatMoney, makeLog, makeRumor, type Rng } from './engine';
 import {
+  isPlaceholderVpName,
   isPlayerLeaderOfOpposition,
   isPlayerLeaderOfParty,
+  isPlayerVicePresident,
   syncPoliticalRolesAndTitles,
 } from './partyStructures';
 import { syncOfficialResidence } from './housingSystems';
@@ -149,6 +151,9 @@ export function getParliamentLeadershipInfo(state: GameState): {
   rulingSeats: number;
   hasMajority: boolean;
   presidentName: string;
+  vicePresidentName: string | null;
+  vicePresidentNpcId: string | null;
+  hasNamedVicePresident: boolean;
   officialOppositionPartyId: PartyId;
   officialOppositionSeats: number;
   leaderOfOppositionName: string;
@@ -168,12 +173,17 @@ export function getParliamentLeadershipInfo(state: GameState): {
   const rulingLeaderSlot = state.partyStructures?.[rulingPartyId]?.find(
     (s) => s.role === 'leader'
   );
+  const rulingVpSlot = state.partyStructures?.[rulingPartyId]?.find(
+    (s) => s.role === 'vice_president'
+  );
   const oppLeaderSlot = state.partyStructures?.[officialOppositionPartyId]?.find(
     (s) => s.role === 'leader'
   );
 
   const playerIsRulingLeader =
     state.office === 6 || isPlayerLeaderOfParty(state, rulingPartyId);
+  const playerIsRulingVp =
+    !playerIsRulingLeader && isPlayerVicePresident(state);
   const playerIsOppLeader =
     state.office >= 3 && isPlayerLeaderOfOpposition(state);
   const resolvedPresidentName = playerIsRulingLeader
@@ -184,6 +194,16 @@ export function getParliamentLeadershipInfo(state: GameState): {
     ? state.customParty.founderName
     : 'Unknown Leader';
 
+  // Strict Rule: Vice President MUST come strictly from the Ruling Party's Vice President.
+  // Never fall back to a random MP, opposition politician, or generic placeholder text.
+  const rawVpName = playerIsRulingVp
+    ? state.playerName
+    : rulingVpSlot && !rulingVpSlot.isPlayer
+    ? rulingVpSlot.holderName
+    : null;
+  const hasNamedVicePresident = !isPlaceholderVpName(rawVpName);
+  const resolvedVpName = hasNamedVicePresident ? rawVpName!.trim() : null;
+
   return {
     totalSeats: TOTAL_PARLIAMENT_SEATS,
     electedSeats: PARLIAMENT_ELECTED_SEATS,
@@ -193,6 +213,9 @@ export function getParliamentLeadershipInfo(state: GameState): {
     rulingSeats,
     hasMajority: rulingSeats >= PARLIAMENT_MAJORITY_SEATS,
     presidentName: resolvedPresidentName,
+    vicePresidentName: resolvedVpName,
+    vicePresidentNpcId: playerIsRulingVp ? null : hasNamedVicePresident ? (rulingVpSlot?.npcId ?? null) : null,
+    hasNamedVicePresident,
     officialOppositionPartyId,
     officialOppositionSeats,
     leaderOfOppositionName: playerIsOppLeader

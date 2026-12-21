@@ -28,15 +28,20 @@ export type AvatarMood = 'neutral' | 'happy' | 'angry' | 'smug' | 'worried' | 's
 
 export type AvatarHairStyle =
   | 'short_fade'
-  | 'afro'
-  | 'locs'
+  | 'buzz_cut'
+  | 'waves'
+  | 'low_afro'
+  | 'neat_part'
+  | 'clean_shaven'
+  | 'elder_cropped'
   | 'braids'
   | 'cornrows'
-  | 'neat_part'
-  | 'doek_headwrap'
+  | 'locs'
+  | 'twists'
   | 'bob_waves'
-  | 'clean_shaven'
-  | 'elder_cropped';
+  | 'afro_puff'
+  | 'doek_headwrap'
+  | 'short_cut';
 
 export type AvatarFacialHair = 'none' | 'trimmed_beard' | 'goatee' | 'neat_mustache';
 
@@ -176,25 +181,57 @@ const HEADWRAP_PALETTES = [
 
 const MALE_HAIR_STYLES: readonly AvatarHairStyle[] = [
   'short_fade',
-  'short_fade',
-  'neat_part',
-  'afro',
-  'cornrows',
-  'locs',
+  'buzz_cut',
   'clean_shaven',
+  'waves',
+  'low_afro',
+  'neat_part',
   'short_fade',
+  'buzz_cut',
 ];
 
 const FEMALE_HAIR_STYLES: readonly AvatarHairStyle[] = [
   'braids',
-  'locs',
-  'afro',
   'cornrows',
+  'locs',
+  'twists',
   'bob_waves',
+  'afro_puff',
   'doek_headwrap',
-  'braids',
-  'doek_headwrap',
+  'short_cut',
 ];
+
+const BOTSWANA_MALE_GIVEN_NAMES = new Set([
+  'kgosi', 'thabo', 'kabelo', 'tshepo', 'moemedi', 'kagiso', 'thato', 'bakang',
+  'tebogo', 'lefa', 'letlhogonolo', 'modise', 'obakeng', 'oteng', 'rre', 'tumelo',
+  'kabo', 'sechele', 'seretse', 'mokgweetsi', 'ian', 'festus', 'duma', 'gaborone',
+  'maano', 'moabi', 'mothusi', 'refilwe_m', 'thapelo', 'phenyo', 'bonolo_m',
+  'gomotsegang_m', 'ketshepile', 'lopang', 'mogomotsi', 'nonofo_m', 'onkgopotse',
+  'pule', 'ramotswa', 'seabelo', 'tau', 'thabang', 'tshiamo', 'wame_m', 'david',
+  'john', 'peter', 'samuel', 'joseph', 'michael', 'daniel', 'paul', 'james',
+  'simon', 'benson', 'charles', 'edward', 'george', 'henry', 'jacob', 'kefa',
+  'laurent', 'moses', 'nathan', 'oscar', 'patrick', 'richard', 'stephen', 'thomas',
+  'victor', 'william', 'bame', 'boikaego', 'goabaone', 'itireleng', 'katlego_m',
+  'kealeboga', 'lebakeng', 'molaodi', 'motsisi', 'mpho_m', 'nyaladzi', 'osego',
+  'realeboga', 'tumo', 'tshwaragano', 'gaolatlhe', 'motsepe', 'rapula', 'seth',
+  'kb', 'sir', 'mr', 'chief', 'colonel', 'general', 'commander',
+]);
+
+const BOTSWANA_FEMALE_GIVEN_NAMES = new Set([
+  'boitumelo', 'lerato', 'neo', 'lesego', 'onalenna', 'phatsimo', 'goitseone',
+  'oratile', 'kefilwe', 'masego', 'naledi', 'lorato', 'kelebogile', 'botshelo',
+  'dintle', 'gaone', 'gorata', 'itsholeng', 'keneilwe', 'lebogang', 'lone',
+  'mampho', 'mmabatho', 'mmakgotso', 'mmale', 'modiegi', 'motswadi', 'naniki',
+  'nozipho', 'oaitse', 'onthusitse', 'pelonomi', 'precious', 'refilwe', 'sethunya',
+  'thandi', 'tsholofelo', 'unity', 'warona', 'tshegofatso', 'bontle', 'changu',
+  'dikeledi', 'grace', 'hope', 'joy', 'mary', 'sarah', 'anna', 'ruth', 'esther',
+  'elizabeth', 'patience', 'faith', 'mercy', 'blessing', 'beauty', 'charity',
+  'dorcas', 'eunice', 'flora', 'gloria', 'helen', 'irene', 'jane', 'karen',
+  'linda', 'martha', 'naomi', 'olive', 'prisca', 'rebecca', 'stella', 'veronica',
+  'ama', 'kabo_f', 'kgomotso', 'kutlwano', 'makgotso', 'mmatli', 'mpolokeng',
+  'nomsa', 'nyathi', 'oabile', 'palesa', 'reabetswe', 'selina', 'taboka',
+  'tshireletso', 'zinhle', 'mma', 'mrs', 'ms', 'miss', 'madam',
+]);
 
 export function hashAvatarSeed(seed: string): number {
   let h = 2166136261;
@@ -203,6 +240,33 @@ export function hashAvatarSeed(seed: string): number {
     h = Math.imul(h, 16777619);
   }
   return h >>> 0;
+}
+
+/**
+ * Deterministically infers a stable gender from a character's name or ID when
+ * a legacy save or generated NPC is missing an explicit `gender` field.
+ */
+export function inferNpcGender(nameOrSeed?: string, fallbackRole?: AvatarRole): NpcGender {
+  const cleaned = (nameOrSeed ?? '').trim();
+  if (!cleaned) {
+    return fallbackRole === 'judge' || fallbackRole === 'sheriff' ? 'male' : 'male';
+  }
+
+  // Strip common honorifics/titles before checking the first given name
+  const normalized = cleaned
+    .toLowerCase()
+    .replace(/\b(hon|dr|prof|kgosi|adv|justice|judge|sheriff|col|gen|brig|maj|capt|lt|sgt|cpl|pvt|wo|supt|insp|const|cmdr|commissioner|deputy|president|vp|mp|councillor|cllr|minister|sir|lord)\b\.?/gi, ' ')
+    .replace(/[^a-z\s_-]/g, ' ')
+    .trim();
+
+  const tokens = normalized.split(/[\s_-]+/).filter(Boolean);
+  for (const tok of tokens) {
+    if (BOTSWANA_FEMALE_GIVEN_NAMES.has(tok)) return 'female';
+    if (BOTSWANA_MALE_GIVEN_NAMES.has(tok)) return 'male';
+  }
+
+  if (fallbackRole === 'judge' || fallbackRole === 'sheriff') return 'male';
+  return hashAvatarSeed(cleaned.toLowerCase()) % 2 === 0 ? 'male' : 'female';
 }
 
 export function resolveAvatarSizePx(size: AvatarSize = 'lg'): number {
@@ -268,7 +332,9 @@ export function resolveAvatarTraits(options: AvatarTraitOptions = {}): ResolvedA
   const h3 = hashAvatarSeed(`${seedKey}::layer3`);
 
   const gender: NpcGender =
-    options.gender ?? (role === 'judge' || role === 'sheriff' ? 'male' : h % 2 === 0 ? 'male' : 'female');
+    options.gender === 'female' || options.gender === 'male'
+      ? options.gender
+      : inferNpcGender(options.seed, role);
 
   const age =
     options.age ??
@@ -295,16 +361,16 @@ export function resolveAvatarTraits(options: AvatarTraitOptions = {}): ResolvedA
 
   const faceShapes: AvatarFaceShape[] = ['oval', 'square', 'soft'];
   const faceShape: AvatarFaceShape =
-    gender === 'female' && h3 % 3 === 1 ? 'soft' : faceShapes[(h >> 3) % faceShapes.length];
+    gender === 'female' && h3 % 3 === 1 ? 'soft' : faceShapes[(h >>> 3) % faceShapes.length];
 
   const isElder = age >= 56;
   const hairPool = gender === 'female' ? FEMALE_HAIR_STYLES : MALE_HAIR_STYLES;
-  let hairStyle: AvatarHairStyle = hairPool[(h2 >> 2) % hairPool.length];
+  let hairStyle: AvatarHairStyle = hairPool[(h2 >>> 2) % hairPool.length];
   if (isElder && gender === 'male' && h3 % 3 === 0) {
     hairStyle = 'elder_cropped';
   }
   if (role === 'judge') {
-    hairStyle = 'elder_cropped';
+    hairStyle = gender === 'female' ? 'short_cut' : 'elder_cropped';
   }
 
   const hairPalette: HairPalette = isElder || role === 'judge'
@@ -319,10 +385,11 @@ export function resolveAvatarTraits(options: AvatarTraitOptions = {}): ResolvedA
         shadow: '#09090B',
       };
 
+  // STRICT GENDER MATCH: zero facial hair for females ever
   let facialHair: AvatarFacialHair = 'none';
   if (gender === 'male' && role !== 'judge' && (h3 % 10) < 5) {
     const fChoices: AvatarFacialHair[] = ['trimmed_beard', 'goatee', 'neat_mustache', 'trimmed_beard'];
-    facialHair = fChoices[(h2 >> 5) % fChoices.length];
+    facialHair = fChoices[(h2 >>> 5) % fChoices.length];
   }
 
   let eyewear: AvatarEyewear = 'none';
@@ -338,9 +405,12 @@ export function resolveAvatarTraits(options: AvatarTraitOptions = {}): ResolvedA
     eyewear = 'tortoise';
   }
 
+  // STRICT GENDER MATCH: earrings for females only (never males)
   const hasEarrings =
-    (gender === 'female' && role !== 'military' && role !== 'police' && role !== 'judge') ||
-    (wealthTier === 'Tycoon' && gender === 'female');
+    gender === 'female' &&
+    role !== 'military' &&
+    role !== 'police' &&
+    role !== 'judge';
 
   const hw = HEADWRAP_PALETTES[h2 % HEADWRAP_PALETTES.length];
   const casual = CASUAL_PALETTES[h3 % CASUAL_PALETTES.length];

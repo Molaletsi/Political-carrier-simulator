@@ -120,6 +120,7 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
     <div
       data-testid={testId}
       data-avatar-role={traits.role}
+      data-avatar-gender={traits.gender}
       data-avatar-mood={traits.mood}
       data-badges={dataBadges}
       title={title}
@@ -241,17 +242,23 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
             ))}
           </g>
         )}
-        {traits.showHeadgear === 'none' && traits.hairStyle === 'afro' && (
+        {traits.showHeadgear === 'none' && traits.hairStyle === 'low_afro' && (
           <circle
             cx="60"
-            cy="42"
-            r="34"
+            cy="40"
+            r="27"
             fill={`url(#hair_${uid})`}
             stroke={traits.hairPalette.shadow}
-            strokeWidth="1.5"
+            strokeWidth="1.3"
           />
         )}
-        {traits.showHeadgear === 'none' && traits.hairStyle === 'locs' && (
+        {traits.showHeadgear === 'none' && traits.gender === 'female' && traits.hairStyle === 'afro_puff' && (
+          <g fill={`url(#hair_${uid})`} stroke={traits.hairPalette.shadow} strokeWidth="1.4">
+            <circle cx="60" cy="18" r="15.5" />
+            <circle cx="60" cy="40" r="27" />
+          </g>
+        )}
+        {traits.showHeadgear === 'none' && traits.gender === 'female' && traits.hairStyle === 'locs' && (
           <g fill={`url(#hair_${uid})`} stroke={traits.hairPalette.shadow} strokeWidth="1.1">
             {[29, 34, 39, 81, 86, 91].map((lx, idx) => (
               <rect
@@ -265,7 +272,21 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
             ))}
           </g>
         )}
-        {traits.showHeadgear === 'none' && traits.hairStyle === 'braids' && (
+        {traits.showHeadgear === 'none' && traits.gender === 'female' && traits.hairStyle === 'twists' && (
+          <g fill={`url(#hair_${uid})`} stroke={traits.hairPalette.shadow} strokeWidth="1">
+            {[30, 35, 40, 80, 85, 90].map((tx, idx) => (
+              <rect
+                key={tx}
+                x={tx - 2.6}
+                y={34 + (idx % 2) * 2.5}
+                width="5.2"
+                height="42"
+                rx="2.6"
+              />
+            ))}
+          </g>
+        )}
+        {traits.showHeadgear === 'none' && traits.gender === 'female' && traits.hairStyle === 'braids' && (
           <g fill={`url(#hair_${uid})`} stroke={traits.hairPalette.shadow} strokeWidth="1">
             {[28, 33, 38, 82, 87, 92].map((bx, idx) => (
               <rect
@@ -279,7 +300,7 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
             ))}
           </g>
         )}
-        {traits.showHeadgear === 'none' && traits.hairStyle === 'bob_waves' && (
+        {traits.showHeadgear === 'none' && traits.gender === 'female' && traits.hairStyle === 'bob_waves' && (
           <path
             d="M 29 52 C 28 24, 42 16, 60 16 C 78 16, 92 24, 91 52 C 92 68, 87 79, 81 82 L 77 45 L 43 45 L 39 82 C 33 79, 28 68, 29 52 Z"
             fill={`url(#hair_${uid})`}
@@ -674,7 +695,7 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
           <path d="M 35 51 Q 33.5 54 35.5 57" fill="none" stroke={traits.skin.shadow} strokeWidth="1.1" />
           <ellipse cx="84.5" cy="54" rx="4.2" ry="6.6" fill={traits.skin.mid} stroke={traits.skin.shadow} strokeWidth="1.2" />
           <path d="M 85 51 Q 86.5 54 84.5 57" fill="none" stroke={traits.skin.shadow} strokeWidth="1.1" />
-          {traits.hasEarrings && (
+          {traits.gender === 'female' && traits.hasEarrings && (
             <g fill={`url(#gold_${uid})`} stroke="#713F12" strokeWidth="0.7">
               <circle cx="34.5" cy="61" r="2.1" />
               <circle cx="85.5" cy="61" r="2.1" />
@@ -688,24 +709,24 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
         </g>
 
         {/* Cheek & Forehead Highlights */}
-        <ellipse cx="44" cy="60" rx="5.5" ry="3.2" fill={traits.skin.cheek} opacity="0.28" />
-        <ellipse cx="76" cy="60" rx="5.5" ry="3.2" fill={traits.skin.cheek} opacity="0.28" />
+        <ellipse cx="44" cy="60" rx="5.5" ry="3.2" fill={traits.skin.cheek} opacity={traits.gender === 'female' ? '0.36' : '0.26'} />
+        <ellipse cx="76" cy="60" rx="5.5" ry="3.2" fill={traits.skin.cheek} opacity={traits.gender === 'female' ? '0.36' : '0.26'} />
         <ellipse cx="60" cy="34" rx="11" ry="4.5" fill="#FFFFFF" opacity="0.08" />
 
-        {/* 6. FACIAL HAIR (MALE ONLY) */}
-        {traits.facialHair === 'trimmed_beard' && (
+        {/* 6. FACIAL HAIR (STRICTLY MALE ONLY) */}
+        {traits.gender === 'male' && traits.facialHair === 'trimmed_beard' && (
           <g fill={`url(#hair_${uid})`} opacity="0.92">
             <path d="M 37 58 C 38 71, 47 81, 60 82 C 73 81, 82 71, 83 58 C 81 66, 75 71, 67 72 C 63 70, 57 70, 53 72 C 45 71, 39 66, 37 58 Z" />
             <path d="M 50 67 Q 60 64 70 67 Q 65 69.5 60 68.5 Q 55 69.5 50 67 Z" />
           </g>
         )}
-        {traits.facialHair === 'goatee' && (
+        {traits.gender === 'male' && traits.facialHair === 'goatee' && (
           <g fill={`url(#hair_${uid})`} opacity="0.92">
             <path d="M 52 74 C 52 80, 56 83, 60 83 C 64 83, 68 80, 68 74 Q 60 76 52 74 Z" />
             <path d="M 50 67 Q 60 64.2 70 67 Q 65 69 60 68.2 Q 55 69 50 67 Z" />
           </g>
         )}
-        {traits.facialHair === 'neat_mustache' && (
+        {traits.gender === 'male' && traits.facialHair === 'neat_mustache' && (
           <path
             d="M 49 67.5 Q 60 63.8 71 67.5 Q 65 69.2 60 68.2 Q 55 69.2 49 67.5 Z"
             fill={`url(#hair_${uid})`}
@@ -745,7 +766,7 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
               {/* Specular Catchlights */}
               <circle cx={ex + 1.1} cy="49.5" r="0.95" fill="#FFFFFF" />
               <circle cx={ex - 1.0} cy="51.4" r="0.45" fill="#FFFFFF" opacity="0.7" />
-              {/* Upper Eyelid Line */}
+              {/* Upper Eyelid Line & Female Lashes */}
               <path
                 d={`M ${ex - 6.3} 50.4 Q ${ex} ${eyeSquintY - 2.3} ${ex + 6.3} 50.4`}
                 fill="none"
@@ -753,6 +774,12 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
                 strokeWidth={traits.gender === 'female' ? '1.9' : '1.5'}
                 strokeLinecap="round"
               />
+              {traits.gender === 'female' && (
+                <g stroke="#18181B" strokeWidth="1.2" strokeLinecap="round">
+                  <line x1={ex - 6.1} y1="49.7" x2={ex - 7.8} y2="48.1" />
+                  <line x1={ex + 6.1} y1="49.7" x2={ex + 7.8} y2="48.1" />
+                </g>
+              )}
               {idx === 0 && isAngryOrStern && (
                 <path d="M 58.2 42 L 58.8 46 M 61.8 42 L 61.2 46" stroke={traits.skin.shadow} strokeWidth="1.1" strokeLinecap="round" />
               )}
@@ -760,8 +787,13 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
           );
         })}
 
-        {/* 9. DYNAMIC MOOD EYEBROWS */}
-        <g fill="none" stroke={traits.hairPalette.shadow} strokeWidth="2.1" strokeLinecap="round">
+        {/* 9. DYNAMIC MOOD EYEBROWS (SOFTER ARCH FOR FEMALES) */}
+        <g
+          fill="none"
+          stroke={traits.hairPalette.shadow}
+          strokeWidth={traits.gender === 'female' ? '1.55' : '2.25'}
+          strokeLinecap="round"
+        >
           {traits.mood === 'neutral' && (
             <>
               <path d="M 41 44.5 Q 47.5 42 54 44" />
@@ -884,6 +916,25 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
                 <path d="M 46 23 Q 60 19 74 23" fill="none" stroke="#FFFFFF" strokeWidth="1.3" opacity="0.16" strokeLinecap="round" />
               </g>
             )}
+            {traits.hairStyle === 'buzz_cut' && (
+              <path
+                d="M 36.2 43 C 36 25, 46 19, 60 19 C 74 19, 84 25, 83.8 43 C 80 33, 72 30, 60 30 C 48 30, 40 33, 36.2 43 Z"
+                fill={`url(#hair_${uid})`}
+                opacity="0.88"
+              />
+            )}
+            {traits.hairStyle === 'waves' && (
+              <g>
+                <path
+                  d="M 35.5 44 C 35 23, 46 17, 60 17 C 74 17, 85 23, 84.5 44 C 81 33, 73 29, 60 29 C 47 29, 39 33, 35.5 44 Z"
+                  fill={`url(#hair_${uid})`}
+                  stroke={traits.hairPalette.shadow}
+                  strokeWidth="1.2"
+                />
+                <path d="M 43 24 Q 52 21 60 24 T 77 24" fill="none" stroke={traits.hairPalette.highlight} strokeWidth="1.3" strokeLinecap="round" />
+                <path d="M 41 28 Q 51 25 60 28 T 79 28" fill="none" stroke={traits.hairPalette.highlight} strokeWidth="1.2" strokeLinecap="round" opacity="0.85" />
+              </g>
+            )}
             {traits.hairStyle === 'neat_part' && (
               <g>
                 <path
@@ -895,7 +946,24 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
                 <path d="M 47 24 L 54 30" stroke={traits.skin.mid} strokeWidth="1.1" opacity="0.6" />
               </g>
             )}
-            {traits.hairStyle === 'cornrows' && (
+            {traits.hairStyle === 'low_afro' && (
+              <path
+                d="M 36 41 C 41 30, 50 27, 60 27 C 70 27, 79 30, 84 41 C 80 29, 70 24, 60 24 C 50 24, 40 29, 36 41 Z"
+                fill={`url(#hair_${uid})`}
+              />
+            )}
+            {traits.gender === 'female' && traits.hairStyle === 'short_cut' && (
+              <g>
+                <path
+                  d="M 35 45 C 35 22, 46 16, 60 16 C 74 16, 85 22, 85 45 C 80 34, 72 28, 60 28 C 48 28, 40 34, 35 45 Z"
+                  fill={`url(#hair_${uid})`}
+                  stroke={traits.hairPalette.shadow}
+                  strokeWidth="1.2"
+                />
+                <path d="M 44 26 Q 53 20 64 23" fill="none" stroke={traits.hairPalette.highlight} strokeWidth="1.4" strokeLinecap="round" />
+              </g>
+            )}
+            {traits.gender === 'female' && traits.hairStyle === 'cornrows' && (
               <g>
                 <path
                   d="M 36 42 C 36 22, 46 16, 60 16 C 74 16, 84 22, 84 42 C 79 32, 70 28, 60 28 C 50 28, 41 32, 36 42 Z"
@@ -913,7 +981,7 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
                 ))}
               </g>
             )}
-            {(traits.hairStyle === 'locs' || traits.hairStyle === 'braids' || traits.hairStyle === 'bob_waves') && (
+            {traits.gender === 'female' && (traits.hairStyle === 'locs' || traits.hairStyle === 'braids' || traits.hairStyle === 'bob_waves' || traits.hairStyle === 'twists') && (
               <path
                 d="M 35.5 43 C 36 21, 47 16, 60 16 C 73 16, 84 21, 84.5 43 C 80 32, 71 27, 60 27 C 49 27, 40 32, 35.5 43 Z"
                 fill={`url(#hair_${uid})`}
@@ -921,11 +989,15 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
                 strokeWidth="1.2"
               />
             )}
-            {traits.hairStyle === 'afro' && (
-              <path
-                d="M 36 40 C 41 29, 50 26, 60 26 C 70 26, 79 29, 84 40 C 80 28, 70 23, 60 23 C 50 23, 40 28, 36 40 Z"
-                fill={`url(#hair_${uid})`}
-              />
+            {traits.gender === 'female' && traits.hairStyle === 'afro_puff' && (
+              <g>
+                <path
+                  d="M 36 41 C 41 30, 50 27, 60 27 C 70 27, 79 30, 84 41 C 80 29, 70 24, 60 24 C 50 24, 40 29, 36 41 Z"
+                  fill={`url(#hair_${uid})`}
+                />
+                {/* Gold hairband at puff base */}
+                <path d="M 48 25 Q 60 29 72 25" fill="none" stroke="#FACC15" strokeWidth="2.1" strokeLinecap="round" />
+              </g>
             )}
             {traits.hairStyle === 'clean_shaven' && (
               <path
@@ -937,7 +1009,7 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
                 strokeLinecap="round"
               />
             )}
-            {traits.hairStyle === 'doek_headwrap' && (
+            {traits.gender === 'female' && traits.hairStyle === 'doek_headwrap' && (
               <g>
                 <path
                   d="M 33 43 C 31 18, 44 10, 60 10 C 76 10, 89 18, 87 43 C 81 33, 72 30, 60 30 C 48 30, 39 33, 33 43 Z"

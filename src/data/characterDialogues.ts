@@ -26,9 +26,11 @@ export type PlayerRankDialogueTier =
   | 'defence_commander';
 
 export function getPlayerRankDialogueTier(
-  state: Pick<GameState, 'office' | 'companies' | 'businesses' | 'forceCareer'>
+  state: Pick<GameState, 'office' | 'companies' | 'businesses' | 'forceCareer'> & {
+    isVicePresident?: boolean;
+  }
 ): PlayerRankDialogueTier {
-  if (state.office >= 4) return 'minister_president';
+  if (state.office >= 4 || state.isVicePresident) return 'minister_president';
   if (state.forceCareer?.active) {
     if (state.forceCareer.branch === 'police' && state.forceCareer.rankIndex >= 12) {
       return 'police_commissioner';
@@ -633,6 +635,54 @@ export const CHARACTER_DIALOGUE_POOLS: Record<
       'Good afternoon, Commander! My uncle served years ago and still talks about BDF brass—always respectful to hear from you!',
       'Salute, Defence Force Commander! Let me know how the community can back our uniformed men and women this year.',
       'Dumela, Chief Commander! From Gaborone barracks to the northern borders, everybody knows your uniform carries real weight.',
+    ]),
+    trash_talk_retired_military: makeLines('aly_ttrm', [
+      'General, I know you left the force, but I’m not testing you — let us keep this respectful!',
+      'Even out of uniform, Major, people still sit up straight when you call. Message received, Sir/Madam.',
+      'Easy now, Commander — retired or not, nobody in Gaborone forgets how disciplined you ran the barracks.',
+      'Respect to your service record, Sir/Madam! I’m lowering my voice right now — truce accepted.',
+      'You hung up the camouflage, not the authority! Fine, I’ll keep my tone polite on your line.',
+      'I heard you’re a civilian now, Colonel, though your voice still snaps like parade ground orders!',
+      'Copy that, Brigadier! Retired brass still commands attention — let us cool down before this hits Facebook.',
+      'Salute to your past uniform, Sir/Madam, genuinely — nobody picks a careless argument with a senior veteran.',
+      'Even off the active roster, Colonel, half the ward still remembers your command presence. Peace!',
+      'Loud and clear, Major! Let us keep private disagreements civil and leave the parade-ground tone at ease.',
+    ]),
+    trash_talk_retired_police: makeLines('aly_ttrp', [
+      'Commissioner, I know you retired, but half the detectives at Central Station still answer your calls — let us keep it civil!',
+      'Even out of uniform, Chief, nobody forgets your badge or your contacts in Police HQ. Calm down, Sir/Madam!',
+      'Message received, Inspector! You may be in civilian clothes now, but you still talk like station command.',
+      'Full respect to your years on the force, Sir/Madam — dropping my sarcasm immediately!',
+      'Retired or active, a senior officer knows too many files for me to pick a fight over WhatsApp.',
+      'Easy, Commissioner! I respect the uniform you earned — let us cool down before this lands in the Chronicle.',
+      'Steady on, Chief! Even after leaving headquarters, your Police Service reputation keeps folks polite.',
+      'No argument from me, Inspector — I know how sharp former station commanders stay after retirement!',
+      'Sir/Madam, seeing a veteran Commissioner angry on my screen still makes me sit upright. Truce accepted!',
+      'Copy that, Chief! You earned every pip on that old shoulder board, so let us keep this exchange neighbourly.',
+    ]),
+    retired_officer_greeting_military: makeLines('aly_rogm', [
+      'Even out of uniform, people still sit up straight when you call! Dumela, Sir/Madam — how is civilian life?',
+      'Good day, Commander! Gaborone still speaks warmly of your BDF service — honoured to hear from you.',
+      'Dumela! I know you retired with honour, General, and that respect never expires in our ward.',
+      'Greetings! Your medals and years in the Defence Force still open doors across Botswana.',
+      'Always a privilege hearing from a decorated veteran officer — what is the latest, Sir/Madam?',
+      'Respect to your service! Retired or running for office, your military discipline stands out.',
+      'Good afternoon, Colonel! Folks at the kgotla still mention how steady your command was in the BDF.',
+      'Dumela, Major! Leaving the barracks with honour is rare — always glad to stay in touch with you.',
+      'Greetings, Sir/Madam! My uncle remembers serving alongside officers like you — wishing you a great year.',
+      'Honoured to pick up your call, Commander! Retired officers carry real credibility in Gaborone politics.',
+    ]),
+    retired_officer_greeting_police: makeLines('aly_rogp', [
+      'Dumela, Chief! Even out of uniform, everyone remembers the clean record you built in the Police Service.',
+      'Good day, Commissioner! Folks around town still salute your years keeping Botswana safe.',
+      'Honoured to hear from you, Sir/Madam! Leaving the station with honour says everything about your character.',
+      'Greetings! You may wear civilian suits now, but your reputation across Police HQ still carries serious weight.',
+      'Dumela! My family still appreciates your service on the beat and at headquarters — how are you keeping?',
+      'Respect, Sir/Madam! A retired officer with a spotless record is always welcome in this neighbourhood.',
+      'Good afternoon, Inspector! Even the mall patrol guys still mention how fair you ran the district.',
+      'Dumela, Commissioner! Civilian life suits you, though everyone knows your word still carries badge weight.',
+      'Always good hearing from a veteran of Botswana Police — let me know how our ward can back your next chapter!',
+      'Greetings, Chief! Clean retirement, sharp instincts, zero scandals — that is how you finish a police career.',
     ]),
     manager_excuses: makeLines('mgr_exc', [
       'Boss, that missing Pula? Uh… a stray goat wandered into the storeroom and ate two receipt books!',

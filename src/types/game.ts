@@ -1863,6 +1863,8 @@ export type ActiveModal =
       rigInfluenceCost: number;
     }
   | { type: 'general_election_tally'; tally: ElectionNightTallyState }
+  | { type: 'national_milestone'; milestone: NationalMilestoneRecord }
+  | { type: 'academy_exam'; exam: AcademyExamState }
   | {
       type: 'primary_election_reminder';
       targetGeneralYear: number;
@@ -1924,6 +1926,7 @@ export type ActiveModal =
   | { type: 'workplace_event'; event: WorkplaceEventState }
   | { type: 'incoming_call'; call: IncomingCallState }
   | { type: 'phone_text_message'; message: PhoneTextState }
+  | { type: 'dialogue'; session: DialogueSession }
   | { type: 'legacy'; summary: DeathSummary };
 
 export type AllyWealthTier = 'Modest' | 'Comfortable' | 'Wealthy' | 'Tycoon';
@@ -2074,6 +2077,11 @@ export interface BankStatementEntry {
 export interface GameState {
   screen: 'title' | 'playing' | 'gameover';
   playerName: string;
+  playerGender?: NpcGender;
+  retiredRankTitle?: string | null;
+  retiredRankAbbrev?: string | null;
+  retiredService?: 'military' | 'police' | null;
+  retirementStatus?: 'honorable' | 'dishonorable' | null;
   avatarSeed: number;
   country: CountrySpec;
   homeVillage: string;
@@ -2267,6 +2275,63 @@ export interface GameState {
   businessOperations?: Record<string, BusinessOperationRecord>;
   npcLoanReceivables?: NpcLoanReceivable[];
   forceCareer?: ForceCareerState | null;
+  isVicePresident?: boolean;
+  milestoneState?: NationalMilestoneState;
+  nationalMilestones?: NationalMilestoneRecord[];
+  parentalLegacyMilestones?: NationalMilestoneRecord[];
+  ownedVehicles?: ShowroomVehicleId[];
+  activeVehicleId?: ShowroomVehicleId | null;
+  ownedShowroomEstates?: ShowroomEstateId[];
+  primaryShowroomEstateId?: ShowroomEstateId | null;
+  rentedOutShowroomEstates?: ShowroomEstateId[];
+  inheritedVehicleIds?: ShowroomVehicleId[];
+  inheritedShowroomEstateIds?: ShowroomEstateId[];
+}
+
+export type NationalMilestoneId =
+  | 'debt_free_nation'
+  | 'economic_boom'
+  | 'low_unemployment'
+  | 'infrastructure_legacy'
+  | 'historic_mandate'
+  | 'clean_governance_streak';
+
+export interface MilestoneCitizenBubble {
+  id: string;
+  speakerName: string;
+  speakerRole: 'Citizen' | 'Worker' | 'Elder' | 'Youth';
+  line: string;
+}
+
+export interface NationalMilestoneRecord {
+  id: NationalMilestoneId;
+  uid: string;
+  title: string;
+  kicker: string;
+  summary: string;
+  statHighlight: string;
+  achievedYear: number;
+  achievedAge: number;
+  officeTitle: string;
+  leaderName: string;
+  generation: number;
+  approvalBonus: number;
+  influenceBonus: number;
+  followersBonus: number;
+  trustBonus: number;
+  citizenBubbles: MilestoneCitizenBubble[];
+  isParentalLegacy?: boolean;
+}
+
+export interface NationalMilestoneState {
+  everInNationalDebt: boolean;
+  initialDebtSeen: number;
+  cleanExecutiveYears: number;
+  hadMajorScandalThisTerm: boolean;
+  lastScandalYearSeen: number | null;
+  consecutiveExecutiveTerms: number;
+  infraProjectsCompleted: number;
+  pendingCelebrationIds: string[];
 }
 
 export type ForceBranch = 'police' | 'military';
@@ -2331,6 +2396,61 @@ export interface ForceServiceEntry {
   tone: 'commendation' | 'op' | 'discipline' | 'promotion' | 'honor';
 }
 
+export interface ActiveForceCourseTraining {
+  courseId: ForceSpecialistCourseId;
+  startedYear: number;
+  startedHalf: 0 | 1;
+  halvesTotal: number;
+  halvesRemaining: number;
+  tuitionPaid: number;
+}
+
+export interface AcademyExamChoice {
+  id: string;
+  text: string;
+  correct: boolean;
+  feedback: string;
+}
+
+export interface AcademyExamQuestion {
+  id: string;
+  scenario: string;
+  prompt: string;
+  choices: AcademyExamChoice[];
+}
+
+export interface AcademyExamAnswerRecord {
+  questionId: string;
+  choiceId: string;
+  correct: boolean;
+  feedback: string;
+  questionPrompt: string;
+  chosenText: string;
+  correctText: string;
+}
+
+export interface AcademyExamState {
+  courseId: ForceSpecialistCourseId;
+  branch: ForceBranch;
+  courseTitle: string;
+  badgeId: ForceBadgeId;
+  instructorName: string;
+  instructorRankTitle: string;
+  instructorRankIndex: number;
+  instructorSeed: string;
+  requiredCorrect: number;
+  graceApplied?: boolean;
+  questions: AcademyExamQuestion[];
+  currentIndex: number;
+  answers: AcademyExamAnswerRecord[];
+  completed: boolean;
+  passed: boolean;
+  washoutLine?: string | null;
+  summaryMessage?: string | null;
+  cooldownYears?: number;
+  tuitionForfeited?: number;
+}
+
 export interface ForceCareerState {
   active: boolean;
   branch: ForceBranch;
@@ -2348,11 +2468,20 @@ export interface ForceCareerState {
   wrongfulArrests: number;
   bribesTaken: number;
   operationsCompleted: number;
+  opsInCurrentRank?: number;
+  arrestsInCurrentRank?: number;
+  commendationsInCurrentRank?: number;
+  countedOpsThisHalf?: number;
+  promotionFreezeUntilYear?: number | null;
+  boardCooldownUntilYear?: number | null;
+  reprimandCount?: number;
   operationsDoneThisHalf: string[];
   medals: ForceMedalRecord[];
   serviceLog: ForceServiceEntry[];
   completedCourses?: ForceSpecialistCourseId[];
   earnedBadges?: ForceBadgeId[];
+  activeCourseTraining?: ActiveForceCourseTraining | null;
+  courseCooldowns?: Partial<Record<ForceSpecialistCourseId, number>>;
   lastPromotionBoardNote?: string | null;
   promotionPassedOverCount?: number;
   lastScandalYear?: number | null;
@@ -2393,4 +2522,140 @@ export interface HousingPropertySpec {
   description: string;
 }
 
+export type ShowroomVehicleId =
+  | 'veh_tshwaragano_compact'
+  | 'veh_kalahari_cruiser'
+  | 'veh_gaborone_sedan'
+  | 'veh_okavango_defender'
+  | 'veh_presidential_cruiser';
 
+export interface ShowroomVehicleSpec {
+  id: ShowroomVehicleId;
+  name: string;
+  tierLabel: string;
+  price: number;
+  monthlyUpkeep: number;
+  annualUpkeep: number;
+  influenceBonus: number;
+  approvalBonus: number;
+  protectionBonus: number;
+  collateralPct: number;
+  isLuxury: boolean;
+  requiresSeniorOfficial?: boolean;
+  plateCode: string;
+  tagline: string;
+  description: string;
+}
+
+export type ShowroomEstateId =
+  | 'estate_self_built'
+  | 'estate_tlokweng_suburban'
+  | 'estate_phakalane_villa'
+  | 'estate_gaborone_north';
+
+export interface ShowroomEstateSpec {
+  id: ShowroomEstateId;
+  name: string;
+  locationLabel: string;
+  tierLevel: 1 | 2 | 3 | 4;
+  price: number;
+  monthlyUpkeep: number;
+  annualUpkeep: number;
+  monthlyRentIncome: number;
+  annualRentIncome: number;
+  influenceBonus: number;
+  approvalBonus: number;
+  protectionBonus: number;
+  collateralPct: number;
+  isExecutive: boolean;
+  tagline: string;
+  description: string;
+  features: string[];
+}
+
+export type DialogueChannel = 'in_person' | 'phone' | 'whatsapp';
+
+export type DialogueMood =
+  | 'Hostile'
+  | 'Angry'
+  | 'Annoyed'
+  | 'Neutral'
+  | 'Warm'
+  | 'Happy'
+  | 'Convinced';
+
+export type DialogueTone =
+  | 'friendly'
+  | 'persuade'
+  | 'bribe'
+  | 'assertive'
+  | 'insult';
+
+export type DialogueGoal =
+  | 'chat'
+  | 'ask_loan'
+  | 'payment_extension'
+  | 'settle_dispute'
+  | 'political_support'
+  | 'romance_flirt'
+  | 'confront_manager'
+  | 'give_orders';
+
+export type DialogueTargetKind =
+  | 'citizen'
+  | 'politician'
+  | 'ally'
+  | 'bank'
+  | 'police'
+  | 'manager'
+  | 'worker'
+  | 'spouse'
+  | 'subordinate'
+  | 'contact';
+
+export interface DialogueTurnMessage {
+  id: string;
+  speaker: 'player' | 'npc' | 'system';
+  tone?: DialogueTone;
+  text: string;
+  moodAfter?: DialogueMood;
+}
+
+export interface DialogueChoice {
+  id: string;
+  tone: DialogueTone;
+  label: string;
+  hint: string;
+  cost?: number;
+  disabled?: boolean;
+  disabledReason?: string;
+}
+
+export interface DialogueSession {
+  id: string;
+  channel: DialogueChannel;
+  goal: DialogueGoal;
+  targetId: string;
+  targetName: string;
+  targetRole: string;
+  targetKind: DialogueTargetKind;
+  npcGender: NpcGender;
+  npcBadge?: string;
+  npcPartyColor?: string;
+  npcWealthTier?: AllyWealthTier;
+  mood: DialogueMood;
+  moodScore: number;
+  turn: number;
+  maxTurns: number;
+  insultCount: number;
+  outcome: 'ongoing' | 'agreed' | 'walked_out' | 'ended';
+  outcomeSummary?: string;
+  npcLine: string;
+  history: DialogueTurnMessage[];
+  choices: DialogueChoice[];
+  loanId?: string;
+  requestedAmount?: number;
+  entityId?: string;
+  statementEntryId?: string;
+  receivableId?: string;
+}

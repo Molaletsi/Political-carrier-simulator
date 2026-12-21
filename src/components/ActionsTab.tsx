@@ -9,14 +9,16 @@ import {
   applyForVacancy,
   canAccessRebelHQ,
   canUseCorporateLobbying,
-  completeForceSpecialistCourse,
   computeForceBoardScore,
   enrollInCourse,
+  enrollInForceSpecialistCourse,
   enrollInTradeCourse,
   evaluateVacancyEligibility,
   filterGrievancesForRole,
   formatMoney,
+  formatPlayerDisplayName,
   generateTradeHustleGigs,
+  getCourseEligibility,
   getCourseSpec,
   getCoursesForBranch,
   getForcePromotionProgress,
@@ -48,6 +50,7 @@ import {
   Banknote,
   Briefcase,
   Building,
+  CheckCircle2,
   Coffee,
   CreditCard,
   Crosshair,
@@ -57,6 +60,7 @@ import {
   Handshake,
   HeartPulse,
   Landmark,
+  Lock,
   MapPin,
   Mic,
   Shield,
@@ -74,6 +78,7 @@ import {
   ForceUniformAvatar,
 } from './GameArtwork';
 import { CharacterAvatar } from './CharacterAvatar';
+import { FORCE_OPS_CAP_PER_HALF } from '../game/forceCareers';
 import { GrievancesPanel } from './GrievancesPanel';
 import { BusinessEmpirePanel } from './BusinessEmpirePanel';
 
@@ -182,6 +187,11 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
   );
   const jobContacts = state.jobContacts ?? [];
   const networkBonus = getWorkContactPoliticalBonus(state);
+  const isMilitaryService = Boolean(
+    state.job?.forceBranch === 'military' ||
+      (state.forceCareer?.active && state.forceCareer.branch === 'military')
+  );
+  const showCivilianOrPoliceJob = Boolean(state.job && !isMilitaryService);
 
   const runWorkAction = (action: WorkActionId) => {
     const res = performWorkAction(state, action);
@@ -416,14 +426,20 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
                     <GraduationCap className="h-4 w-4 text-[#15803D]" />
                     <span>Education &amp; Career Status</span>
                   </span>
-                  <span className="font-mono-tabular text-[#15803D]">
-                    {state.job ? `P${state.job.salary.toLocaleString('en-US')}/yr` : 'Unemployed'}
-                  </span>
+                  {showCivilianOrPoliceJob && state.job ? (
+                    <span className="font-mono-tabular text-[#15803D]">
+                      P{state.job.salary.toLocaleString('en-US')}/yr
+                    </span>
+                  ) : isMilitaryService ? null : (
+                    <span className="font-mono-tabular text-[#15803D]">
+                      Unemployed
+                    </span>
+                  )}
                 </div>
 
                 {state.hasDoctorate && (
                   <div className="rounded-lg bg-amber-100 border border-amber-300 px-2.5 py-1 text-[10px] font-extrabold text-[#92400E]">
-                    Doctorate Awarded — Official Title Active: {state.playerName}
+                    Doctorate Awarded — Official Title Active: {formatPlayerDisplayName(state)}
                   </div>
                 )}
 
@@ -466,8 +482,29 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
                   )}
                 </div>
 
-                {/* AT WORK INTERACTIVE PANEL */}
-                {state.job && (() => {
+                {/* Military careers are managed exclusively inside the dedicated Military tab */}
+                {isMilitaryService && (
+                  <div
+                    data-testid="military-tab-redirect"
+                    className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[10.5px] font-bold text-[#14532D]"
+                  >
+                    <span>Active service is managed in the Military tab.</span>
+                    {onOpenMilitaryTab && (
+                      <button
+                        type="button"
+                        data-testid="open-military-hq-btn"
+                        onClick={onOpenMilitaryTab}
+                        className="btn-civic shrink-0 inline-flex items-center gap-1 rounded-lg bg-[#15803D] px-2.5 py-1 text-[9.5px] font-extrabold text-white hover:bg-[#166534]"
+                      >
+                        <Shield className="h-3 w-3" />
+                        <span>Open Military</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* AT WORK INTERACTIVE PANEL (Civilian & Police only; Military lives in Military tab) */}
+                {showCivilianOrPoliceJob && state.job && (() => {
                   const perf = state.job.performance ?? 62;
                   const boss = state.job.bossApproval ?? 66;
                   const stress = state.job.stress ?? 20;
@@ -520,11 +557,11 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
                         </div>
                       </div>
 
-                      {state.forceCareer?.active && state.forceCareer.branch !== 'military' && (() => {
+                      {state.forceCareer?.active && state.forceCareer.branch === 'police' && (() => {
                         const fc = state.forceCareer;
                         const prog = getForcePromotionProgress(state);
                         const blockedRecord = hasBlockingCriminalRecord(state);
-                        const isPolice = fc.branch === 'police';
+                        const isPolice = true;
                         return (
                           <div
                             data-testid="force-career-status-card"
@@ -541,6 +578,7 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
                                   rankIndex={fc.rankIndex}
                                   earnedBadges={fc.earnedBadges}
                                   seed={state.playerName}
+                                  gender={state.playerGender}
                                   age={state.age}
                                   mood="stern"
                                   size={50}
@@ -599,10 +637,11 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
                                       : `Next Rank: ${prog.nextRankTitle}`}
                                   </span>
                                   <span className="font-mono-tabular text-[#15803D]">
+                                    Ops Cap {fc.countedOpsThisHalf ?? 0}/{FORCE_OPS_CAP_PER_HALF} ·{' '}
                                     {prog.requirements?.tierLabel
                                       ? `${prog.requirements.tierLabel}${
                                           prog.requirements.boardCompetitive
-                                            ? ` · Board ${prog.boardScore} vs ${computeForceBoardScore(state, fc.rankIndex + 1).rivalBenchmark}`
+                                            ? ` · Base Board Odds ${prog.requirements.baseBoardPassPct}%`
                                             : ''
                                         } · `
                                       : ''}
@@ -618,19 +657,48 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
                                   />
                                 </div>
                                 {!prog.isTopRank && prog.checklist.length > 0 && (
-                                  <div className="flex flex-wrap gap-1 pt-0.5">
-                                    {prog.checklist.map((item) => (
-                                      <span
-                                        key={item.label}
-                                        className={`rounded border px-1 py-0 text-[8px] font-bold ${
-                                          item.met
-                                            ? 'border-emerald-300 bg-emerald-50 text-[#15803D]'
-                                            : 'border-slate-200 bg-white text-slate-600'
-                                        }`}
-                                      >
-                                        {item.met ? '✓' : '○'} {item.label}: {item.detail}
-                                      </span>
-                                    ))}
+                                  <div
+                                    data-testid="police-promotion-checklist"
+                                    className="grid grid-cols-1 gap-1 pt-0.5 sm:grid-cols-2"
+                                  >
+                                    {prog.checklist.map((item) => {
+                                      const isRedLock =
+                                        !item.met &&
+                                        (item.label.includes('Clean Record') ||
+                                          item.detail.includes('Frozen') ||
+                                          item.detail.includes('cooldown'));
+                                      return (
+                                        <div
+                                          key={item.label}
+                                          className={`flex items-center justify-between gap-1 rounded border px-1.5 py-0.5 text-[8px] font-bold ${
+                                            item.met
+                                              ? 'border-emerald-300 bg-emerald-50 text-[#15803D]'
+                                              : isRedLock
+                                              ? 'border-rose-300 bg-rose-50 text-rose-700'
+                                              : 'border-slate-200 bg-white text-slate-600'
+                                          }`}
+                                        >
+                                          <span className="inline-flex items-center gap-1 min-w-0 truncate">
+                                            {item.met ? (
+                                              <CheckCircle2 className="h-2.5 w-2.5 shrink-0 text-[#15803D]" />
+                                            ) : (
+                                              <Lock
+                                                className={`h-2.5 w-2.5 shrink-0 ${
+                                                  isRedLock ? 'text-rose-600' : 'text-slate-400'
+                                                }`}
+                                              />
+                                            )}
+                                            <span className="truncate">{item.label}</span>
+                                          </span>
+                                          <span className="font-mono-tabular shrink-0">{item.detail}</span>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                                {fc.boardCooldownUntilYear && fc.boardCooldownUntilYear > state.year && (
+                                  <div className="rounded-lg border border-rose-300 bg-rose-50 px-2 py-1 text-[8.5px] font-extrabold text-rose-700">
+                                    Board Cooldown Active — re-sit Promotion Board in {fc.boardCooldownUntilYear}.
                                   </div>
                                 )}
                                 {fc.lastPromotionBoardNote && (
@@ -659,7 +727,7 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
                               >
                                 <div className="flex items-center justify-between">
                                   <span className="text-[9.5px] font-extrabold uppercase text-[#1E3A8A]">
-                                    Police Specialist Academy &amp; Wings (1 AP)
+                                    Police Specialist Academy &amp; Wings
                                   </span>
                                   <span className="text-[9px] font-bold text-slate-500">
                                     {(fc.completedCourses ?? []).length}/5 Earned
@@ -667,33 +735,34 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
                                 </div>
                                 <div className="space-y-1">
                                   {getCoursesForBranch('police').map((course) => {
-                                    const completed = (fc.completedCourses ?? []).includes(course.id);
-                                    const canEnroll =
-                                      !completed &&
-                                      !locked &&
-                                      !blockedRecord &&
-                                      fc.rankIndex >= course.minRankIndex &&
-                                      state.stats.smarts >= course.minSmarts &&
-                                      fc.discipline >= course.minDiscipline &&
-                                      fc.readiness >= course.minReadiness &&
-                                      state.actionPoints >= course.apCost &&
-                                      state.bankBalance >= course.cost;
+                                    const elig = getCourseEligibility(state, course.id);
+                                    const activeTraining = fc.activeCourseTraining;
+                                    const completedHalves =
+                                      elig.isCurrentlyEnrolled && activeTraining
+                                        ? activeTraining.halvesTotal - activeTraining.halvesRemaining
+                                        : 0;
+                                    const trainingPct =
+                                      elig.isCurrentlyEnrolled && activeTraining
+                                        ? Math.round((completedHalves / Math.max(1, activeTraining.halvesTotal)) * 100)
+                                        : 0;
                                     return (
                                       <div
                                         key={course.id}
                                         data-testid={`police-course-${course.id}`}
-                                        className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-1.5 ${
-                                          completed
+                                        className={`flex items-start justify-between gap-2 rounded-lg border px-2 py-1.5 ${
+                                          elig.completed
                                             ? 'border-emerald-300 bg-emerald-50/70'
+                                            : elig.isCurrentlyEnrolled
+                                            ? 'border-[#FACC15] bg-amber-50/70'
                                             : 'border-slate-200 bg-[#FAFAF9]'
                                         }`}
                                       >
-                                        <div className="flex items-center gap-1.5 min-w-0">
+                                        <div className="flex items-start gap-1.5 min-w-0 flex-1">
                                           <ForceSpecialistBadgeIcon
                                             badgeId={course.badgeId}
-                                            className="h-6 w-6 shrink-0"
+                                            className="h-6 w-6 shrink-0 mt-0.5"
                                           />
-                                          <div className="min-w-0">
+                                          <div className="min-w-0 flex-1">
                                             <div className="flex flex-wrap items-center gap-1">
                                               <span className="text-[10px] font-black leading-tight text-[#1E293B]">
                                                 {course.title}
@@ -703,32 +772,83 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
                                                   Req ACP+
                                                 </span>
                                               )}
+                                              <span className="rounded bg-slate-200/80 px-1 text-[7.5px] font-extrabold text-slate-700">
+                                                {course.durationHalves * 6} mo
+                                              </span>
+                                              {elig.cooldownUntilYear && (
+                                                <span className="rounded bg-rose-100 px-1 text-[7.5px] font-extrabold text-rose-700">
+                                                  Reapply {elig.cooldownUntilYear}
+                                                </span>
+                                              )}
                                             </div>
                                             <div className="text-[8.5px] font-bold text-[#15803D]">
                                               {course.perkSummary}
                                             </div>
-                                            <div className="text-[8px] text-slate-500">
-                                              Req: {course.minRankLabel} · Smarts {course.minSmarts}+ · Disc {course.minDiscipline}% · P{course.cost.toLocaleString('en-US')}
-                                            </div>
+                                            {!elig.completed && (
+                                              <div className="mt-0.5 flex flex-wrap gap-1">
+                                                {elig.checklist.map((chk) => (
+                                                  <span
+                                                    key={chk.label}
+                                                    className={`inline-flex items-center gap-0.5 rounded border px-1 text-[7.5px] font-bold ${
+                                                      chk.met
+                                                        ? 'border-emerald-300 bg-emerald-50 text-[#15803D]'
+                                                        : 'border-slate-200 bg-white text-slate-500'
+                                                    }`}
+                                                  >
+                                                    {chk.met ? (
+                                                      <CheckCircle2 className="h-2.5 w-2.5" />
+                                                    ) : (
+                                                      <Lock className="h-2.5 w-2.5" />
+                                                    )}
+                                                    {chk.label}: {chk.detail}
+                                                  </span>
+                                                ))}
+                                                <span className="rounded border border-amber-200 bg-amber-50 px-1 text-[7.5px] font-bold text-[#92400E]">
+                                                  P{course.cost.toLocaleString('en-US')} · {course.examRequiredCorrect}/3 Exam
+                                                </span>
+                                              </div>
+                                            )}
+                                            {elig.isCurrentlyEnrolled && activeTraining && (
+                                              <div className="mt-1 space-y-0.5">
+                                                <div className="flex justify-between text-[8px] font-extrabold text-[#92400E]">
+                                                  <span>
+                                                    In Training: {completedHalves}/{activeTraining.halvesTotal} turns (
+                                                    {Math.max(0, activeTraining.halvesRemaining * 6)} mo left)
+                                                  </span>
+                                                  <span>{trainingPct}%</span>
+                                                </div>
+                                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-amber-200/70">
+                                                  <div
+                                                    className="h-full rounded-full bg-[#15803D] transition-all"
+                                                    style={{ width: `${trainingPct}%` }}
+                                                  />
+                                                </div>
+                                              </div>
+                                            )}
                                           </div>
                                         </div>
-                                        {completed ? (
+                                        {elig.completed ? (
                                           <span className="shrink-0 rounded bg-[#15803D] px-1.5 py-0.5 text-[8.5px] font-extrabold text-white">
                                             Earned
+                                          </span>
+                                        ) : elig.isCurrentlyEnrolled ? (
+                                          <span className="shrink-0 rounded bg-[#FACC15] px-1.5 py-0.5 text-[8.5px] font-extrabold text-[#1E293B]">
+                                            Enrolled
                                           </span>
                                         ) : (
                                           <button
                                             type="button"
                                             data-testid={`enroll-police-course-${course.id}`}
-                                            disabled={!canEnroll}
+                                            disabled={!elig.canEnroll}
+                                            title={elig.blockedReason ?? undefined}
                                             onClick={() => {
-                                              const res = completeForceSpecialistCourse(state, course.id);
+                                              const res = enrollInForceSpecialistCourse(state, course.id);
                                               setWorkNotice(res.message);
                                               if (res.ok) onUpdateState(res.state);
                                             }}
                                             className="btn-civic shrink-0 rounded-lg border border-[#1E3A8A] bg-[#1E3A8A] px-2 py-1 text-[8.5px] font-extrabold text-white disabled:opacity-40"
                                           >
-                                            Attend ({course.apCost} AP)
+                                            Enroll ({course.apCost} AP)
                                           </button>
                                         )}
                                       </div>
@@ -755,17 +875,6 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
                             )}
 
                             <div className="flex flex-wrap items-center gap-1.5">
-                              {!isPolice && onOpenMilitaryTab && (
-                                <button
-                                  type="button"
-                                  data-testid="open-military-hq-btn"
-                                  onClick={onOpenMilitaryTab}
-                                  className="btn-civic inline-flex items-center gap-1 rounded-lg border border-[#3F6212] bg-[#3F6212] px-2.5 py-1 text-[9.5px] font-extrabold text-white"
-                                >
-                                  <Shield className="h-3 w-3" />
-                                  Open Military HQ
-                                </button>
-                              )}
                               {isPolice && (
                                 <span className="text-[9px] font-bold text-[#1E3A8A]">
                                   Police Powers active in Allies, Phone Contacts &amp; Facebook
@@ -1062,7 +1171,7 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
 
                   {state.hasDoctorate && (
                     <div className="rounded-lg bg-amber-100 border border-amber-300 px-2.5 py-1 text-[10px] font-extrabold text-[#92400E]">
-                      Doctorate Awarded — Official Title Active: {state.playerName}
+                      Doctorate Awarded — Official Title Active: {formatPlayerDisplayName(state)}
                     </div>
                   )}
 

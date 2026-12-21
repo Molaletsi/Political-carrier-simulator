@@ -49,6 +49,7 @@ import {
 } from '../game/engine';
 import { SportsLeaguePanel } from './SportsLeaguePanel';
 import { BusinessManagerPanel } from './BusinessManagerPanel';
+import { ShowroomPanel } from './ShowroomPanel';
 import type {
   ActiveTenderContract,
   ExperienceTier,
@@ -96,7 +97,8 @@ type EmpireTab =
   | 'seekers'
   | 'staff'
   | 'sponsor'
-  | 'rivals';
+  | 'rivals'
+  | 'showroom';
 
 function tierBadgeClass(tier: TenderTier): string {
   if (tier === 'Mega') return 'bg-purple-100 text-purple-800 border-purple-300';
@@ -307,6 +309,18 @@ export const BusinessEmpirePanel: React.FC<BusinessEmpirePanelProps> = ({
             }`}
           >
             <TrendingUp className="h-2.5 w-2.5" /> Rival Tycoons
+          </button>
+          <button
+            type="button"
+            data-testid="empire-tab-showroom"
+            onClick={() => setEmpireTab('showroom')}
+            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[9.5px] font-extrabold ${
+              empireTab === 'showroom'
+                ? 'border-[#15803D] bg-[#15803D] text-[#FACC15]'
+                : 'border-emerald-200 bg-emerald-50/60 text-[#15803D] hover:bg-emerald-50'
+            }`}
+          >
+            <Landmark className="h-2.5 w-2.5" /> Showroom &amp; Real Estate
           </button>
         </div>
       </section>
@@ -2135,6 +2149,11 @@ export const BusinessEmpirePanel: React.FC<BusinessEmpirePanelProps> = ({
             </section>
           ))}
         </div>
+      )}
+
+      {/* SUBTAB 5: SHOWROOM & REAL ESTATE */}
+      {empireTab === 'showroom' && (
+        <ShowroomPanel state={state} onUpdateState={onUpdateState} />
       )}
     </div>
   );

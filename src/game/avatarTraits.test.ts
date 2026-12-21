@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   BOTSWANA_SKIN_PALETTES,
+  inferNpcGender,
   resolveAvatarMoodFromContext,
   resolveAvatarRoleFromKind,
   resolveAvatarSizePx,
@@ -129,4 +130,53 @@ test('contextual mood, role mapping, and responsive size presets work cleanly', 
   assert.equal(resolveAvatarSizePx('lg'), 64);
   assert.equal(resolveAvatarSizePx('xl'), 92);
   assert.equal(resolveAvatarSizePx(88), 88);
+});
+
+test('strict gender isolation locks hair, facial hair, and earrings with zero cross-gender leaks', () => {
+  const maleOnlyHair = new Set([
+    'short_fade',
+    'buzz_cut',
+    'waves',
+    'low_afro',
+    'neat_part',
+    'clean_shaven',
+    'elder_cropped',
+  ]);
+  const femaleOnlyHair = new Set([
+    'braids',
+    'cornrows',
+    'locs',
+    'twists',
+    'bob_waves',
+    'afro_puff',
+    'doek_headwrap',
+    'short_cut',
+  ]);
+
+  for (let i = 0; i < 60; i++) {
+    const m = resolveAvatarTraits({
+      seed: `male_strict_${i}_${i * 31}`,
+      gender: 'male',
+      age: 20 + (i % 55),
+      wealthTier: i % 3 === 0 ? 'Tycoon' : 'Comfortable',
+    });
+    assert.ok(maleOnlyHair.has(m.hairStyle), `Male received non-male hair: ${m.hairStyle}`);
+    assert.equal(m.hasEarrings, false, 'Male must never wear earrings');
+
+    const f = resolveAvatarTraits({
+      seed: `female_strict_${i}_${i * 29}`,
+      gender: 'female',
+      age: 20 + (i % 55),
+      wealthTier: i % 3 === 0 ? 'Tycoon' : 'Comfortable',
+    });
+    assert.ok(femaleOnlyHair.has(f.hairStyle), `Female received non-female hair: ${f.hairStyle}`);
+    assert.equal(f.facialHair, 'none', 'Female must never have facial hair');
+  }
+
+  assert.equal(inferNpcGender('Thabo Mokoena'), 'male');
+  assert.equal(inferNpcGender('Boitumelo Kgosi'), 'female');
+  assert.equal(inferNpcGender('Lerato Tau'), 'female');
+  assert.equal(inferNpcGender('Kabelo Modise'), 'male');
+  // Unknown name falls back stably across repeated calls
+  assert.equal(inferNpcGender('Xylor Vane'), inferNpcGender('Xylor Vane'));
 });

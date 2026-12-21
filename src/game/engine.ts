@@ -124,13 +124,26 @@ import {
   generateMemberTreasuryRequests,
   getPrimaryWindowStatus,
   isDefendingIncumbentSeat,
+  isPlaceholderVpName,
   isPlayerLeaderOfParty,
+  isPlayerVicePresident,
   launchSeatPrimary,
   resolvePlayerOfficeTitle,
   runAnnualIncumbentPrimaryChallengeTick,
   runAnnualTreasurerTurn,
   syncPoliticalRolesAndTitles,
 } from './partyStructures';
+import {
+  NATIONAL_MILESTONE_CATALOG,
+  createInitialMilestoneState,
+  dismissNationalMilestoneModal,
+  ensureMilestoneState,
+  evaluateAndUnlockNationalMilestones,
+  inheritParentalMilestones,
+  noteInfraProjectCompleted,
+  openNextQueuedMilestoneIfIdle,
+  tickAnnualMilestoneCounters,
+} from './milestonesSystem';
 import {
   buildRankScopedNeedsForState,
   computeCampaignEffortBonus,
@@ -173,7 +186,9 @@ import {
   getOwnedHousingIds,
   syncOfficialResidence,
 } from './housingSystems';
-import { processAnnualForceTurn } from './forceCareers';
+import { inferNpcGender } from './avatarTraits';
+import { advanceForceCourseTrainingHalfYear, processAnnualForceTurn } from './forceCareers';
+import { getShowroomBillingSummary } from './showroomAssets';
 import type {
   ActiveDilemma,
   BillEffectId,
@@ -197,6 +212,7 @@ import type {
   MinistryId,
   NoConfidenceState,
   NpcCharacter,
+  NpcGender,
   NpcMood,
   NpcRole,
   OfficeId,
@@ -392,6 +408,7 @@ function generateRisingStarNpc(year: number, index: number, rng: Rng): NpcCharac
 
 export function createInitialGameState(params: {
   playerName: string;
+  playerGender?: NpcGender;
   countryId: string;
   homeVillageId?: string;
   homeWard?: string;
@@ -441,6 +458,10 @@ export function createInitialGameState(params: {
   const state: GameState = {
     screen: 'playing',
     playerName: cleanName,
+    playerGender:
+      params.playerGender === 'male' || params.playerGender === 'female'
+        ? params.playerGender
+        : inferNpcGender(cleanName),
     avatarSeed: Math.floor(rng() * 1000),
     country,
     homeVillage: origin.name,
@@ -533,6 +554,10 @@ export function createInitialGameState(params: {
     children: [],
     actionPoints: 3,
     maxActionPoints: 3,
+    isVicePresident: false,
+    milestoneState: createInitialMilestoneState(country.initialDebt),
+    nationalMilestones: [],
+    parentalLegacyMilestones: [],
     logs:
       params.startingPath === 'politics'
         ? [
@@ -2755,7 +2780,7 @@ export function investInSettlement(
     };
   });
 
-  return {
+  const invested: GameState = {
     ...state,
     actionPoints: state.actionPoints - 1,
     bankBalance: usesTreasury ? state.bankBalance : state.bankBalance - personalCost,
@@ -2806,6 +2831,7 @@ export function investInSettlement(
       ...state.logs,
     ],
   };
+  return evaluateAndUnlockNationalMilestones(noteInfraProjectCompleted(invested, 1));
 }
 
 // --- 32+ LIVING NPC POOL: BRIBES, GIFTS, SPY, APPOINT, PROMOTE, FIRE, ELIMINATE ---
@@ -5470,6 +5496,8 @@ export function continueAsHeir(
 
   const inheritedHomes = getOwnedHousingIds(state);
   const inheritedAssets = [...state.ownedAssets];
+  const inheritedVehicles = [...(state.ownedVehicles ?? [])];
+  const inheritedShowroomEstates = [...(state.ownedShowroomEstates ?? [])];
   const freshPools = generateInitialPools(state.homeVillage, rng, state.year, true);
   const freshPartyStructures = createInitialPartyStructures(freshPersonnel, rng);
 
@@ -5482,6 +5510,7 @@ export function continueAsHeir(
     ...state,
     screen: 'playing',
     playerName: heir.name,
+    playerGender: heir.gender === 'Daughter' ? 'female' : 'male',
     avatarSeed: Math.floor(rng() * 1000),
     route: inheritedPresidency ? 'ruling' : state.route,
     office: inheritedPresidency ? 6 : 0,
@@ -5500,6 +5529,19 @@ export function continueAsHeir(
     loans: [],
     ownedAssets: inheritedAssets,
     inheritedAssetIds: inheritedAssets,
+    ownedVehicles: inheritedVehicles,
+    inheritedVehicleIds: inheritedVehicles,
+    activeVehicleId:
+      state.activeVehicleId && inheritedVehicles.includes(state.activeVehicleId)
+        ? state.activeVehicleId
+        : (inheritedVehicles[0] ?? null),
+    ownedShowroomEstates: inheritedShowroomEstates,
+    inheritedShowroomEstateIds: inheritedShowroomEstates,
+    rentedOutShowroomEstates: [],
+    primaryShowroomEstateId:
+      state.primaryShowroomEstateId && inheritedShowroomEstates.includes(state.primaryShowroomEstateId)
+        ? state.primaryShowroomEstateId
+        : (inheritedShowroomEstates[0] ?? null),
     businesses: state.businesses.map((b) => ({ ...b })),
     companies: state.companies.map((c) => ({
       ...c,
@@ -5560,6 +5602,14 @@ export function continueAsHeir(
     businessOperations: {},
     npcLoanReceivables: [],
     forceCareer: null,
+    retiredRankTitle: null,
+    retiredRankAbbrev: null,
+    retiredService: null,
+    retirementStatus: null,
+    isVicePresident: false,
+    milestoneState: createInitialMilestoneState(state.stateMetrics.nationalDebt),
+    nationalMilestones: [],
+    parentalLegacyMilestones: inheritParentalMilestones(state),
     rebel: {
       active: false,
       strength: 0,
@@ -5687,7 +5737,7 @@ export function continueAsHeir(
           : `Generation ${state.generation + 1}: Inherited Family Estate as ${heir.name}`,
         inheritedPresidency
           ? `Assumed office under One-Party decree with ${formatMoney(inheritedCash)} and P0 inherited debt. The heir begins life with a clean legal record — sins, scandals, and charges of the deceased parent do not carry over.`
-          : `Inherited ${formatMoney(inheritedCash)} (after 20% estate tax), ${inheritedAssets.length} asset(s), ${inheritedHomes.length} home(s), and ${state.businesses.length} business(es) with P0 inherited debt. The heir begins life with a clean legal record — sins, scandals, and charges of the deceased parent do not carry over.`
+          : `Inherited ${formatMoney(inheritedCash)} (after 20% estate tax), ${inheritedAssets.length + inheritedVehicles.length} asset/vehicle(s), ${inheritedHomes.length + inheritedShowroomEstates.length} home(s), and ${state.businesses.length} business(es) with P0 inherited debt. The heir begins life with a clean legal record — sins, scandals, and charges of the deceased parent do not carry over.`
       ),
       ...state.logs
         .filter(
@@ -5806,9 +5856,11 @@ export function ageUpYear(
     curState = logBankTransaction(curState, Math.abs(bizProfit), 'outflow', 'business', `Business Downturn Loss (${formatMoney(bizProfit)})`);
   }
   if (rentalIncome > 0) {
-    const rentedLabels = (state.rentedOutHousingIds ?? [])
+    const rentedCatalogLabels = (state.rentedOutHousingIds ?? [])
       .map((id) => getHousingSpec(id)?.name)
       .filter((n): n is string => Boolean(n));
+    const showroomRentalLabels = getShowroomBillingSummary(state).rentedOutEstateNames;
+    const rentedLabels = [...rentedCatalogLabels, ...showroomRentalLabels];
     const rentalNote =
       rentedLabels.length > 0
         ? `Rental Property Yield (${rentedLabels.join(', ')}): +${formatMoney(rentalIncome)}`
@@ -6455,7 +6507,10 @@ export function ageUpYear(
   }
 
   // Weak Security Tier 0 Assassination Check for MP+
-  const hasSuv = state.ownedAssets.includes('asset_suv');
+  const hasSuv =
+    state.ownedAssets.includes('asset_suv') ||
+    (state.ownedVehicles?.includes('veh_okavango_defender') ?? false) ||
+    (state.ownedVehicles?.includes('veh_presidential_cruiser') ?? false);
   const assassinationRisk =
     nextOffice >= 3 &&
     state.personalSecurityTier === 0 &&
@@ -6750,6 +6805,13 @@ export function ageUpYear(
     inheritedHousingIds: debtCheck.inheritedHousingIds,
     rentedOutHousingIds: debtCheck.rentedOutHousingIds,
     primaryHousingId: debtCheck.primaryHousingId,
+    ownedVehicles: debtCheck.ownedVehicles,
+    activeVehicleId: debtCheck.activeVehicleId,
+    inheritedVehicleIds: debtCheck.inheritedVehicleIds,
+    ownedShowroomEstates: debtCheck.ownedShowroomEstates,
+    primaryShowroomEstateId: debtCheck.primaryShowroomEstateId,
+    rentedOutShowroomEstates: debtCheck.rentedOutShowroomEstates,
+    inheritedShowroomEstateIds: debtCheck.inheritedShowroomEstateIds,
     businesses: debtCheck.businesses,
     bankStatement: debtCheck.bankStatement,
     creditScore: debtCheck.creditScore,
@@ -7031,6 +7093,8 @@ export function ageUpYear(
       logs: [...forceTurn.extraLogs, ...nextState.logs].slice(0, 80),
     };
   }
+  const academyTurn = advanceForceCourseTrainingHalfYear(nextState, rng);
+  nextState = academyTurn.state;
   if (soccerTurn.chronicleStory) {
     nextState = publishTitleStoryIfNotable(nextState, soccerTurn.chronicleStory);
   }
@@ -7288,7 +7352,7 @@ export function ageUpYear(
   }
 
   // Extra Alive-World Curveballs (Scandals / Street Protests / Blackmail / By-Election / Court Audit / Ambush Press)
-  if (nextState.inPrisonYears === 0) {
+  if (nextState.inPrisonYears === 0 && nextState.activeModal.type === 'none') {
     const twistRoll = rng();
     if (
       (nextState.office === 6 ||
@@ -7372,6 +7436,10 @@ export function ageUpYear(
   }
 
   let finalizedState = syncOfficialResidence(state, syncPoliticalRolesAndTitles(nextState, rng));
+  finalizedState = tickAnnualMilestoneCounters(finalizedState, {
+    hadMajorScandal: finalizedState.crimeHeat >= 35 || finalizedState.inPrisonYears > 0,
+  });
+  finalizedState = evaluateAndUnlockNationalMilestones(finalizedState, rng);
   if (
     finalizedState.activeModal.type === 'none' &&
     finalizedState.inPrisonYears === 0 &&
@@ -8412,7 +8480,7 @@ export function performEconomyAction(
   const minSkim = finMin && finMin.integrity < 45 ? 0.14 : 0;
 
   if (action === 'econ_infra' && m.treasury >= 260) {
-    return {
+    const withInfra: GameState = {
       ...state,
       actionPoints: state.actionPoints - 1,
       homeWardTrust: clamp(state.homeWardTrust + 6),
@@ -8435,6 +8503,7 @@ export function performEconomyAction(
         ...state.logs,
       ],
     };
+    return evaluateAndUnlockNationalMilestones(noteInfraProjectCompleted(withInfra, 1), rng);
   }
 
   if (action === 'econ_resource_fair' && m.treasury >= 180) {
@@ -8713,7 +8782,7 @@ export function payOffNationalDebt(
     false
   );
 
-  return {
+  const paid: GameState = {
     ...state,
     stateMetrics: {
       ...state.stateMetrics,
@@ -8739,6 +8808,7 @@ export function payOffNationalDebt(
       ...state.logs,
     ],
   };
+  return evaluateAndUnlockNationalMilestones(paid);
 }
 
 export function resolveSovereignDefault(
@@ -8854,7 +8924,7 @@ export function advanceHalfYear(
       hustleGigsDoneThisHalf: 0,
       stress: Math.max(0, (state.stress ?? 10) - 10),
       forceCareer: state.forceCareer
-        ? { ...state.forceCareer, operationsDoneThisHalf: [] }
+        ? { ...state.forceCareer, operationsDoneThisHalf: [], countedOpsThisHalf: 0 }
         : null,
       unreadChronicle: (state.unreadChronicle ?? 0) + 1,
       logs: [
@@ -8862,7 +8932,9 @@ export function advanceHalfYear(
         ...state.logs,
       ].slice(0, 80),
     };
-    return applyDormantJudgmentCashGarnishment(halfState);
+    const afterGarnish = applyDormantJudgmentCashGarnishment(halfState);
+    const academyHalf = advanceForceCourseTrainingHalfYear(afterGarnish, rng);
+    return academyHalf.state;
   }
   return ageUpYear({ ...state, halfYear: 0 }, rng);
 }
@@ -9471,26 +9543,40 @@ export {
   MILITARY_RANKS,
   POLICE_COMMISSIONED_START_INDEX,
   POLICE_RANKS,
+  advanceForceCourseTrainingHalfYear,
+  answerAcademyExamQuestion,
   attemptForcePromotionReview,
   buildForceJobState,
   buildForceVacancies,
   completeForceSpecialistCourse,
   computeForceBoardScore,
+  dismissAcademyExamModal,
   enlistInForce,
+  enrollInForceSpecialistCourse,
+  formatPlayerDisplayName,
+  getActiveRetiredRank,
   getBadgePrestigeSummary,
+  getCourseEligibility,
   getCoursePayBonus,
   getCoursesForBranch,
+  getCurrentRankFieldOps,
   getEnlistmentEntrySpec,
   getForceBadgeSpec,
   getForcePromotionProgress,
+  getForceRankAbbrev,
   getForceRankSpec,
   getRankPromotionRequirements,
   getRanksForBranch,
+  getRetiredOfficerReactionLine,
+  getTotalPriorForceOps,
   getUniformInsigniaSpec,
   hasBlockingCriminalRecord,
   hasForceBadge,
+  hasHonorableRetiredRank,
   hasUniversityDegree,
+  hasUnpaidCourtJudgment,
   inspectTargetForPolice,
+  isRetiredSeniorOfficer,
   isServingInForce,
   isTopForceCommander,
   performMilitaryOperation,
@@ -9502,6 +9588,7 @@ export {
   retireForceWithHonour,
 } from './forceCareers';
 export type {
+  CourseEligibilityResult,
   ForceBadgeSpec,
   ForcePromotionCheckItem,
   ForcePromotionRequirements,
@@ -9511,3 +9598,44 @@ export type {
   PoliceTargetInput,
   UniformInsigniaSpec,
 } from './forceCareers';
+
+export {
+  SHOWROOM_ESTATES,
+  SHOWROOM_VEHICLES,
+  buyShowroomEstate,
+  buyShowroomVehicle,
+  getActiveShowroomVehicleSpec,
+  getPrimaryShowroomEstateSpec,
+  getShowroomBillingSummary,
+  getShowroomCollateralValue,
+  getShowroomEstateSpec,
+  getShowroomVehicleSpec,
+  isSeniorOfficialUnlockedForPresidentialCruiser,
+  sellShowroomEstate,
+  sellShowroomVehicle,
+  setActiveShowroomVehicle,
+  setPrimaryShowroomEstate,
+  toggleRentOutShowroomEstate,
+} from './showroomAssets';
+
+export {
+  DIALOGUE_GOAL_LABELS,
+  advanceDialogueTurn,
+  closeDialogueSession,
+  scoreToDialogueMood,
+  startDialogueSession,
+} from '../data/dialogueTrees';
+
+export {
+  NATIONAL_MILESTONE_CATALOG,
+  createInitialMilestoneState,
+  dismissNationalMilestoneModal,
+  ensureMilestoneState,
+  evaluateAndUnlockNationalMilestones,
+  inheritParentalMilestones,
+  noteInfraProjectCompleted,
+  openNextQueuedMilestoneIfIdle,
+  tickAnnualMilestoneCounters,
+  isPlaceholderVpName,
+  isPlayerVicePresident,
+};

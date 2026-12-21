@@ -6,12 +6,14 @@ import {
   isPlayerSpouse,
   resolveActivePhoneCallAction,
   resolvePhoneTextChoice,
+  startDialogueSession,
 } from '../game/engine';
 import type { GameState, IncomingCallState, PhoneTextState } from '../types/game';
 import {
   AlertTriangle,
   Clock,
   Flame,
+  Handshake,
   Heart,
   MessageCircle,
   MessageSquare,
@@ -373,6 +375,27 @@ export const SmartphoneCallModal: React.FC<SmartphoneCallModalProps> = ({
             </div>
             <button
               type="button"
+              data-testid="call-negotiate-live-btn"
+              onClick={() => {
+                const res = startDialogueSession(state, {
+                  channel: 'phone',
+                  goal: 'payment_extension',
+                  targetId: call.loanId || 'bank_collections',
+                  targetKind: 'bank',
+                  targetName: call.callerName,
+                  targetRole: call.callerBadge,
+                  loanId: call.loanId,
+                  requestedAmount: call.amountOwed,
+                });
+                if (res.ok) onUpdateState(res.state);
+              }}
+              className="btn-civic flex min-h-[42px] w-full items-center justify-center gap-2 rounded-2xl border border-emerald-400/50 bg-emerald-600/25 py-2 text-xs font-extrabold text-emerald-100 hover:bg-emerald-600/40"
+            >
+              <Handshake className="h-4 w-4" />
+              <span>Negotiate Live (Branching Dialogue)</span>
+            </button>
+            <button
+              type="button"
               data-testid="call-hangup-btn"
               onClick={() =>
                 onUpdateState(resolveActivePhoneCallAction(state, 'hang_up'))
@@ -429,6 +452,27 @@ export const SmartphoneCallModal: React.FC<SmartphoneCallModalProps> = ({
                 <span>Talk Rubbish</span>
               </button>
             </div>
+            <button
+              type="button"
+              data-testid="call-negotiate-live-btn"
+              onClick={() => {
+                const res = startDialogueSession(state, {
+                  channel: 'phone',
+                  goal: 'payment_extension',
+                  targetId: call.contactId || call.loanId,
+                  targetKind: 'ally',
+                  targetName: call.callerName,
+                  targetRole: call.callerBadge,
+                  loanId: call.loanId,
+                  requestedAmount: call.amountOwed,
+                });
+                if (res.ok) onUpdateState(res.state);
+              }}
+              className="btn-civic flex min-h-[42px] w-full items-center justify-center gap-2 rounded-2xl border border-emerald-400/50 bg-emerald-600/25 py-2 text-xs font-extrabold text-emerald-100 hover:bg-emerald-600/40"
+            >
+              <Handshake className="h-4 w-4" />
+              <span>Negotiate Live (Branching Dialogue)</span>
+            </button>
             <button
               type="button"
               data-testid="call-hangup-btn"
@@ -550,6 +594,25 @@ export const SmartphoneCallModal: React.FC<SmartphoneCallModalProps> = ({
                 <span>Talk Rubbish / Insult</span>
               </button>
             </div>
+            <button
+              type="button"
+              data-testid="call-negotiate-live-btn"
+              onClick={() => {
+                const res = startDialogueSession(state, {
+                  channel: 'phone',
+                  goal: hasGrudge ? 'settle_dispute' : 'chat',
+                  targetId: call.contactId || call.callerName,
+                  targetKind: isPolitician ? 'politician' : 'contact',
+                  targetName: call.callerName,
+                  targetRole: call.roleTitle ?? call.callerBadge,
+                });
+                if (res.ok) onUpdateState(res.state);
+              }}
+              className="btn-civic flex min-h-[42px] w-full items-center justify-center gap-2 rounded-2xl border border-emerald-400/50 bg-emerald-600/25 py-2 text-xs font-extrabold text-emerald-100 hover:bg-emerald-600/40"
+            >
+              <Handshake className="h-4 w-4" />
+              <span>Deep Conversation (Mood &amp; Choices)</span>
+            </button>
             {call.amountOwed > 0 && (
               <button
                 type="button"
@@ -730,6 +793,28 @@ export const SmartphoneCallModal: React.FC<SmartphoneCallModalProps> = ({
             >
               <Scale className="h-4 w-4" />
               <span>Send Manager to Court</span>
+            </button>
+            <button
+              type="button"
+              data-testid="call-interrogate-manager-live-btn"
+              onClick={() => {
+                const res = startDialogueSession(state, {
+                  channel: 'phone',
+                  goal: 'confront_manager',
+                  targetId: call.entityId || call.callerName,
+                  targetKind: 'manager',
+                  targetName: call.callerName,
+                  targetRole: call.callerBadge,
+                  entityId: call.entityId,
+                  statementEntryId: call.statementEntryId,
+                  requestedAmount: call.amountOwed,
+                });
+                if (res.ok) onUpdateState(res.state);
+              }}
+              className="btn-civic flex min-h-[42px] w-full items-center justify-center gap-2 rounded-2xl border border-emerald-400/50 bg-emerald-600/25 py-2 text-xs font-extrabold text-emerald-100 hover:bg-emerald-600/40"
+            >
+              <Handshake className="h-4 w-4" />
+              <span>Interrogate Live for Restitution</span>
             </button>
             <div className="grid grid-cols-2 gap-2">
               <button

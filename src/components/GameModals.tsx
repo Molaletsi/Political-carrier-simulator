@@ -2,7 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   PARTY_BADGE_COLORS,
   formatMoney,
+  formatPlayerDisplayName,
   getActiveContestStandings,
+  getActiveShowroomVehicleSpec,
+  getCurrentResidenceSummary,
   getOfficeTitle,
   getRigBallotParameters,
 } from '../game/engine';
@@ -32,6 +35,8 @@ import {
 } from 'lucide-react';
 import { ElectionBallotArt, PartyBadge } from './GameArtwork';
 import { ElectionPerformanceCard } from './ElectionPerformanceCard';
+import { HouseIllustration, type HouseVisualId } from './HouseIllustration';
+import { VehicleIllustration, type VehicleModelId } from './VehicleIllustration';
 
 interface GameModalsProps {
   state: GameState;
@@ -1484,7 +1489,7 @@ export const GameModals: React.FC<GameModalsProps> = ({
               State Obituary · Generation {modal.summary.generation}
             </span>
             <h2 className="font-display mt-1 text-xl font-bold text-[#1E293B]">
-              {state.playerName}
+              {formatPlayerDisplayName(state)}
             </h2>
             <p className="mt-1 text-xs font-semibold text-rose-600">
               {modal.summary.cause}
@@ -1535,6 +1540,39 @@ export const GameModals: React.FC<GameModalsProps> = ({
               </span>
             </div>
           </div>
+
+          {(() => {
+            const res = getCurrentResidenceSummary(state);
+            const activeVeh = getActiveShowroomVehicleSpec(state);
+            const houseId: HouseVisualId =
+              res.officialTier === 'state_house'
+                ? 'state_house'
+                : res.officialTier === 'mp_residence'
+                ? 'mp_residence'
+                : res.officialTier === 'gov_house'
+                ? 'gov_house'
+                : res.mode === 'family_yard'
+                ? 'family_yard'
+                : res.activeProperty?.id ?? res.showroomEstate?.id ?? 'house_single_room';
+            const vehId: VehicleModelId | null = activeVeh
+              ? activeVeh.id
+              : state.ownedAssets.includes('asset_suv')
+              ? 'asset_suv'
+              : state.ownedAssets.includes('asset_sedan')
+              ? 'asset_sedan'
+              : null;
+            return (
+              <div className={`grid gap-2 ${vehId ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                <HouseIllustration propertyId={houseId} label={res.title} />
+                {vehId && (
+                  <VehicleIllustration
+                    modelId={vehId}
+                    label={activeVeh?.name ?? 'Active Vehicle'}
+                  />
+                )}
+              </div>
+            );
+          })()}
 
           <div className="space-y-2">
             {!modal.summary.permanent && state.children.length > 0 ? (

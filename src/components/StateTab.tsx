@@ -30,6 +30,7 @@ import { TerritoryViewCard } from './TerritoryViewCard';
 import { DistrictsPanel } from './DistrictsPanel';
 import { CampaignConsole } from './CampaignConsole';
 import { RankNeedsPanel } from './RankNeedsPanel';
+import { MilestonesLegacyPanel } from './MilestonesLegacyPanel';
 
 export type EconomyActionId =
   | 'econ_infra'
@@ -786,6 +787,8 @@ export const StateTab: React.FC<StateTabProps> = ({
               </button>
             </div>
           </section>
+
+          <MilestonesLegacyPanel state={state} />
         </div>
       )}
     </div>

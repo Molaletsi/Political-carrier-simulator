@@ -26,7 +26,12 @@ import {
 } from './allyLoans';
 import { fireBusinessManager, sueManagerInCourt } from './businessOperations';
 import { maybePublishPlayerStory } from './chronicleSystem';
-import { getBadgePrestigeSummary } from './forceCareers';
+import {
+  formatPlayerDisplayName,
+  getBadgePrestigeSummary,
+  getRetiredOfficerReactionLine,
+  isRetiredSeniorOfficer,
+} from './forceCareers';
 import { resolveAssaultArrestCall } from './legalSystem';
 import {
   getActiveLoans,
@@ -869,8 +874,20 @@ function handleTrashTalkOutcome(
   message: string;
 } {
   const rankTier = getPlayerRankDialogueTier(state);
-  const rankSituation = `trash_talk_${rankTier}`;
+  const retiredTier =
+    rankTier !== 'minister_president' &&
+    rankTier !== 'police_commissioner' &&
+    rankTier !== 'defence_commander'
+      ? isRetiredSeniorOfficer(state)
+      : null;
+  const rankSituation =
+    retiredTier === 'military_general' || retiredTier === 'military_field'
+      ? 'trash_talk_retired_military'
+      : retiredTier === 'police_command' || retiredTier === 'police_inspector'
+      ? 'trash_talk_retired_police'
+      : `trash_talk_${rankTier}`;
   const dlg = pickDialogueForState(state, 'ally', rankSituation, rng);
+  const displayName = formatPlayerDisplayName(state);
   const nextTrust = clamp(contact.trust - 16);
   const nextAff = clamp(contact.affection - 14);
   const nextInsultCount = (contact.insultCount ?? 0) + 1;
@@ -897,7 +914,7 @@ function handleTrashTalkOutcome(
       authorName: `${contact.name} (Leaked Chat)`,
       authorPhoneNumber: contact.phoneNumber,
       authorGender: contact.gender,
-      text: `Look at how ${state.playerName} talks to people in private! "${dlg.text}"`,
+      text: `Look at how ${displayName} talks to people in private! "${dlg.text}"`,
       year: state.year,
       timestamp: `Yr ${state.year} · Leaked`,
       likes: 160 + Math.floor(rng() * 190),
@@ -1051,14 +1068,24 @@ export function performPhoneCall(
         : state.forceCareer?.active && state.forceCareer.branch === 'military' && state.forceCareer.rankIndex >= 16
         ? 'force_top_rank_greeting_military'
         : null;
+    const retiredTier = !topBranch ? isRetiredSeniorOfficer(state) : null;
+    const retiredBranch =
+      retiredTier === 'military_general' || retiredTier === 'military_field'
+        ? 'retired_officer_greeting_military'
+        : retiredTier === 'police_command' || retiredTier === 'police_inspector'
+        ? 'retired_officer_greeting_police'
+        : null;
+    const retiredReaction = retiredBranch ? getRetiredOfficerReactionLine(state) : null;
     const badgePrestige = getBadgePrestigeSummary(state);
     const hasBadgeBoost = !topBranch && badgePrestige.prestigeBonus >= 4;
     const badgeMention =
       hasBadgeBoost && badgePrestige.reactionLine && rng() < 0.45
         ? ` · ${badgePrestige.reactionLine}`
+        : retiredReaction && rng() < 0.5
+        ? ` · ${retiredReaction}`
         : '';
-    const dlg = pickDialogueForState(state, 'ally', topBranch ?? 'whatsapp_chat', rng);
-    const trustGain = topBranch ? 6 : hasBadgeBoost ? 5 : 4;
+    const dlg = pickDialogueForState(state, 'ally', topBranch ?? retiredBranch ?? 'whatsapp_chat', rng);
+    const trustGain = topBranch ? 6 : retiredBranch ? 5 : hasBadgeBoost ? 5 : 4;
     const nextTrust = clamp(contact.trust + trustGain);
     const nextAff = clamp(contact.affection + 4);
     const patch = applyContactAndPoolPatch(state, contact.id, {
@@ -1187,17 +1214,27 @@ export function sendWhatsAppMessage(
         : state.forceCareer?.active && state.forceCareer.branch === 'military' && state.forceCareer.rankIndex >= 16
         ? 'force_top_rank_greeting_military'
         : null;
+    const retiredTier = !topBranch ? isRetiredSeniorOfficer(state) : null;
+    const retiredBranch =
+      retiredTier === 'military_general' || retiredTier === 'military_field'
+        ? 'retired_officer_greeting_military'
+        : retiredTier === 'police_command' || retiredTier === 'police_inspector'
+        ? 'retired_officer_greeting_police'
+        : null;
+    const retiredReaction = retiredBranch ? getRetiredOfficerReactionLine(state) : null;
     const badgePrestige = getBadgePrestigeSummary(state);
     const hasBadgeBoost = !topBranch && badgePrestige.prestigeBonus >= 4;
     const showBadgeReaction = hasBadgeBoost && Boolean(badgePrestige.reactionLine) && rng() < 0.5;
-    const dlg = pickDialogueForState(state, 'ally', topBranch ?? 'whatsapp_chat', rng);
-    const trustGain = topBranch ? 5 : hasBadgeBoost ? 4 : 3;
+    const dlg = pickDialogueForState(state, 'ally', topBranch ?? retiredBranch ?? 'whatsapp_chat', rng);
+    const trustGain = topBranch ? 5 : retiredBranch ? 4 : hasBadgeBoost ? 4 : 3;
     const patch = applyContactAndPoolPatch(state, contact.id, {
       trust: clamp(contact.trust + trustGain),
       affection: clamp(contact.affection + 3),
     });
     const replyText = showBadgeReaction
       ? `${dlg.text} (${badgePrestige.reactionLine})`
+      : retiredReaction && rng() < 0.5
+      ? `${dlg.text} (${retiredReaction})`
       : dlg.text;
     const nextThreads = appendWhatsAppMessages(state.whatsappThreads, contact.id, [
       mkPlayerMsg(`Dumela ${contact.name.split(' ')[0]}! Checking in — how are things in ${contact.town}?`),
@@ -1326,7 +1363,7 @@ export function sendWhatsAppMessage(
   };
 }
 
-function buildCyberHarassmentSummonsState(
+export function buildCyberHarassmentSummonsState(
   state: GameState,
   call: Extract<GameState['activeModal'], { type: 'incoming_call' }>['call'],
   extraFine = 0

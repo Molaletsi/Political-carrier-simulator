@@ -17,6 +17,9 @@ import { CrisisAndElectionModals } from './components/CrisisAndElectionModals';
 import { PrimaryElectionModal } from './components/PrimaryElectionModal';
 import { TraditionalDoctorModal } from './components/TraditionalDoctorModal';
 import { WorkplaceEventModal } from './components/WorkplaceEventModal';
+import { NationalMilestoneModal } from './components/NationalMilestoneModal';
+import { AcademyExamModal } from './components/AcademyExamModal';
+import { DialogueModal } from './components/DialogueModal';
 import {
   ANNUAL_HOUSE_RENT,
   createEmptySponsoredParties,
@@ -66,6 +69,7 @@ import {
   draftElectionTeamMember,
   enrollInUniversity,
   extrajudicialKillNpc,
+  getForceRankAbbrev,
   fireNpc,
   generateGrievances,
   generateJobVacancies,
@@ -132,10 +136,14 @@ import {
   syncPoliticalRolesAndTitles,
   syncRivalsForTier,
   syncSeatTotals,
+  dismissNationalMilestoneModal,
+  ensureMilestoneState,
+  openNextQueuedMilestoneIfIdle,
   toggleStateGuardBeefUp,
   upgradePersonalSecurity,
 } from './game/engine';
-import type { CitizenPath, FeedOverlay, GameState, OfficeId, PartyId, TabId } from './types/game';
+import { inferNpcGender } from './game/avatarTraits';
+import type { CitizenPath, FeedOverlay, GameState, NpcGender, OfficeId, PartyId, TabId } from './types/game';
 import {
   Activity,
   CalendarPlus,
@@ -504,13 +512,119 @@ function loadSavedState(): GameState | null {
                 typeof parsed.forceCareer.lastScandalYear === 'number'
                   ? parsed.forceCareer.lastScandalYear
                   : null,
+              opsInCurrentRank:
+                typeof parsed.forceCareer.opsInCurrentRank === 'number'
+                  ? parsed.forceCareer.opsInCurrentRank
+                  : 0,
+              arrestsInCurrentRank:
+                typeof parsed.forceCareer.arrestsInCurrentRank === 'number'
+                  ? parsed.forceCareer.arrestsInCurrentRank
+                  : 0,
+              commendationsInCurrentRank:
+                typeof parsed.forceCareer.commendationsInCurrentRank === 'number'
+                  ? parsed.forceCareer.commendationsInCurrentRank
+                  : 0,
+              countedOpsThisHalf:
+                typeof parsed.forceCareer.countedOpsThisHalf === 'number'
+                  ? parsed.forceCareer.countedOpsThisHalf
+                  : 0,
+              promotionFreezeUntilYear:
+                typeof parsed.forceCareer.promotionFreezeUntilYear === 'number'
+                  ? parsed.forceCareer.promotionFreezeUntilYear
+                  : null,
+              boardCooldownUntilYear:
+                typeof parsed.forceCareer.boardCooldownUntilYear === 'number'
+                  ? parsed.forceCareer.boardCooldownUntilYear
+                  : null,
+              reprimandCount:
+                typeof parsed.forceCareer.reprimandCount === 'number'
+                  ? parsed.forceCareer.reprimandCount
+                  : 0,
+              activeCourseTraining: parsed.forceCareer.activeCourseTraining ?? null,
+              courseCooldowns: parsed.forceCareer.courseCooldowns ?? {},
             }
           : null,
       };
-      const syncedHydrated = syncPoliticalRolesAndTitles(hydratedWithCampaign);
-      const ensured = {
+      const playerGender: NpcGender =
+        hydratedWithCampaign.playerGender === 'male' ||
+        hydratedWithCampaign.playerGender === 'female'
+          ? hydratedWithCampaign.playerGender
+          : inferNpcGender(hydratedWithCampaign.playerName);
+      const genderPatched: GameState = {
+        ...hydratedWithCampaign,
+        playerGender,
+        citizens: hydratedWithCampaign.citizens?.map((npc) =>
+          npc.gender === 'male' || npc.gender === 'female'
+            ? npc
+            : { ...npc, gender: inferNpcGender(npc.name) },
+        ),
+        politicians: hydratedWithCampaign.politicians?.map((npc) =>
+          npc.gender === 'male' || npc.gender === 'female'
+            ? npc
+            : { ...npc, gender: inferNpcGender(npc.name, 'politician') },
+        ),
+        people: hydratedWithCampaign.people?.map((npc) =>
+          npc.gender === 'male' || npc.gender === 'female'
+            ? npc
+            : { ...npc, gender: inferNpcGender(npc.name) },
+        ),
+        phoneContacts: hydratedWithCampaign.phoneContacts?.map((c) =>
+          c.gender === 'male' || c.gender === 'female'
+            ? c
+            : { ...c, gender: inferNpcGender(c.name) },
+        ),
+        facebookPosts: hydratedWithCampaign.facebookPosts?.map((post) => ({
+          ...post,
+          authorGender:
+            post.authorName === hydratedWithCampaign.playerName
+              ? playerGender
+              : post.authorGender === 'male' || post.authorGender === 'female'
+              ? post.authorGender
+              : inferNpcGender(post.authorName),
+          comments: post.comments?.map((cm) => ({
+            ...cm,
+            authorGender:
+              cm.authorGender === 'male' || cm.authorGender === 'female'
+                ? cm.authorGender
+                : inferNpcGender(cm.authorName),
+          })),
+        })),
+      };
+      const syncedHydrated = syncPoliticalRolesAndTitles(genderPatched);
+      const fcHyd = syncedHydrated.forceCareer;
+      const isDishonorableSave =
+        Boolean(fcHyd?.courtMartialed || fcHyd?.dismissed) ||
+        syncedHydrated.retirementStatus === 'dishonorable';
+      const isHonorableSave =
+        !isDishonorableSave &&
+        !fcHyd?.active &&
+        (syncedHydrated.retirementStatus === 'honorable' || Boolean(fcHyd?.retiredWithHonor));
+      const retiredServiceHyd =
+        isHonorableSave
+          ? syncedHydrated.retiredService ?? fcHyd?.honorBranch ?? fcHyd?.branch ?? null
+          : null;
+      const retiredTitleHyd =
+        isHonorableSave
+          ? syncedHydrated.retiredRankTitle ?? fcHyd?.honorRankTitle ?? null
+          : null;
+      const retiredAbbrevHyd =
+        retiredServiceHyd && retiredTitleHyd
+          ? syncedHydrated.retiredRankAbbrev ?? getForceRankAbbrev(retiredServiceHyd, retiredTitleHyd)
+          : null;
+      const ensured: GameState = {
         ...syncedHydrated,
+        retiredRankTitle: isHonorableSave ? retiredTitleHyd : null,
+        retiredRankAbbrev: isHonorableSave ? retiredAbbrevHyd : null,
+        retiredService: isHonorableSave ? retiredServiceHyd : null,
+        retirementStatus: isDishonorableSave
+          ? 'dishonorable'
+          : isHonorableSave && retiredTitleHyd
+          ? 'honorable'
+          : null,
         wardCampaign: ensureWardCampaignState(syncedHydrated),
+        milestoneState: ensureMilestoneState(syncedHydrated),
+        nationalMilestones: syncedHydrated.nationalMilestones ?? [],
+        parentalLegacyMilestones: syncedHydrated.parentalLegacyMilestones ?? [],
       };
       return syncOfficialResidence(hydrated, ensured);
     }
@@ -583,8 +697,9 @@ export default function App() {
     }
   }, [gameState]);
 
-  // Retroactive reconciler: guarantees winning/ruling party leader is immediately President
-  // on any active or loaded mid-game state (majority OR governing plurality, MP seat not required).
+  // Retroactive reconciler: guarantees winning/ruling party leader is President
+  // AND ruling party Vice President is Vice President (MP seat not required)
+  // on load, after elections, and whenever Parliament/Politics tab renders.
   useEffect(() => {
     if (!gameState || gameState.screen === 'gameover') return;
     if (gameState.playerPartyId === 'IND') return;
@@ -594,9 +709,9 @@ export default function App() {
       gameState.stateMetrics.rulingSeats ??
       0;
     if (rulingSeats <= 0) return;
-    const leaderSlot = gameState.partyStructures?.[gameState.playerPartyId]?.find(
-      (s) => s.role === 'leader'
-    );
+    const partySlots = gameState.partyStructures?.[gameState.playerPartyId] ?? [];
+    const leaderSlot = partySlots.find((s) => s.role === 'leader');
+    const vpSlot = partySlots.find((s) => s.role === 'vice_president');
     const leadsParty =
       gameState.isPartyLeader ||
       gameState.playerPartyRole === 'leader' ||
@@ -611,23 +726,40 @@ export default function App() {
           leaderSlot.holderName.trim().length > 0 &&
           leaderSlot.holderName !== gameState.playerName
         ));
-    if (
+    const isPartyVp =
+      !leadsParty &&
+      (gameState.playerPartyRole === 'vice_president' || Boolean(vpSlot?.isPlayer));
+
+    const needsLeaderSync =
       leadsParty &&
       (gameState.office !== 6 ||
         !gameState.isPartyLeader ||
         gameState.playerPartyRole !== 'leader' ||
         gameState.route !== 'ruling' ||
+        Boolean(gameState.isVicePresident) ||
         leaderSlot?.holderName !== gameState.playerName ||
-        !leaderSlot?.isPlayer)
-    ) {
+        !leaderSlot?.isPlayer);
+    const needsVpSync =
+      isPartyVp &&
+      (gameState.office !== 5 ||
+        !gameState.isVicePresident ||
+        gameState.route !== 'ruling' ||
+        gameState.ministry !== null ||
+        vpSlot?.holderName !== gameState.playerName ||
+        !vpSlot?.isPlayer);
+
+    if (needsLeaderSync || needsVpSync) {
       setGameState((prev) =>
         prev ? syncOfficialResidence(prev, syncPoliticalRolesAndTitles(prev)) : prev
       );
     }
   }, [
+    activeTab,
     gameState?.screen,
     gameState?.office,
     gameState?.route,
+    gameState?.ministry,
+    gameState?.isVicePresident,
     gameState?.playerPartyId,
     gameState?.isPartyLeader,
     gameState?.playerPartyRole,
@@ -635,8 +767,25 @@ export default function App() {
     gameState?.stateMetrics.rulingSeats,
   ]);
 
+  // Show queued National Milestone celebrations once no other modal is open
+  useEffect(() => {
+    if (
+      gameState &&
+      gameState.screen === 'playing' &&
+      gameState.activeModal.type === 'none' &&
+      (gameState.milestoneState?.pendingCelebrationIds?.length ?? 0) > 0
+    ) {
+      setGameState((prev) => (prev ? openNextQueuedMilestoneIfIdle(prev) : prev));
+    }
+  }, [
+    gameState?.screen,
+    gameState?.activeModal.type,
+    gameState?.milestoneState?.pendingCelebrationIds?.length,
+  ]);
+
   const handleStartGame = (params: {
     playerName: string;
+    playerGender?: NpcGender;
     countryId: string;
     homeVillageId: string;
     homeWard: string;
@@ -1817,6 +1966,34 @@ export default function App() {
                     prev ? { ...prev, activeModal: { type: 'none' } } : prev
                   )
                 }
+                onUpdateState={(next) => setGameState(next)}
+              />
+            )}
+
+            {gameState.activeModal.type === 'national_milestone' && (
+              <NationalMilestoneModal
+                state={gameState}
+                milestone={gameState.activeModal.milestone}
+                onClose={() =>
+                  setGameState((prev) =>
+                    prev ? dismissNationalMilestoneModal(prev) : prev
+                  )
+                }
+              />
+            )}
+
+            {gameState.activeModal.type === 'academy_exam' && (
+              <AcademyExamModal
+                state={gameState}
+                exam={gameState.activeModal.exam}
+                onUpdateState={(next) => setGameState(next)}
+              />
+            )}
+
+            {gameState.activeModal.type === 'dialogue' && (
+              <DialogueModal
+                state={gameState}
+                session={gameState.activeModal.session}
                 onUpdateState={(next) => setGameState(next)}
               />
             )}

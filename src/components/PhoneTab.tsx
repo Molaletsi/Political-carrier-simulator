@@ -4,6 +4,7 @@ import {
   Bell,
   BellOff,
   Flame,
+  Handshake,
   Heart,
   MessageCircle,
   Phone,
@@ -28,6 +29,7 @@ import {
   boostFacebookPost,
   computeAllyBorrowOffer,
   demandNpcLoanPayment,
+  formatPlayerDisplayName,
   getActiveLoans,
   getNpcGrudge,
   hasDefaultHistoryWithLender,
@@ -41,6 +43,7 @@ import {
   postToFacebook,
   saveFacebookCommenterContact,
   sendWhatsAppMessage,
+  startDialogueSession,
   sueNpcDebtorInCourt,
   toggleBlockContact,
   toggleMuteAllGroups,
@@ -435,6 +438,33 @@ export const PhoneTab: React.FC<PhoneTabProps> = ({
                       >
                         <PhoneCall className="h-3 w-3" />
                         Call
+                      </button>
+
+                      <button
+                        type="button"
+                        data-testid={`dial-dialogue-${contact.id}`}
+                        disabled={isLocked || Boolean(contact.blocked)}
+                        onClick={() => {
+                          const hasContactGrudge = Boolean(getNpcGrudge(state, contact));
+                          const res = startDialogueSession(state, {
+                            channel: 'phone',
+                            goal: hasContactGrudge
+                              ? 'settle_dispute'
+                              : activeLoan
+                              ? 'payment_extension'
+                              : 'chat',
+                            targetId: contact.id,
+                            targetKind: isPolitician ? 'politician' : 'contact',
+                            loanId: activeLoan?.id,
+                            requestedAmount: activeLoan?.balance,
+                          });
+                          if (res.ok) onUpdateState(res.state);
+                          else setFeedback({ tone: 'amber', text: res.message });
+                        }}
+                        className="btn-civic inline-flex min-h-[36px] items-center justify-center gap-1 rounded-xl border border-emerald-600 bg-emerald-50 px-2 py-1 text-[10px] font-extrabold text-[#15803D] hover:bg-emerald-100 disabled:opacity-40"
+                      >
+                        <Handshake className="h-3 w-3" />
+                        {activeLoan ? 'Negotiate' : 'Branch Talk'}
                       </button>
 
                       {isPlayerSpouse(state, contact) ? (
@@ -860,6 +890,33 @@ export const PhoneTab: React.FC<PhoneTabProps> = ({
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
+                          data-testid={`wa-dialogue-btn-${activeContact.id}`}
+                          disabled={isLocked || Boolean(activeContact.blocked)}
+                          onClick={() => {
+                            const hasContactGrudge = Boolean(getNpcGrudge(state, activeContact));
+                            const res = startDialogueSession(state, {
+                              channel: 'whatsapp',
+                              goal: hasContactGrudge
+                                ? 'settle_dispute'
+                                : activeLoan
+                                ? 'payment_extension'
+                                : 'chat',
+                              targetId: activeContact.id,
+                              targetKind: isPolitician ? 'politician' : 'contact',
+                              loanId: activeLoan?.id,
+                              requestedAmount: activeLoan?.balance,
+                            });
+                            if (res.ok) onUpdateState(res.state);
+                            else setFeedback({ tone: 'amber', text: res.message });
+                          }}
+                          title="Interactive WhatsApp Conversation"
+                          className="btn-civic inline-flex items-center gap-1 rounded-lg border border-emerald-600 bg-emerald-50 px-2 py-1 text-[10px] font-extrabold text-[#15803D] hover:bg-emerald-100 disabled:opacity-40"
+                        >
+                          <Handshake className="h-3 w-3" />
+                          <span>Live Talk</span>
+                        </button>
+                        <button
+                          type="button"
                           data-testid={`wa-call-btn-${activeContact.id}`}
                           disabled={isLocked}
                           onClick={() => {
@@ -1222,7 +1279,11 @@ export const PhoneTab: React.FC<PhoneTabProps> = ({
                     <div className="flex items-start gap-2 min-w-0">
                       <CharacterAvatar
                         seed={post.authorName === state.playerName ? state.playerName : post.authorId || post.authorName}
-                        gender={post.authorGender}
+                        gender={
+                          post.authorName === state.playerName
+                            ? state.playerGender ?? post.authorGender
+                            : post.authorGender
+                        }
                         role={
                           post.authorName === state.playerName
                             ? state.office === 6
@@ -1240,7 +1301,9 @@ export const PhoneTab: React.FC<PhoneTabProps> = ({
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-xs font-black text-[#1E293B]">
-                            {post.authorName}
+                            {post.authorName === state.playerName
+                              ? formatPlayerDisplayName(state)
+                              : post.authorName}
                           </span>
                           <span
                             className={`rounded px-1.5 py-0 text-[8.5px] font-extrabold uppercase ${

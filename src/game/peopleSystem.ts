@@ -2,6 +2,11 @@ import { pickDialogueForState } from '../data/characterDialogues';
 import { maybePublishPlayerStory } from './chronicleSystem';
 import { getBadgePrestigeSummary } from './forceCareers';
 import { getPrimaryOwnedHousingSpec } from './housingSystems';
+import {
+  getActiveShowroomVehicleSpec,
+  getPrimaryShowroomEstateSpec,
+  getShowroomVehicleSpec,
+} from './showroomAssets';
 import type {
   ActiveAffairRecord,
   BusinessSectorId,
@@ -890,18 +895,33 @@ export interface DisplayedStatusSummary {
 
 export function getDisplayedWealthAndStatus(state: GameState): DisplayedStatusSummary {
   const owned = state.ownedAssets ?? [];
+  const showroomVehicles = state.ownedVehicles ?? [];
+  const hasShowroomLuxuryCar = showroomVehicles.some(
+    (id) => getShowroomVehicleSpec(id)?.isLuxury
+  );
+  const hasShowroomCar = showroomVehicles.length > 0 || Boolean(getActiveShowroomVehicleSpec(state));
   const hasLuxuryCar =
-    owned.includes('asset_suv') || owned.includes('asset_sedan') || owned.includes('asset_heli');
-  const hasCar = hasLuxuryCar || owned.includes('asset_pickup') || owned.includes('asset_hatchback');
+    hasShowroomLuxuryCar ||
+    owned.includes('asset_suv') ||
+    owned.includes('asset_sedan') ||
+    owned.includes('asset_heli');
+  const hasCar =
+    hasLuxuryCar ||
+    hasShowroomCar ||
+    owned.includes('asset_pickup') ||
+    owned.includes('asset_hatchback');
   const ownedHome = getPrimaryOwnedHousingSpec(state);
+  const showroomHome = getPrimaryShowroomEstateSpec(state);
   const officialTier = state.officialResidence ?? 'none';
   const hasExecutiveHome =
     officialTier === 'state_house' ||
     officialTier === 'mp_residence' ||
-    Boolean(ownedHome && ownedHome.tierLevel >= 4);
+    Boolean(ownedHome && ownedHome.tierLevel >= 4) ||
+    Boolean(showroomHome && showroomHome.isExecutive);
   const hasOwnHome =
     hasExecutiveHome ||
     Boolean(ownedHome) ||
+    Boolean(showroomHome) ||
     Boolean(state.isRentingHouse) ||
     officialTier === 'gov_house';
 

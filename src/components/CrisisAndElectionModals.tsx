@@ -1146,16 +1146,21 @@ export const CrisisAndElectionModals: React.FC<CrisisAndElectionModalsProps> = (
                     </span>
                   )}
                 </div>
-                {tally.vicePresidentName && (
-                  <div className="text-slate-700">
-                    Vice President: <strong>{tally.vicePresidentName}</strong>
-                    {tally.playerBecameVicePresident && (
-                      <span className="ml-1 rounded bg-[#FACC15] px-1 py-0 text-[9px] font-extrabold text-[#1E293B]">
-                        You
-                      </span>
-                    )}
-                  </div>
-                )}
+                <div className="text-slate-700">
+                  Vice President:{' '}
+                  {tally.vicePresidentName ? (
+                    <>
+                      <strong>{tally.vicePresidentName}</strong>
+                      {tally.playerBecameVicePresident && (
+                        <span className="ml-1 rounded bg-[#FACC15] px-1 py-0 text-[9px] font-extrabold text-[#1E293B]">
+                          You
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="italic text-amber-800">Vacant (Appoint in Party HQ)</span>
+                  )}
+                </div>
                 <div className="text-slate-700">
                   Official Opposition:{' '}
                   <strong>

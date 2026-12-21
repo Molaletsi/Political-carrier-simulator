@@ -45,9 +45,14 @@ import {
   syncSeatTotals,
 } from './hardcoreSystems';
 import {
+  isPlaceholderVpName,
   isPlayerLeaderOfParty,
   syncPoliticalRolesAndTitles,
 } from './partyStructures';
+import {
+  evaluateAndUnlockNationalMilestones,
+  tickAnnualMilestoneCounters,
+} from './milestonesSystem';
 import { publishChronicleArticle } from './chronicleSystem';
 import { syncRivalsForTier } from './rebalanceSystems';
 
@@ -241,8 +246,9 @@ export function createGeneralElectionTally(
       `${pickRandom(FIRST_NAMES, rng)} ${pickRandom(LAST_NAMES, rng)}`;
   const vicePresidentName = playerIsRulingVp
     ? state.playerName
-    : rulingVpSlot?.holderName ??
-      `${pickRandom(FIRST_NAMES, rng)} ${pickRandom(LAST_NAMES, rng)}`;
+    : rulingVpSlot && !rulingVpSlot.isPlayer && !isPlaceholderVpName(rulingVpSlot.holderName)
+    ? rulingVpSlot.holderName.trim()
+    : undefined;
   const leaderOfOppositionName = playerIsOppLeader
     ? state.playerName
     : oppLeaderSlot?.holderName ??
@@ -423,6 +429,7 @@ export function finalizeGeneralElectionTally(
       route: playerWonPres ? 'ruling' : nextRoute,
       ministry: nextMinistry,
       isPartyLeader: playerWonPres ? true : state.isPartyLeader,
+      isVicePresident: playerWonVp,
       playerPartyRole: playerWonPres ? 'leader' : state.playerPartyRole,
       lastGeneralElectionYear: state.year,
       nextGeneralElectionYear: nextScheduleYear,
@@ -504,7 +511,12 @@ export function finalizeGeneralElectionTally(
       isPlayerStory: true,
       isLead: true,
     });
-  } else if (tally.playerPerformance) {
+  }
+  if (playerWonPres || playerWonVp) {
+    nextState = tickAnnualMilestoneCounters(nextState, { completedTerm: true });
+    nextState = evaluateAndUnlockNationalMilestones(nextState, rng);
+  }
+  if (!playerWonPres && !playerWonVp && tally.playerPerformance) {
     const pp = tally.playerPerformance;
     const marginText =
       pp.marginPct >= 0

@@ -26,6 +26,11 @@ import {
   performWorkAction,
 } from './workplaceSystems';
 import { syncOfficialResidence } from './housingSystems';
+import {
+  getForceRankAbbrev,
+  getRetiredCourtesyClearPatch,
+  hasBlockingCriminalRecord,
+} from './forceCareers';
 
 // --- CORE REALISM GATES ---
 export function isActiveInPolitics(state: GameState): boolean {
@@ -303,16 +308,57 @@ export function resignFromJob(state: GameState, enterPolitics = true): GameState
   }
   const oldTitle = state.job.title;
   const keepBiz = state.businesses.length > 0;
+  const fc = state.forceCareer ?? null;
+  const leavingForce = Boolean(fc && fc.active);
+  const honorableExit =
+    fc !== null &&
+    fc.active &&
+    !hasBlockingCriminalRecord(state) &&
+    !fc.courtMartialed &&
+    !fc.dismissed;
+  const retiredAbbrev = honorableExit && fc ? getForceRankAbbrev(fc.branch, fc.rankTitle) : null;
   const bonusNote =
     networkBonus.contactCount > 0
       ? ` Career network contacts (${networkBonus.contactCount}) added +${networkBonus.backingBonus}% Backing & +${networkBonus.influenceBonus} Influence.`
       : '';
+  const retiredNote =
+    honorableExit && fc && retiredAbbrev
+      ? ` Honorably retired — courtesy rank ${retiredAbbrev} retained.`
+      : leavingForce
+      ? ' Discharged without courtesy rank due to active disciplinary or criminal record.'
+      : '';
   return syncOfficialResidence(state, {
     ...state,
     job: null,
-    forceCareer: state.forceCareer?.active
-      ? { ...state.forceCareer, active: false }
-      : state.forceCareer,
+    ...(honorableExit && fc && retiredAbbrev
+      ? {
+          retiredRankTitle: fc.rankTitle,
+          retiredRankAbbrev: retiredAbbrev,
+          retiredService: fc.branch,
+          retirementStatus: 'honorable' as const,
+        }
+      : leavingForce
+      ? getRetiredCourtesyClearPatch()
+      : {}),
+    forceCareer:
+      leavingForce && fc
+        ? {
+            ...fc,
+            active: false,
+            ...(honorableExit
+              ? {
+                  retiredWithHonor: true,
+                  honorBranch: fc.branch,
+                  honorRankTitle: fc.rankTitle,
+                  retiredYear: state.year,
+                }
+              : {
+                  retiredWithHonor: false,
+                  honorBranch: undefined,
+                  honorRankTitle: undefined,
+                }),
+          }
+        : state.forceCareer,
     enteredPolitics: enterPolitics ? true : state.enteredPolitics,
     influence: clamp(state.influence + networkBonus.influenceBonus),
     stats: {
@@ -327,7 +373,9 @@ export function resignFromJob(state: GameState, enterPolitics = true): GameState
         `Resigned From ${oldTitle} to Enter Politics`,
         (keepBiz
           ? `Stepped down cleanly to pursue public office. Your ${state.businesses.length} business(es) remain open and earning.`
-          : `Stepped down cleanly to pursue public office full-time.`) + bonusNote
+          : `Stepped down cleanly to pursue public office full-time.`) +
+          retiredNote +
+          bonusNote
       ),
       ...state.logs,
     ].slice(0, 80),
