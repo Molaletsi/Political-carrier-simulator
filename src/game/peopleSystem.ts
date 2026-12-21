@@ -1,10 +1,17 @@
+import { pickDialogueForState } from '../data/characterDialogues';
 import { maybePublishPlayerStory } from './chronicleSystem';
 import { getPrimaryOwnedHousingSpec } from './housingSystems';
 import type {
+  ActiveAffairRecord,
   BusinessSectorId,
+  ChronicleArticle,
+  FacebookPost,
   GameState,
   HiredEmployee,
   LifeLogEntry,
+  NpcGender,
+  NpcRelationshipStatus,
+  PhoneCallLogEntry,
   RumorItem,
   SocialNpc,
   SocialNpcArchetype,
@@ -204,20 +211,123 @@ export interface PeoplePools {
   people: SocialNpc[];
 }
 
-function normalizeCitizenNpc(npc: SocialNpc): SocialNpc {
+const FEMALE_BOTSWANA_FIRST = new Set([
+  'boitumelo', 'goitseone', 'lerato', 'amantle', 'rethabile', 'lesedi', 'kelebogile',
+  'gorata', 'bontle', 'palesa', 'lorato', 'neo', 'refilwe', 'masego', 'keabetswe',
+  'dineo', 'tebogo', 'onkarabile', 'bame', 'oatile', 'mpho', 'katlego', 'oratile',
+  'tumelo', 'naledi', 'keneilwe', 'tshegofatso',
+]);
+
+const SPOUSE_MALE_FIRST = ['Kagiso', 'Thabo', 'Phenyo', 'Tshepo', 'Kabelo', 'Botho', 'Oatile', 'Modise', 'Tlotlo', 'Tumi'];
+const SPOUSE_FEMALE_FIRST = ['Amantle', 'Lesedi', 'Lerato', 'Masego', 'Palesa', 'Dineo', 'Refilwe', 'Bontle', 'Gorata', 'Keabetswe'];
+
+function hashSeed(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export function inferNpcGender(name: string, id = ''): NpcGender {
+  const cleaned = name.replace(/^(Hon\.|Cllr\.|Dr\.|Rev\.|Prof\.)\s+/i, '').trim();
+  const first = (cleaned.split(/\s+/)[0] ?? '').toLowerCase();
+  if (FEMALE_BOTSWANA_FIRST.has(first)) return 'female';
+  if (
+    first === 'kagiso' ||
+    first === 'phenyo' ||
+    first === 'tshepo' ||
+    first === 'kabelo' ||
+    first === 'thabo' ||
+    first === 'modise' ||
+    first === 'boiki' ||
+    first === 'dumisani' ||
+    first === 'omoditse' ||
+    first === 'kago' ||
+    first === 'thato' ||
+    first === 'tlotlo'
+  ) {
+    return 'male';
+  }
+  return hashSeed(`${id}:${name}`) % 2 === 0 ? 'female' : 'male';
+}
+
+export function generateBotswanaPhoneNumber(seedStr: string): string {
+  const h = hashSeed(seedStr);
+  const prefixes = ['71', '72', '74', '75', '76'];
+  const prefix = prefixes[h % prefixes.length] ?? '71';
+  const mid = String(100 + ((h >>> 4) % 900));
+  const tail = String(100 + ((h >>> 14) % 900));
+  return `${prefix} ${mid} ${tail}`;
+}
+
+function generateDeterministicSpouseName(gender: NpcGender, fullName: string, seedStr: string): string {
+  const h = hashSeed(`spouse:${seedStr}:${fullName}`);
+  const firstPool = gender === 'female' ? SPOUSE_MALE_FIRST : SPOUSE_FEMALE_FIRST;
+  const first = firstPool[h % firstPool.length] ?? 'Kagiso';
+  const parts = fullName.trim().split(/\s+/);
+  const last = parts.length > 1 ? parts[parts.length - 1] : (ROTATE_LAST[h % ROTATE_LAST.length] ?? 'Molefe');
+  return `${first} ${last}`;
+}
+
+const SIGNATURE_STATUS_PRESETS: Record<string, NpcRelationshipStatus> = {
+  npc_social_thato: 'single',
+  npc_social_kago: 'single',
+  npc_social_neo: 'in_relationship',
+  npc_social_bame: 'married',
+  npc_social_lorato: 'single',
+  npc_social_omod: 'married',
+  npc_social_palesa: 'single',
+  npc_social_dumi: 'married',
+  npc_pol_tebogo: 'single',
+  npc_pol_onkarabile: 'in_relationship',
+  npc_pol_modise: 'married',
+  npc_pol_boiki: 'married',
+};
+
+export function normalizeNpcDemographics(npc: SocialNpc): SocialNpc {
+  const gender: NpcGender = npc.gender ?? inferNpcGender(npc.name, npc.id);
+  const h = hashSeed(`rel:${npc.id}:${npc.name}`);
+  let relationshipStatus: NpcRelationshipStatus = npc.relationshipStatus ?? SIGNATURE_STATUS_PRESETS[npc.id] ?? (() => {
+    if (npc.relationshipType === 'spouse') return 'single';
+    const mod = h % 100;
+    if (npc.age >= 30 && mod < 30) return 'married';
+    if (mod < 54) return 'single';
+    if (mod < 77) return 'in_relationship';
+    return 'married';
+  })();
+  if (npc.relationshipType === 'spouse') {
+    relationshipStatus = 'married';
+  }
+  const spouseName =
+    relationshipStatus === 'married'
+      ? npc.spouseName ?? generateDeterministicSpouseName(gender, npc.name, npc.id)
+      : null;
+  const phoneNumber = npc.phoneNumber ?? generateBotswanaPhoneNumber(`${npc.id}:${npc.name}`);
   return {
     ...npc,
-    roleType: 'citizen',
-    directoryCategory: 'citizen',
+    gender,
+    relationshipStatus,
+    spouseName,
+    phoneNumber,
   };
 }
 
+function normalizeCitizenNpc(npc: SocialNpc): SocialNpc {
+  return normalizeNpcDemographics({
+    ...npc,
+    roleType: 'citizen',
+    directoryCategory: 'citizen',
+  });
+}
+
 function normalizePoliticianNpc(npc: SocialNpc): SocialNpc {
-  return {
+  return normalizeNpcDemographics({
     ...npc,
     roleType: 'politician',
     directoryCategory: 'politician',
-  };
+  });
 }
 
 /**
@@ -653,6 +763,21 @@ function generateFreshSocialNpc(
   }
   const town = ROTATE_TOWNS[Math.floor(rng() * ROTATE_TOWNS.length)] ?? 'Gaborone';
 
+  const fullName = `${fn} ${ln}`;
+  const npcId =
+    category === 'politician'
+      ? `npc_pol_${year}_${idx}_${Math.floor(rng() * 99999)}`
+      : `npc_cit_${year}_${idx}_${Math.floor(rng() * 99999)}`;
+  const gender = inferNpcGender(fullName, npcId);
+  const relRoll = rng();
+  const relationshipStatus: NpcRelationshipStatus =
+    relRoll < 0.55 ? 'single' : relRoll < 0.78 ? 'in_relationship' : 'married';
+  const spouseName =
+    relationshipStatus === 'married'
+      ? generateDeterministicSpouseName(gender, fullName, npcId)
+      : null;
+  const phoneNumber = generateBotswanaPhoneNumber(`${npcId}:${fullName}`);
+
   if (category === 'politician') {
     const partyCode = ROTATE_PARTIES[Math.floor(rng() * ROTATE_PARTIES.length)] ?? 'BDP';
     const roles = [
@@ -665,14 +790,18 @@ function generateFreshSocialNpc(
     ];
     const pickRole = roles[Math.floor(rng() * roles.length)] ?? roles[0];
     return {
-      id: `npc_pol_${year}_${idx}_${Math.floor(rng() * 99999)}`,
-      name: `${fn} ${ln}`,
+      id: npcId,
+      name: fullName,
       archetype: 'Party Activist',
       roleTitle: `${pickRole.title} (${partyCode})`,
       officeLabel: pickRole.office,
       partyCode,
       age: 25 + Math.floor(rng() * 27),
       town,
+      gender,
+      relationshipStatus,
+      spouseName,
+      phoneNumber,
       relationshipType: 'acquaintance',
       roleType: 'politician',
       directoryCategory: 'politician',
@@ -713,12 +842,16 @@ function generateFreshSocialNpc(
   const arch = prof.archetype;
 
   return {
-    id: `npc_cit_${year}_${idx}_${Math.floor(rng() * 99999)}`,
-    name: `${fn} ${ln}`,
+    id: npcId,
+    name: fullName,
     archetype: arch,
     roleTitle: prof.roleTitle,
     age: prof.minAge + Math.floor(rng() * prof.ageSpan),
     town,
+    gender,
+    relationshipStatus,
+    spouseName,
+    phoneNumber,
     relationshipType: 'acquaintance',
     roleType: 'citizen',
     directoryCategory: 'citizen',
@@ -1030,11 +1163,26 @@ export function dateSocialNpc(
 
   const evalRes = evaluateSocialAttraction(state, npc);
   const giftBoost = action === 'buy_gift' ? 18 : 0;
+  const targetRelStatus = npc.relationshipStatus ?? 'single';
+  const isTargetMarried =
+    targetRelStatus === 'married' && state.spouse?.spouseNpcId !== npc.id;
+  const isTargetTaken = targetRelStatus === 'in_relationship';
+  const marriedPenalty = isTargetMarried && action === 'ask_out' ? -20 : isTargetTaken && action === 'ask_out' ? -8 : 0;
+
+  if (action === 'propose' && isTargetMarried) {
+    return {
+      state,
+      ok: false,
+      accepted: false,
+      message: `${npc.name} is still married to ${npc.spouseName ?? 'their spouse'} — you cannot propose yet.`,
+    };
+  }
+
   const roll = rng() * 100;
   const accepted =
     action === 'propose'
       ? npc.affection >= 60 && roll < Math.max(55, evalRes.chancePct + 18)
-      : roll < evalRes.chancePct + giftBoost;
+      : roll < clamp(evalRes.chancePct + giftBoost + marriedPenalty, 6, 94);
 
   let nextRel = npc.relationshipType;
   let nextAff = npc.affection;
@@ -1043,6 +1191,14 @@ export function dateSocialNpc(
   let nextPop = state.popularityScore ?? 15;
   let nextHasAffair = state.hasAffair;
   let nextAffairPartner = state.affairPartner;
+  let nextActiveSecretAffair = npc.activeSecretAffair;
+  let nextActiveAffairs: ActiveAffairRecord[] = [...(state.activeAffairs ?? [])];
+  let nextFacebookPosts: FacebookPost[] = [...(state.facebookPosts ?? [])];
+  let nextCallLog: PhoneCallLogEntry[] = [...(state.phoneCallLog ?? [])];
+  let nextDialogueHistory = state.spokenDialogueHistory;
+  let approvalHit = 0;
+  let integrityHit = 0;
+  let caughtExposed = false;
   let msg = '';
 
   if (accepted) {
@@ -1072,24 +1228,101 @@ export function dateSocialNpc(
         npc.relationshipType === 'dating' || npc.affection >= 65 ? 'partner' : 'dating';
       nextAff = clamp(npc.affection + 15);
       nextTrust = clamp(npc.trust + 6);
-      if (state.spouse && state.spouse.name !== npc.name) {
+      if (isTargetMarried) {
+        nextHasAffair = true;
+        nextAffairPartner = npc.name;
+        nextActiveSecretAffair = true;
+        if (!nextActiveAffairs.some((a) => a.contactId === npc.id && !a.marriageWrecked)) {
+          nextActiveAffairs.push({
+            contactId: npc.id,
+            partnerName: npc.name,
+            spouseName: npc.spouseName ?? 'Spouse',
+            startedYear: state.year,
+            exposed: false,
+            marriageWrecked: false,
+          });
+        }
+        msg = `Secret affair started with married citizen ${npc.name} (spouse: ${npc.spouseName ?? 'unknown'}) — high risk of marriage-wrecking scandal!`;
+      } else if (state.spouse && state.spouse.name !== npc.name) {
         nextHasAffair = true;
         nextAffairPartner = npc.name;
         msg = `Secretly seeing ${npc.name} while married — careful with leaks & divorce risk!`;
+      } else if (isTargetTaken) {
+        msg = `${npc.name} secretly agreed to see you despite being in a relationship! Status: ${nextRel.toUpperCase()}.`;
       } else {
         msg = `${npc.name} accepted your date! Status: ${nextRel.toUpperCase()} (${nextAff} affection).`;
       }
     }
   } else {
-    nextAff = clamp(npc.affection - 4);
-    if (action === 'propose' && npc.affection < 60) {
-      msg = `${npc.name} feels it's too soon — build Affection to 60+ before proposing.`;
-    } else if (!evalRes.status.hasCar && npc.wealthStandards >= 70) {
-      msg = `${npc.name} politely turned you down — "${npc.archetype} life expects wheels and stability."`;
-    } else if (state.bankBalance < 5000 && npc.wealthStandards >= 60) {
-      msg = `${npc.name} declined: "Let's talk when you're financially steady."`;
+    if (isTargetMarried && action === 'ask_out' && rng() < 0.5) {
+      caughtExposed = true;
+      nextAff = clamp(npc.affection - 18);
+      nextTrust = clamp(npc.trust - 22);
+      approvalHit = -6;
+      integrityHit = -5;
+      nextPop = clamp(nextPop - 2);
+      const dlg = pickDialogueForState(state, 'ally', 'flirt_married_caught', rng);
+      nextDialogueHistory = dlg.spokenDialogueHistory;
+      nextFacebookPosts = [
+        {
+          id: `fb_flirt_leak_${state.year}_${Math.random().toString(36).slice(2, 7)}`,
+          category: 'leak' as const,
+          authorName: `${npc.name} (Screenshots)`,
+          text: `"${dlg.text}" — Screenshots of ${state.playerName} chasing a married citizen in ${npc.town} are going viral!`,
+          year: state.year,
+          timestamp: `Yr ${state.year} · Trending`,
+          likes: 140 + Math.floor(rng() * 240),
+          shares: 45 + Math.floor(rng() * 90),
+          followerDelta: 0,
+          influenceDelta: -2,
+          backlash: true,
+          comments: [
+            {
+              id: `c_${Date.now()}_1`,
+              authorName: npc.spouseName ?? 'Furious Spouse',
+              authorRole: 'Citizen' as const,
+              text: 'Keep my family out of your reckless DMs! The whole town has your number now.',
+              sentiment: 'hostile' as const,
+            },
+            {
+              id: `c_${Date.now()}_2`,
+              authorName: '@GabsTea',
+              authorRole: 'Troll' as const,
+              text: 'Screenshots do not lie! Moral leadership looking shaky.',
+              sentiment: 'snark' as const,
+            },
+          ],
+        },
+        ...nextFacebookPosts,
+      ].slice(0, 40);
+      nextCallLog = [
+        {
+          id: `call_spwarn_${state.year}_${Math.random().toString(36).slice(2, 7)}`,
+          contactId: npc.id,
+          callerName: `${npc.spouseName ?? 'Angry Spouse'} (${npc.name}'s Spouse)`,
+          phoneNumber: npc.phoneNumber,
+          direction: 'missed' as const,
+          summary: `EXPOSED FLIRT: ${npc.name} screenshotted your romantic advance (-6 Approval, -5 Integrity).`,
+          year: state.year,
+          timestamp: `Yr ${state.year}`,
+          isScandalOrDebt: true,
+        },
+        ...nextCallLog,
+      ].slice(0, 50);
+      msg = `EXPOSED! ${npc.name} (Married) screenshotted your advance: "${dlg.text}" (-6 Approval, -22 Trust).`;
     } else {
-      msg = `${npc.name} turned down the ${action === 'propose' ? 'proposal' : 'date'} for now (${evalRes.chancePct}% odds).`;
+      nextAff = clamp(npc.affection - 4);
+      if (action === 'propose' && npc.affection < 60) {
+        msg = `${npc.name} feels it's too soon — build Affection to 60+ before proposing.`;
+      } else if (isTargetMarried && action === 'ask_out') {
+        msg = `${npc.name} turned you down cleanly: "I'm married to ${npc.spouseName ?? 'my spouse'} — stay respectful."`;
+      } else if (!evalRes.status.hasCar && npc.wealthStandards >= 70) {
+        msg = `${npc.name} politely turned you down — "${npc.archetype} life expects wheels and stability."`;
+      } else if (state.bankBalance < 5000 && npc.wealthStandards >= 60) {
+        msg = `${npc.name} declined: "Let's talk when you're financially steady."`;
+      } else {
+        msg = `${npc.name} turned down the ${action === 'propose' ? 'proposal' : 'date'} for now (${evalRes.chancePct}% odds).`;
+      }
     }
   }
 
@@ -1101,11 +1334,24 @@ export function dateSocialNpc(
         affection: nextAff,
         trust: nextTrust,
         relationshipType: nextRel,
+        activeSecretAffair: nextActiveSecretAffair,
         lastInteractionYear: state.year,
       };
       return { ...updated, isAlly: shouldPromoteToAlly(updated) };
     }),
     curPoliticians
+  );
+
+  const syncedContacts = (state.phoneContacts ?? []).map((c) =>
+    c.id === npcId
+      ? {
+          ...c,
+          affection: nextAff,
+          trust: nextTrust,
+          relationshipType: nextRel,
+          activeAffair: Boolean(nextActiveSecretAffair),
+        }
+      : c
   );
 
   let nextState: GameState = {
@@ -1116,6 +1362,16 @@ export function dateSocialNpc(
     popularityScore: nextPop,
     hasAffair: nextHasAffair,
     affairPartner: nextAffairPartner,
+    activeAffairs: nextActiveAffairs,
+    facebookPosts: nextFacebookPosts,
+    phoneCallLog: nextCallLog,
+    spokenDialogueHistory: nextDialogueHistory,
+    phoneContacts: syncedContacts,
+    stats: {
+      ...state.stats,
+      approval: clamp(state.stats.approval + approvalHit),
+      integrity: clamp(state.stats.integrity + integrityHit),
+    },
     citizens: updatedPools.citizens,
     politicians: updatedPools.politicians,
     people: updatedPools.people,
@@ -1123,21 +1379,35 @@ export function dateSocialNpc(
       mkLog(
         state.age,
         state.year,
-        'family',
-        accepted ? `Romance Milestone: ${npc.name}` : `Romantic Rejection: ${npc.name}`,
+        caughtExposed ? 'scandal' : 'family',
+        caughtExposed
+          ? `Caught Flirting With Married ${npc.name}!`
+          : accepted
+          ? `Romance Milestone: ${npc.name}`
+          : `Romantic Rejection: ${npc.name}`,
         msg
       ),
       ...state.logs,
     ].slice(0, 80),
   };
 
-  if (accepted && state.spouse && state.spouse.name !== npc.name && action === 'ask_out') {
+  if (caughtExposed) {
+    const leak = maybePublishPlayerStory(nextState, {
+      section: 'scandal',
+      kicker: 'DM Leak Scandal',
+      headline: `Screenshots Leak: ${state.playerName} Caught Pursuing Married Citizen ${npc.name}`,
+      body: `Circulating WhatsApp screenshots sparked fierce public criticism after ${npc.name} exposed unwelcome advances.`,
+      baseLeakChance: 0.78,
+      rng,
+    });
+    nextState = leak.state;
+  } else if (accepted && (state.spouse && state.spouse.name !== npc.name || isTargetMarried) && action === 'ask_out') {
     const leak = maybePublishPlayerStory(nextState, {
       section: 'scandal',
       kicker: 'Exclusive Gossip',
-      headline: `Whispers of Secret Romance Surrounding ${state.playerName}`,
-      body: `Sources close to ${npc.name} sparked headlines after sightings raised questions about the politician’s marriage.`,
-      baseLeakChance: 0.35,
+      headline: `Whispers of Secret Affair Surrounding ${state.playerName}`,
+      body: `Sources close to ${npc.name} sparked headlines after sightings raised questions in ${npc.town}.`,
+      baseLeakChance: isTargetMarried ? 0.45 : 0.35,
       rng,
     });
     nextState = leak.state;
@@ -1417,15 +1687,28 @@ export function ageSocialPeopleYear(
   bankBalanceDelta: number;
   healthDelta: number;
   approvalDelta: number;
+  integrityDelta: number;
   extraLogs: LifeLogEntry[];
+  extraRumors: RumorItem[];
+  extraChronicleArticles: ChronicleArticle[];
+  extraFacebookPosts: FacebookPost[];
+  extraPhoneCalls: PhoneCallLogEntry[];
+  activeAffairs: ActiveAffairRecord[];
+  spokenDialogueHistory: Record<string, string[]>;
   divorced: boolean;
 } {
   const existingCitizens = getCitizensPool(state);
   const existingPoliticians = getPoliticiansPool(state);
   const extraLogs: LifeLogEntry[] = [];
+  const extraRumors: RumorItem[] = [];
+  const extraChronicleArticles: ChronicleArticle[] = [];
+  const extraFacebookPosts: FacebookPost[] = [];
+  const extraPhoneCalls: PhoneCallLogEntry[] = [];
+  let spokenHistory = { ...(state.spokenDialogueHistory ?? {}) };
   let bankBalanceDelta = 0;
   let healthDelta = 0;
   let approvalDelta = 0;
+  let integrityDelta = 0;
   let divorced = false;
   let nextSpouse = state.spouse;
 
@@ -1526,6 +1809,109 @@ export function ageSocialPeopleYear(
   let nextCitizens = [...savedCitizenAllies, ...keptCitizens, ...newCitizens];
   let nextPoliticians = [...savedPoliticianAllies, ...keptPoliticians, ...newPoliticians];
 
+  // Active secret affairs with married targets: annual homewrecking & divorce exposure risk
+  const nextAffairs: ActiveAffairRecord[] = [];
+  const nextYear = state.year + 1;
+  for (const affair of state.activeAffairs ?? []) {
+    if (affair.marriageWrecked) {
+      nextAffairs.push(affair);
+      continue;
+    }
+    const wreckChance = (state.popularityScore ?? 15) >= 55 || state.crimeHeat >= 35 ? 0.38 : 0.28;
+    if (rng() < wreckChance) {
+      const dlg = pickDialogueForState(
+        { spokenDialogueHistory: spokenHistory },
+        'ally',
+        'angry_spouse_affair',
+        rng
+      );
+      spokenHistory = dlg.spokenDialogueHistory;
+      approvalDelta -= 6;
+      integrityDelta -= 8;
+      nextCitizens = nextCitizens.map((p) =>
+        p.id === affair.contactId
+          ? {
+              ...p,
+              relationshipStatus: 'single' as const,
+              spouseName: null,
+              activeSecretAffair: false,
+              trust: clamp(p.trust - 12),
+            }
+          : p
+      );
+      nextAffairs.push({ ...affair, exposed: true, marriageWrecked: true });
+      extraPhoneCalls.push({
+        id: `call_wreck_${nextYear}_${affair.contactId}`,
+        contactId: affair.contactId,
+        callerName: `${affair.spouseName} (Furious Ex-Spouse)`,
+        direction: 'incoming',
+        summary: `HOMEWRECKING CALL: "${dlg.text}"`,
+        year: nextYear,
+        timestamp: `Yr ${nextYear} · 22:18`,
+        isScandalOrDebt: true,
+      });
+      extraFacebookPosts.push({
+        id: `fb_wreck_${nextYear}_${affair.contactId}`,
+        category: 'leak',
+        authorName: affair.spouseName,
+        text: `"${dlg.text}" — ${state.playerName} wrecked my marriage with ${affair.partnerName}! Divorce filed today!`,
+        year: nextYear,
+        timestamp: `Yr ${nextYear} · Viral Scandal`,
+        likes: 410 + Math.floor(rng() * 350),
+        shares: 190 + Math.floor(rng() * 140),
+        followerDelta: 0,
+        influenceDelta: -3,
+        backlash: true,
+        comments: [
+          {
+            id: `cw_${nextYear}_1`,
+            authorName: '@BotsTea',
+            authorRole: 'Troll',
+            text: 'Homewrecker scandal right before the next campaign cycle! Unbelievable!',
+            sentiment: 'hostile',
+          },
+          {
+            id: `cw_${nextYear}_2`,
+            authorName: 'Ward Voter',
+            authorRole: 'Citizen',
+            text: 'How do you ask for family votes while breaking up homes?',
+            sentiment: 'snark',
+          },
+        ],
+      });
+      extraChronicleArticles.push({
+        id: `chr_wreck_${nextYear}_${affair.contactId}`,
+        year: nextYear,
+        editionNumber: Math.max(1, nextYear - 2025),
+        section: 'scandal',
+        kicker: 'HOMEWRECKER SCANDAL',
+        headline: `Divorce Storm Explodes Around ${state.playerName} After Affair With ${affair.partnerName}`,
+        body: `${affair.spouseName} went public on Facebook and local radio after discovering the secret affair, triggering a fierce public backlash (-6% Approval, -8 Integrity).`,
+        isPlayerStory: true,
+        isLead: true,
+      });
+      extraRumors.push(
+        mkRumor(
+          nextYear,
+          `VIRAL SCANDAL: ${affair.spouseName} filed for divorce and exposed ${state.playerName}'s secret affair with ${affair.partnerName}!`,
+          'scandal',
+          rng
+        )
+      );
+      extraLogs.push(
+        mkLog(
+          state.age + 1,
+          nextYear,
+          'scandal',
+          `MARRIAGE WRECKED: ${affair.spouseName} Exposed Your Affair!`,
+          `"${dlg.text}" ${affair.partnerName}'s marriage collapsed (-6 Approval, -8 Integrity, Facebook & Chronicle scandal).`
+        )
+      );
+    } else {
+      nextAffairs.push(affair);
+    }
+  }
+
   // Marriage happiness decay & DIVORCE filing check
   if (nextSpouse) {
     let happy = nextSpouse.happiness ?? nextSpouse.loyalty ?? 70;
@@ -1559,7 +1945,15 @@ export function ageSocialPeopleYear(
       if (spouseNpcId) {
         nextCitizens = nextCitizens.map((p) =>
           p.id === spouseNpcId
-            ? { ...p, relationshipType: 'acquaintance', affection: 12, trust: 15, isAlly: false }
+            ? {
+                ...p,
+                relationshipType: 'acquaintance',
+                relationshipStatus: 'single',
+                spouseName: null,
+                affection: 12,
+                trust: 15,
+                isAlly: false,
+              }
             : p
         );
       }
@@ -1597,7 +1991,14 @@ export function ageSocialPeopleYear(
     bankBalanceDelta,
     healthDelta,
     approvalDelta,
+    integrityDelta,
     extraLogs,
+    extraRumors,
+    extraChronicleArticles,
+    extraFacebookPosts,
+    extraPhoneCalls,
+    activeAffairs: nextAffairs,
+    spokenDialogueHistory: spokenHistory,
     divorced,
   };
 }

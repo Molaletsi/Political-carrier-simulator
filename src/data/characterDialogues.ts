@@ -1,13 +1,14 @@
 import type { AllyWealthTier, GameState } from '../types/game';
 
-export type CharacterKind = 'judge' | 'sheriff' | 'rival' | 'worker' | 'ally';
+export type CharacterKind = 'judge' | 'sheriff' | 'rival' | 'worker' | 'ally' | 'bank' | 'police';
 
 export type JudgeSituation =
   | 'luxury_debtor'
   | 'repeat_defaulter'
   | 'overdue_bank_loan'
   | 'ally_suing_you'
-  | 'payment_extension_granted';
+  | 'payment_extension_granted'
+  | 'cyber_harassment_hearing';
 
 export type SheriffSituation =
   | 'seizing_house'
@@ -124,6 +125,20 @@ export const CHARACTER_DIALOGUE_POOLS: Record<
       'Granted. Show the court that your promise weighs more than the paper it sits on.',
       'One extra cycle on the clock. Please spend it wisely—or spend it repaying.',
       'The bench believes in second chances. Third chances are called sheriff seizures.',
+    ]),
+    cyber_harassment_hearing: makeLines('jdg_cyb', [
+      'A smartphone is not a constitutional shield for insulting citizens at midnight. Enter your plea.',
+      'We have call recordings, WhatsApp screenshots, and one furious Gaborone commenter in Exhibit A.',
+      'Running for public office while firing defamatory insults over WhatsApp is bold legal strategy.',
+      'The Botswana Cybercrime & Defamation docket is full today—let us resolve yours briskly.',
+      'Free speech covers debating policies, not calling voters clowns over text at 11 PM.',
+      'My clerk printed all your voice-call quotes in 14-point bold. Care to apologize or pay the fine?',
+      'A criminal defamation conviction stays on your vetting file. Choose your next words carefully.',
+      'If you brought half this energy to constituency work, we would not be sitting in this courtroom.',
+      'Facebook comment threads are not parliamentary privilege. Does the defense intend to settle or argue?',
+      'You discovered the "Get Number" button and immediately used it for verbal chaos. Bold choice.',
+      'The prosecutor highlighted your worst emojis in yellow marker. How would you like to proceed?',
+      'Magistrates enjoy sharp debate, not unsolicited late-night heckling on a taxpayer schedule.',
     ]),
   },
 
@@ -257,6 +272,18 @@ export const CHARACTER_DIALOGUE_POOLS: Record<
       'My team already framed the results sheet. Want a copy?',
       'Today belongs to my voters. Rest up and sharpen your speech for next cycle.',
     ]),
+    fb_rival_clapback: makeLines('riv_fb', [
+      'Nice status update! Too bad the ward roads did not receive the same upgrade.',
+      'Typing long paragraphs online will not fill the potholes in our constituency.',
+      'Funny seeing this post right after voters asked where you were last weekend.',
+      'Great photo angle! Notice how it cropped out the dry standpipe behind you.',
+      'We love bold promises on Facebook—let us see the receipts in Parliament.',
+      'Even your comment section is asking for real delivery instead of vibes.',
+      'Posting from a VIP lounge while claiming grassroots hustle is peak comedy.',
+      'Take notes from my ground campaign instead of refreshing your notifications.',
+      'Strong post! Looking forward to debating your actual attendance record.',
+      'Facebook likes do not cast ballots—see you at the polling station.',
+    ]),
   },
 
   worker: {
@@ -315,6 +342,30 @@ export const CHARACTER_DIALOGUE_POOLS: Record<
       'The kids walked into a fresh classroom today. That matters.',
       'Real progress speaks quieter than a rally, and everyone still hears it.',
       'Solid leadership! Bring this same energy next year.',
+    ]),
+    fb_fan_comment: makeLines('wrk_fan', [
+      'Big respect! Keep pushing for the people on the ground!',
+      'Shared this to the whole ward WhatsApp group—clean leadership.',
+      'Love to see real energy and transparency from you!',
+      'Now that is the update we have been waiting for. Pula!',
+      'My whole family is backing your next campaign after seeing this.',
+      'Hard work shows! Stay humble and keep delivering.',
+      'Finally someone who talks to ordinary citizens without arrogance.',
+      'Take my like and share—Botswana needs this focus.',
+      'Looking sharp! Wishing you strength for the coming term.',
+      'This post made my week—keep doing good work in our community.',
+    ]),
+    fb_troll_comment: makeLines('wrk_trl', [
+      'Who wrote this caption for you? Definitely not someone living in our ward.',
+      'Cute post, though my neighbor is still waiting on that water pipe from 2026.',
+      'Imagine flexing online while dodging WhatsApp messages!',
+      'Screenshots live forever, my friend—be careful what you brag about.',
+      'Another speech, zero receipts. Classic political timeline energy.',
+      'Nice shoes! Did the campaign budget pay for those too?',
+      'Ratioed! Nobody in the combi rank believes a word of this.',
+      'Bro thinks Facebook likes win constituencies. Try visiting the clinic!',
+      'The audacity to post this while gossip is flying everywhere is unreal.',
+      'Bookmarking this status for next election week.',
     ]),
   },
 
@@ -388,6 +439,132 @@ export const CHARACTER_DIALOGUE_POOLS: Record<
       'All squared up! You proved why you belong in my inner circle.',
       'Cleared in full! Now I can delete the lawyer’s number from favorites.',
       'That is how solid allies handle things. Much appreciated!',
+    ]),
+    whatsapp_chat: makeLines('aly_wa', [
+      'Good hearing from you! Things in town are lively—how is the campaign looking?',
+      'Always here if you keep it real. Let us grab tea near Main Mall soon.',
+      'Busy day sorting invoices, though my line is always open for solid friends.',
+      'Saw people talking about your ward work—keep the momentum going!',
+      'Haha, you never run out of energy! Stay sharp out there.',
+      'Just finished an errand in Phakalane. What is the latest play?',
+      'Appreciate you checking in—most politicians disappear once they win a seat.',
+      'All good on my side! Remember who backed you when things were quiet.',
+      'Wait until you hear the gossip from Gaborone—remind me over coffee.',
+      'Steady and thriving! Keep your finances clean and your allies close.',
+    ]),
+    trash_talk_comeback: makeLines('aly_rst', [
+      'Whoa—save that attitude for your bank statement before I screenshot this!',
+      'Big mouth for someone whose campaign signs are taped with masking tape.',
+      'Keep talking rubbish and I will post these WhatsApp messages on Facebook before dinner!',
+      'Funny how fast the charm vanishes when somebody asks for accountability.',
+      'Bold of you to flex on me when I know half your creditors by first name.',
+      'Say that again and watch how quickly your phone number gets muted across Gaborone.',
+      'Talk all the trash you want—my lawyer reads screenshots faster than you think.',
+      'You sound brave behind a keyboard. Let us see that energy at the kgotla.',
+      'Screenshot saved! Let us see how voters like this tone.',
+      'Imagine insulting the exact person holding your back together. Cute move.',
+    ]),
+    flirt_married_caught: makeLines('aly_flc', [
+      'Are you serious?! I am MARRIED! Wait until I screenshot this and send it to my spouse!',
+      'Excuse me?! You know I have a ring on my finger—stay out of my DMs!',
+      'Did you really just shoot your shot at a married person? Oh, Facebook is going to love this!',
+      'Bold and shameless! Do not be surprised when my spouse calls you tonight.',
+      'Keep your romantic campaign speeches away from my household!',
+      'Wow. Screenshot taken. Let us see how your voters enjoy homewrecker rumors.',
+      'I respected your ambition, not this reckless chasing of married folks!',
+      'Wrong number, wrong timing, wrong marriage to test. Goodbye!',
+      'My spouse is literally standing next to me reading your message. Good luck!',
+      'This is going straight to the group chat—maybe learn boundaries before asking for votes.',
+    ]),
+    angry_spouse_affair: makeLines('aly_spa', [
+      'So YOU are the homewrecker sneaking around with my spouse?! Watch the headlines tomorrow!',
+      'Do not pretend you do not recognize this number! You wrecked my marriage and everybody will know!',
+      'Stay away from my family! I forwarded every screenshot to The State Chronicle and Facebook!',
+      'You want to lead the public while destroying private homes? Shameless!',
+      'Our divorce papers just got filed, and your name is circled in bold ink!',
+      'Enjoy the gossip storm—Gaborone is already sharing your late-night messages!',
+      'Think your career survives a homewrecking scandal? Pick up your phone and watch!',
+      'My lawyer and the tabloids both have your number now. Congratulations!',
+      'You chased somebody else’s marriage for sport—now face the public backlash!',
+      'Keep looking over your shoulder at rallies—voters hate a homewrecker.',
+    ]),
+    police_report_threat: makeLines('aly_pol', [
+      'That does it! I recorded this call and screenshotted every word—I am calling the Police RIGHT NOW!',
+      'Keep talking! Botswana Police Cyber Crime Unit is getting these exact audio clips and screenshots!',
+      'You just crossed into criminal defamation and harassment. Expect a call from Central Police Station!',
+      'Thank you for putting that insult on record! Sending the file straight to Inspector Mogapi!',
+      'Laugh all you want—I just forwarded the recording and your number to Botswana Police!',
+      'Save that attitude for the magistrate! My cousin works the Cyber Desk and has every message now!',
+      'First you insulted me on Facebook, now on my phone?! Botswana Police will hear all of it!',
+      'I just tapped Record and uploaded the screenshots—good luck explaining that to Party HQ vetting!',
+      'Harassing voters on WhatsApp ends today. Central Police Station is opening your docket right now!',
+      'Smile for Exhibit B! Every single abusive message you sent is already backed up for the prosecutor!',
+    ]),
+  },
+
+  bank: {
+    collections_call: makeLines('bnk_col', [
+      'Good day from National Commercial Bank Collections. Your overdue loan requires immediate settlement before legal demand begins.',
+      'Bank Collections calling. We noticed a missed annual installment on your facility—can we arrange payment today?',
+      'Hello, this is the Bank Recoveries Desk. Please settle or confirm a payment commitment before we escalate to a formal Letter of Demand.',
+      'Our ledger shows overdue arrears on your bank facility. Kindly clear the balance or promise a repayment plan now.',
+      'Calling from Bank Credit Control: let us resolve these arrears amicably today before our legal department opens a Letter of Demand.',
+      'National Commercial Bank Recoveries here—your account is overdue. Let us keep this off the High Court docket.',
+      'Warm civic greetings from Bank Credit Control. Your repayment calendar blinked red this morning—shall we settle today?',
+      'This is a courtesy collections call before registered mail goes out. One transfer today saves legal costs later.',
+      'Bank Recoveries Desk calling regarding your overdue Pula facility. Would you like to clear it or request a grace commitment?',
+      'Your bank statement is holding its breath, Honorable. Clear the arrears now and avoid our legal demand pipeline.',
+    ]),
+    talk_rubbish_response: makeLines('bnk_rub', [
+      'Noted on our recorded line. Insulting a collections officer will look wonderful attached to your Letter of Demand!',
+      'Brave speech for someone dodging a commercial credit file. Expect our formal legal notice next cycle.',
+      'Recording this hostility for the Credit Bureau—your credit rating just felt that remark.',
+      'We do not argue on recorded lines. Pay the Pula or tell it to the magistrate next.',
+      'Thank you for that colorful comment. Updating your delinquency file right now.',
+      'Interesting strategy—shouting at the bank instead of paying the bank. Let us see how the Judge rates it.',
+      'That remark has been timestamped on your credit file. Our legal typist thanks you for the material.',
+      'You can yell at Credit Control all afternoon, but compound interest still works night shifts.',
+      'Splendid vocabulary. Zero Pula paid, however, so the Letter of Demand queue moves right along.',
+      'Every word on this line is archived. Please expect formal written correspondence shortly.',
+    ]),
+    repayment_received: makeLines('bnk_pay', [
+      'Payment received! Your bank facility is back in good standing—thank you for settling promptly.',
+      'Transfer confirmed on our ledger. Legal escalation halted and credit standing improved!',
+      'Thank you! Receipt logged on your Bank Statement and collections hold cleared.',
+      'Pula cleared! Our collections file is closed and your Credit Bureau score breathes easier.',
+      'Settlement confirmed in full. Always a pleasure doing clean business in Gaborone.',
+      'Received with thanks! Your loan status just switched from red alerts back to green.',
+      'Transfer verified immediately. Tell your staff the bank legal folder has been shelved.',
+      'Payment cleared! That keeps the Letter of Demand tucked safely inside our shredder.',
+      'Clean settlement! We updated your facility record and cleared the collections flag.',
+      'Confirmed on our morning ledger—thank you for keeping your word and paying on time.',
+    ]),
+  },
+
+  police: {
+    cyber_harassment_warning: makeLines('pol_cyb', [
+      'Inspector Mogapi, Botswana Police Service Cyber Unit. We received recorded calls and screenshots accusing you of harassment and defamation.',
+      'This is Botswana Police Service. A citizen filed formal criminal harassment and cyber-defamation evidence linked to your phone number.',
+      'Good day. Central Police Station Cyber Desk here—multiple abusive messages and call recordings under your number have triggered a summons docket.',
+      'Botswana Police calling: repeated insulting calls and texts constitute an offense under the Cybercrime & Computer Related Crimes Act.',
+      'Senior Inspector speaking. The complainant submitted verified WhatsApp screenshots and call audio—a magistrate hearing has been scheduled.',
+      'Botswana Police Cyber Unit calling. Please acknowledge this official warning before our prosecutor enters a Magistrate Court summons.',
+      'Inspector on the line from Gaborone Central. Your Facebook-to-WhatsApp insults crossed the statutory threshold for criminal harassment.',
+      'Official Police notice: we matched your campaign phone number to repeated threatening remarks reported by a local citizen.',
+      'Botswana Police Service Cyber Desk here. Cooperate with the court summons immediately—ignoring it worsens the charge.',
+      'This is Central Police Station. The complainant brought audio recordings and timestamps; a Judge will review the matter shortly.',
+    ]),
+    defiance_escalation: makeLines('pol_def', [
+      'Refusing to cooperate only strengthens the prosecutor’s filing. Report to the High Court docket immediately.',
+      'Very well—the docket is locked and forwarded straight to the Presiding Judge.',
+      'You just spoke defiance onto a recorded Botswana Police line. Expect the magistrate summons in full force.',
+      'Inspector Mogapi noted "suspect uncooperative" in bold ink. Good luck before the Judge.',
+      'Hanging up or snapping at Police officers does not erase the WhatsApp screenshots. Summons issued.',
+      'That attitude just turned a cautionary docket into an urgent Magistrate Court hearing.',
+      'Recorded and logged. The court prosecutor will quote that exact remark during sentencing considerations.',
+      'We tried the polite warning route. Now let the Judge handle your phone manners.',
+      'Your file just moved to the top of tomorrow’s Cybercrime & Defamation court roll.',
+      'Acknowledged—file closed at the station and transmitted straight to the Magistrate’s Bench.',
     ]),
   },
 };

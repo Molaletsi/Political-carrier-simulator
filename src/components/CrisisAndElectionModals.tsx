@@ -6,6 +6,7 @@ import {
   getPartyColorHex,
   getPartyShort,
   resolveCourtSummonsChoice,
+  resolveCyberHarassmentCourtChoice,
   resolveGeneralElectionBallotChoice,
   resolvePoliticalScandal,
   resolveProtestCrisis,
@@ -55,6 +56,9 @@ export const CrisisAndElectionModals: React.FC<CrisisAndElectionModalsProps> = (
   const contextualQuote = React.useMemo(() => {
     if (!dialogSeedKey) return '';
     if (modal.type === 'court_summons') {
+      if (modal.summonsKind === 'cyber_harassment') {
+        return pickNonRepeatingDialogue('judge', 'cyber_harassment_hearing').line.text;
+      }
       const target = (state.loans ?? []).find((l) => l.id === modal.loanId);
       const isLux =
         state.ownedAssets.length > 0 || (state.ownedHousingIds?.length ?? 0) > 0;
@@ -179,31 +183,50 @@ export const CrisisAndElectionModals: React.FC<CrisisAndElectionModalsProps> = (
   }
 
   if (modal.type === 'court_summons') {
+    const isCyberHarassment = modal.summonsKind === 'cyber_harassment';
+    const settleApologyFine = Math.round(modal.amountDue * 0.7);
+    const fullCyberFine = modal.amountDue + modal.legalFees;
     const canPayFull = state.bankBalance >= modal.amountDue;
+    const canPayApology = state.bankBalance >= settleApologyFine;
+    const canPayCyberFull = state.bankBalance >= fullCyberFine;
+
     return (
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="High Court Summons"
-        className="absolute inset-0 z-50 flex items-center justify-center bg-[#1E293B]/80 p-4 backdrop-blur-xs"
+        aria-label={isCyberHarassment ? 'Cyber-Harassment Court Summons' : 'High Court Summons'}
+        data-testid="court-summons-modal"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E293B]/80 p-4 backdrop-blur-xs"
       >
         <div className="w-full max-w-sm overflow-hidden rounded-2xl border-2 border-rose-600 bg-[#FAFAF9] text-[#1E293B] shadow-2xl">
           <div className="flex items-start justify-between gap-2 bg-rose-700 px-4 py-3 text-white">
             <div className="min-w-0">
               <span className="text-[9.5px] font-extrabold tracking-widest text-[#FACC15] uppercase">
-                High Court Docket · {state.year}
+                {isCyberHarassment
+                  ? `Magistrate Court · Cyber Docket · ${state.year}`
+                  : `High Court Docket · ${state.year}`}
               </span>
               <h2 className="font-display text-lg font-bold leading-tight">
-                Court Summons Issued
+                {isCyberHarassment
+                  ? modal.chargeTitle ?? 'Cyber-Harassment & Defamation'
+                  : 'Court Summons Issued'}
               </h2>
             </div>
             <Scale className="mt-0.5 h-5 w-5 shrink-0 text-[#FACC15]" />
           </div>
-          <div className="space-y-3 p-4">
+          <div className="space-y-3 p-4 max-h-[80dvh] overflow-y-auto thin-scroll">
             <div className="rounded-xl border border-rose-200 bg-white p-3 space-y-1.5">
               <div className="text-xs font-extrabold text-[#1E293B]">{modal.loanLabel}</div>
+              {isCyberHarassment && modal.complainantName && (
+                <div className="flex items-center justify-between text-[10.5px] font-bold">
+                  <span className="text-slate-600">Complainant</span>
+                  <span className="text-rose-700">{modal.complainantName}</span>
+                </div>
+              )}
               <div className="flex items-center justify-between text-[11px] font-bold">
-                <span className="text-slate-600">Judgment Arrears</span>
+                <span className="text-slate-600">
+                  {isCyberHarassment ? 'Statutory Fine' : 'Judgment Arrears'}
+                </span>
                 <span className="font-mono-tabular text-rose-700">
                   {formatMoney(modal.amountDue)}
                 </span>
@@ -222,7 +245,7 @@ export const CrisisAndElectionModals: React.FC<CrisisAndElectionModalsProps> = (
             <CharacterSpeechCard
               kind="judge"
               speakerName="Presiding Judge"
-              speakerRole="High Court"
+              speakerRole={isCyberHarassment ? 'Magistrate Court' : 'High Court'}
               quote={contextualQuote}
               tone="rose"
               compact
@@ -230,51 +253,103 @@ export const CrisisAndElectionModals: React.FC<CrisisAndElectionModalsProps> = (
             <p className="text-[11px] leading-relaxed text-slate-700">
               {modal.seizureRiskText}
             </p>
-            <div className="space-y-1.5">
-              <button
-                type="button"
-                disabled={!canPayFull}
-                onClick={() =>
-                  onUpdateState(resolveCourtSummonsChoice(state, modal.loanId, 'pay_full'))
-                }
-                className="btn-civic w-full rounded-xl border border-[#15803D] bg-[#15803D] px-3 py-2 text-left text-white hover:brightness-105 disabled:opacity-45"
-              >
-                <div className="text-xs font-extrabold">
-                  Pay in Full Now ({formatMoney(modal.amountDue)})
-                </div>
-                <div className="text-[10px] text-emerald-100">
-                  {canPayFull
-                    ? 'Clears debt, logs to Bank Statement & ends court case.'
-                    : 'Insufficient bank balance to settle in full.'}
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateState(resolveCourtSummonsChoice(state, modal.loanId, 'payment_plan'))
-                }
-                className="btn-civic w-full rounded-xl border border-[#1E293B] bg-[#FACC15] px-3 py-2 text-left text-[#1E293B] hover:brightness-105"
-              >
-                <div className="text-xs font-extrabold">
-                  Request Court Payment Plan / Extension
-                </div>
-                <div className="text-[10px] text-slate-800">
-                  Strict deadline: {modal.extensionDeadlineYear} — missing it triggers seizure.
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateState(resolveCourtSummonsChoice(state, modal.loanId, 'ignore'))
-                }
-                className="btn-civic w-full rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-left text-rose-800 hover:bg-rose-100"
-              >
-                <div className="text-xs font-extrabold">Ignore / Default</div>
-                <div className="text-[10px] text-rose-700">
-                  Advances straight to Deputy Sheriff asset seizure order!
-                </div>
-              </button>
-            </div>
+            {isCyberHarassment ? (
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  data-testid="cyber-court-apologize-btn"
+                  disabled={!canPayApology}
+                  onClick={() =>
+                    onUpdateState(resolveCyberHarassmentCourtChoice(state, 'pay_apologize'))
+                  }
+                  className="btn-civic w-full rounded-xl border border-[#15803D] bg-[#15803D] px-3 py-2 text-left text-white hover:brightness-105 disabled:opacity-45"
+                >
+                  <div className="text-xs font-extrabold">
+                    Pay Fine ({formatMoney(settleApologyFine)}) + Public Apology
+                  </div>
+                  <div className="text-[10px] text-emerald-100">
+                    {canPayApology
+                      ? 'Posts public apology, settles charge & keeps your Criminal Record CLEAN.'
+                      : `Need ${formatMoney(settleApologyFine)} bank cash to settle with apology.`}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  data-testid="cyber-court-fine-btn"
+                  disabled={!canPayCyberFull}
+                  onClick={() =>
+                    onUpdateState(resolveCyberHarassmentCourtChoice(state, 'pay_fine'))
+                  }
+                  className="btn-civic w-full rounded-xl border border-[#1E293B] bg-[#FACC15] px-3 py-2 text-left text-[#1E293B] hover:brightness-105 disabled:opacity-45"
+                >
+                  <div className="text-xs font-extrabold">
+                    Plead Guilty &amp; Pay Full Fine ({formatMoney(fullCyberFine)})
+                  </div>
+                  <div className="text-[10px] text-slate-800">
+                    No apology posted, but logs an offense onto your Criminal Record.
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  data-testid="cyber-court-contest-btn"
+                  onClick={() =>
+                    onUpdateState(resolveCyberHarassmentCourtChoice(state, 'contest_ignore'))
+                  }
+                  className="btn-civic w-full rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-left text-rose-800 hover:bg-rose-100"
+                >
+                  <div className="text-xs font-extrabold">Contest / Ignore Court Order</div>
+                  <div className="text-[10px] text-rose-700">
+                    Records Cyber-Harassment Conviction (blocks Party HQ clean-record eligibility)!
+                  </div>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  disabled={!canPayFull}
+                  onClick={() =>
+                    onUpdateState(resolveCourtSummonsChoice(state, modal.loanId, 'pay_full'))
+                  }
+                  className="btn-civic w-full rounded-xl border border-[#15803D] bg-[#15803D] px-3 py-2 text-left text-white hover:brightness-105 disabled:opacity-45"
+                >
+                  <div className="text-xs font-extrabold">
+                    Pay in Full Now ({formatMoney(modal.amountDue)})
+                  </div>
+                  <div className="text-[10px] text-emerald-100">
+                    {canPayFull
+                      ? 'Clears debt, logs to Bank Statement & ends court case.'
+                      : 'Insufficient bank balance to settle in full.'}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateState(resolveCourtSummonsChoice(state, modal.loanId, 'payment_plan'))
+                  }
+                  className="btn-civic w-full rounded-xl border border-[#1E293B] bg-[#FACC15] px-3 py-2 text-left text-[#1E293B] hover:brightness-105"
+                >
+                  <div className="text-xs font-extrabold">
+                    Request Court Payment Plan / Extension
+                  </div>
+                  <div className="text-[10px] text-slate-800">
+                    Strict deadline: {modal.extensionDeadlineYear} — missing it triggers seizure.
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateState(resolveCourtSummonsChoice(state, modal.loanId, 'ignore'))
+                  }
+                  className="btn-civic w-full rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-left text-rose-800 hover:bg-rose-100"
+                >
+                  <div className="text-xs font-extrabold">Ignore / Default</div>
+                  <div className="text-[10px] text-rose-700">
+                    Advances straight to Deputy Sheriff asset seizure order!
+                  </div>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>

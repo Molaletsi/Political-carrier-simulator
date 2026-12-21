@@ -45,6 +45,7 @@ import {
   getActiveLoans,
   getAllyWealthTier,
   repayAllyLoan,
+  savePhoneContact,
 } from '../game/engine';
 import { SportsLeaguePanel } from './SportsLeaguePanel';
 import { CharacterPortrait } from './CharacterPortrait';
@@ -54,6 +55,7 @@ import {
   AlertTriangle,
   Baby,
   Banknote,
+  BookmarkCheck,
   Building2,
   Car,
   CheckCircle2,
@@ -65,6 +67,8 @@ import {
   KeyRound,
   Lock,
   MapPin,
+  Phone,
+  PhoneCall,
   Plane,
   Shield,
   ShieldCheck,
@@ -77,6 +81,7 @@ import {
 interface NetworkTabProps {
   state: GameState;
   onUpdateState: (next: GameState) => void;
+  onOpenPhoneTab?: () => void;
   onGiftAlly: (npcId: string, gift: 'cash' | 'car' | 'plot') => void;
   onBuyLifestyleAsset: (assetId: string) => void;
   onUpgradePersonalSecurity: (tier: SecurityTier) => void;
@@ -95,6 +100,7 @@ type NetworkSubTab = 'lifestyle' | 'people' | 'friends' | 'family';
 export const NetworkTab: React.FC<NetworkTabProps> = ({
   state,
   onUpdateState,
+  onOpenPhoneTab,
   onGiftAlly,
   onBuyLifestyleAsset,
   onUpgradePersonalSecurity,
@@ -584,8 +590,20 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
                   : null;
                 const canPropose =
                   canRomance &&
-                  (npc.relationshipType === 'dating' || npc.relationshipType === 'partner');
+                  (npc.relationshipType === 'dating' || npc.relationshipType === 'partner') &&
+                  npc.relationshipStatus !== 'married';
                 const proposeCost = getWeddingCost(npc, weddingTier);
+                const npcGender = npc.gender ?? 'female';
+                const relStatus = npc.relationshipStatus ?? 'single';
+                const relStatusLabel =
+                  relStatus === 'married'
+                    ? 'Married'
+                    : relStatus === 'in_relationship'
+                    ? 'In Relationship'
+                    : 'Single';
+                const isSavedInPhone = (state.phoneContacts ?? []).some(
+                  (c) => c.id === npc.id
+                );
                 return (
                   <article
                     key={npc.id}
@@ -603,6 +621,33 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <h4 className="text-xs font-extrabold text-[#1E293B]">{npc.name}</h4>
+                          <span
+                            data-testid={`npc-gender-badge-${npc.id}`}
+                            className={`rounded px-1.5 py-0 text-[8.5px] font-extrabold uppercase ${
+                              npcGender === 'female'
+                                ? 'bg-pink-50 text-pink-700'
+                                : 'bg-sky-50 text-sky-700'
+                            }`}
+                          >
+                            {npcGender === 'female' ? '♀ Female' : '♂ Male'}
+                          </span>
+                          <span
+                            data-testid={`npc-relstatus-badge-${npc.id}`}
+                            className={`rounded px-1.5 py-0 text-[8.5px] font-extrabold uppercase ${
+                              relStatus === 'married'
+                                ? 'bg-rose-100 text-rose-700'
+                                : relStatus === 'in_relationship'
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-emerald-100 text-[#15803D]'
+                            }`}
+                          >
+                            {relStatusLabel}
+                          </span>
+                          {npc.activeSecretAffair && (
+                            <span className="rounded bg-rose-600 px-1.5 py-0 text-[8.5px] font-extrabold uppercase text-white">
+                              Secret Affair
+                            </span>
+                          )}
                           <span className="rounded bg-emerald-50 px-1.5 py-0 text-[8.5px] font-extrabold uppercase text-[#15803D]">
                             {npc.archetype}
                           </span>
@@ -636,12 +681,26 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
                             </span>
                           )}
                         </div>
-                        <div className="mt-0.5 text-[10px] font-semibold text-slate-500">
-                          {npc.roleTitle} · {npc.town} · Age {npc.age}
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-semibold text-slate-500">
+                          <span>{npc.roleTitle} · {npc.town} · Age {npc.age}</span>
+                          {npc.phoneNumber && (
+                            <span
+                              data-testid={`npc-phone-${npc.id}`}
+                              className="inline-flex items-center gap-0.5 font-mono-tabular text-[#15803D]"
+                            >
+                              <Phone className="h-2.5 w-2.5" />
+                              {npc.phoneNumber}
+                            </span>
+                          )}
+                          {relStatus === 'married' && npc.spouseName && (
+                            <span className="text-rose-700 font-bold">
+                              Spouse: {npc.spouseName}
+                            </span>
+                          )}
                         </div>
                         <p className="mt-0.5 text-[10px] text-slate-600 leading-snug">{npc.bio}</p>
                       </div>
-                      <div className="shrink-0 text-right font-mono-tabular text-[9.5px] font-bold">
+                      <div className="shrink-0 text-right font-mono-tabular text-[9.5px] font-bold space-y-0.5">
                         <div className="text-[#15803D]">Pop {npc.popularity}</div>
                         {canRomance ? (
                           <>
@@ -651,6 +710,39 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
                         ) : (
                           <div className="text-slate-500">{npc.partyCode ?? 'POL'}</div>
                         )}
+                        <button
+                          type="button"
+                          data-testid={`save-number-btn-${npc.id}`}
+                          onClick={() => {
+                            if (isSavedInPhone && onOpenPhoneTab) {
+                              onOpenPhoneTab();
+                              return;
+                            }
+                            const res = savePhoneContact(state, npc.id);
+                            setPeopleFeedback({
+                              tone: res.ok ? 'emerald' : 'rose',
+                              text: res.message,
+                            });
+                            if (res.ok) onUpdateState(res.state);
+                          }}
+                          className={`mt-1 inline-flex items-center gap-1 rounded-md border px-1.5 py-1 text-[8.5px] font-extrabold transition ${
+                            isSavedInPhone
+                              ? 'border-[#15803D] bg-emerald-50 text-[#15803D]'
+                              : 'border-[#1E293B]/30 bg-[#FACC15]/50 text-[#1E293B] hover:bg-[#FACC15]'
+                          }`}
+                        >
+                          {isSavedInPhone ? (
+                            <>
+                              <BookmarkCheck className="h-3 w-3" />
+                              Saved · Phone
+                            </>
+                          ) : (
+                            <>
+                              <PhoneCall className="h-3 w-3" />
+                              Save Number
+                            </>
+                          )}
+                        </button>
                       </div>
                     </div>
 
@@ -670,6 +762,16 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
                       )}
                     </div>
 
+                    {canRomance && relStatus === 'married' && (
+                      <div className="text-[9.5px] font-semibold text-rose-800 bg-rose-50/90 border border-rose-200 rounded-lg px-2 py-1">
+                        Married to <strong>{npc.spouseName ?? 'their spouse'}</strong> — flirting risks screenshot exposure or an affair that could wreck their marriage!
+                      </div>
+                    )}
+                    {canRomance && relStatus === 'in_relationship' && (
+                      <div className="text-[9.5px] font-semibold text-amber-800 bg-amber-50/80 rounded-lg px-2 py-1">
+                        Currently in a relationship — lower odds &amp; higher gossip exposure risk.
+                      </div>
+                    )}
                     {canRomance && !attraction.meetsStandards && (
                       <div className="text-[9.5px] font-semibold text-amber-800 bg-amber-50/80 rounded-lg px-2 py-1">
                         {attraction.reason}

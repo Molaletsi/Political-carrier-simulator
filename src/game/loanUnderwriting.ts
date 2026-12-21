@@ -1,6 +1,8 @@
+import { pickDialogueForState } from '../data/characterDialogues';
 import type {
   ActiveModal,
   ActiveTenderContract,
+  BankCollectionStage,
   BankLoanRecord,
   BankStatementEntry,
   ChronicleArticle,
@@ -10,6 +12,7 @@ import type {
   LifeLogEntry,
   LoanRiskStatus,
   LoanType,
+  PhoneCallLogEntry,
 } from '../types/game';
 import { BUSINESS_CATALOG, LIFESTYLE_ASSETS, OFFICES } from './constants';
 import { clamp, formatMoney, makeLog, type Rng } from './engine';
@@ -51,6 +54,35 @@ export function hasSeizableAssets(input: {
   return false;
 }
 
+export function resolveEffectiveCollectionStage(loan: BankLoanRecord): BankCollectionStage {
+  if (loan.type === 'student' || loan.interestRate <= 0) {
+    return 'none';
+  }
+  if (loan.collectionStage !== undefined) {
+    return loan.collectionStage;
+  }
+  if (loan.delinquencyStage === 'dormant_judgment') {
+    return 'dormant_judgment';
+  }
+  if (
+    loan.courtSummonsIssued ||
+    loan.delinquencyStage === 'court_summons' ||
+    loan.delinquencyStage === 'payment_order' ||
+    loan.delinquencyStage === 'sheriff_seizure'
+  ) {
+    return 'summons_issued';
+  }
+  if (loan.demandNoticeSent || loan.delinquencyStage === 'letter_of_demand') {
+    return 'demand_sent';
+  }
+  // Backward compatibility for legacy saves & test fixtures initialized at yearsMissedPayment >= 1
+  // without explicit collectionStage (which advance to 2 on the next annual tick).
+  if (loan.yearsMissedPayment >= 2) {
+    return 'called';
+  }
+  return 'none';
+}
+
 export function getLoanDelinquencyStage(loan: BankLoanRecord): DebtDelinquencyStage {
   if (loan.type === 'student' || loan.interestRate <= 0) {
     return 'current';
@@ -87,7 +119,7 @@ export function getLoanRiskStatus(loan: BankLoanRecord): LoanRiskStatus {
   if (stage === 'letter_of_demand' || loan.demandNoticeSent || loan.yearsMissedPayment === 2) {
     return 'Letter of Demand';
   }
-  if (loan.yearsMissedPayment === 1) {
+  if (loan.collectionStage === 'called' || loan.yearsMissedPayment === 1) {
     return 'Overdue';
   }
   return 'Current';
@@ -215,6 +247,7 @@ export function createLoanRecord(params: {
     lastPaymentYear: params.originYear,
     originYear: params.originYear,
     yearsMissedPayment: 0,
+    collectionStage: 'none',
     contractId: params.contractId,
     propertyId: params.propertyId,
   };
@@ -568,6 +601,7 @@ export function paySpecificLoan(
           courtSummonsIssued: false,
           courtOrderActive: false,
           delinquencyStage: 'current' as DebtDelinquencyStage,
+          collectionStage: 'none' as BankCollectionStage,
           demandDeadlineYear: undefined,
           courtExtensionDeadlineYear: undefined,
           courtLegalFees: 0,
@@ -586,6 +620,7 @@ export function paySpecificLoan(
         courtSummonsIssued: meaningfulPayment ? false : l.courtSummonsIssued,
         courtOrderActive: meaningfulPayment ? false : l.courtOrderActive,
         delinquencyStage: meaningfulPayment ? ('current' as DebtDelinquencyStage) : l.delinquencyStage,
+        collectionStage: meaningfulPayment ? ('none' as BankCollectionStage) : l.collectionStage,
         demandDeadlineYear: meaningfulPayment ? undefined : l.demandDeadlineYear,
         courtExtensionDeadlineYear: meaningfulPayment ? undefined : l.courtExtensionDeadlineYear,
         judgmentOriginYear: meaningfulPayment ? undefined : l.judgmentOriginYear,
@@ -1085,6 +1120,12 @@ function runSheriffSeizureOnLoan(
       : becameDormant
       ? 'dormant_judgment'
       : 'sheriff_seizure';
+  loan.collectionStage =
+    remainingBalance === 0
+      ? 'none'
+      : becameDormant
+      ? 'dormant_judgment'
+      : 'summons_issued';
   if (becameDormant) {
     loan.judgmentOriginYear = loan.judgmentOriginYear ?? year;
   } else if (remainingBalance === 0) {
@@ -1547,7 +1588,8 @@ export function processAnnualLoansAndEnforcement(
   nextYear: number,
   nextBalance: number,
   newStudentLoanAdded = 0,
-  newOverdraftAdded = 0
+  newOverdraftAdded = 0,
+  rng: Rng = Math.random
 ): {
   bankBalance: number;
   bankDebt: number;
@@ -1572,10 +1614,12 @@ export function processAnnualLoansAndEnforcement(
   totalInterestCharged: number;
   extraLogs: LifeLogEntry[];
   extraGrievances: GrievanceItem[];
+  extraCallLogs: PhoneCallLogEntry[];
   pendingModal: ActiveModal | null;
 } {
   const extraLogs: LifeLogEntry[] = [];
   const extraGrievances: GrievanceItem[] = [];
+  const extraCallLogs: PhoneCallLogEntry[] = [];
   const working: SheriffSeizureWorkingState = {
     bankBalance: Math.max(0, Math.round(nextBalance)),
     ownedAssets: [...state.ownedAssets],
@@ -1710,6 +1754,7 @@ export function processAnnualLoansAndEnforcement(
             if (loan.balance === 0) {
               loan.paidOff = true;
               loan.delinquencyStage = 'current';
+              loan.collectionStage = 'none';
               loan.garnisheeActive = false;
               loan.courtOrderActive = false;
               loan.courtSummonsIssued = false;
@@ -1720,21 +1765,26 @@ export function processAnnualLoansAndEnforcement(
           }
         }
 
+        const effectiveStage = resolveEffectiveCollectionStage(loan);
+
         if (loan.balance <= 0) {
           // Paid off by 50% bank garnishment above
         } else if (isDormant && brokeAndAssetless) {
           // Remain dormant while cash < P10,000 and no seizable assets exist — never drain cash below zero
           loan.delinquencyStage = 'dormant_judgment';
+          loan.collectionStage = 'dormant_judgment';
           loan.judgmentOriginYear = loan.judgmentOriginYear ?? nextYear;
           loan.garnisheeActive = false;
         } else if (
           (isDormant && hasSeizableAssets(working)) ||
           missedCourtPlan ||
-          (loan.courtSummonsIssued && loan.yearsMissedPayment >= 4)
+          (effectiveStage === 'summons_issued' &&
+            (loan.yearsMissedPayment >= 4 || Boolean(loan.courtOrderActive)))
         ) {
           if (brokeAndAssetless) {
             // Stop auto-deducting & park debt in dormant_judgment watching account (> P10,000) and future assets
             loan.delinquencyStage = 'dormant_judgment';
+            loan.collectionStage = 'dormant_judgment';
             loan.judgmentOriginYear = loan.judgmentOriginYear ?? nextYear;
             loan.garnisheeActive = false;
             loan.courtOrderActive = false;
@@ -1759,7 +1809,7 @@ export function processAnnualLoansAndEnforcement(
               ...working.chronicleArticles,
             ].slice(0, 60);
           } else {
-            // Stage 3: Deputy Sheriff Asset Seizure (or Delayed Execution of Dormant Judgment)
+            // Deputy Sheriff Asset Seizure (or Delayed Execution of Dormant Judgment)
             const seizure = runSheriffSeizureOnLoan(
               working,
               loan,
@@ -1789,8 +1839,54 @@ export function processAnnualLoansAndEnforcement(
               };
             }
           }
-        } else if (loan.yearsMissedPayment === 2 && !loan.demandNoticeSent) {
-          // Stage 1: Letter of Demand
+        } else if (effectiveStage === 'none') {
+          // Stage 1: Bank Collections Call on Unified Full-Screen Call UI (strictly before Letter of Demand!)
+          loan.collectionStage = 'called';
+          creditScore = clamp(creditScore - 8, 300, 850);
+          const bankDlg = pickDialogueForState(state, 'bank', 'collections_call', rng);
+          extraCallLogs.push({
+            id: `call_bank_${nextYear}_${loan.id}`,
+            callerName: 'Bank Collections Department',
+            phoneNumber: '390 4400',
+            direction: 'incoming',
+            summary: `Stage 1 Collections Call (${formatMoney(loan.balance)}): "${bankDlg.text}"`,
+            year: nextYear,
+            timestamp: `Yr ${nextYear}`,
+            isScandalOrDebt: true,
+          });
+          extraLogs.push(
+            makeLog(
+              nextAge,
+              nextYear,
+              'finance',
+              `Bank Collections Call: ${loan.label}`,
+              `Bank Collections Department called regarding overdue "${loan.label}" (${formatMoney(loan.balance)}). Settle soon to prevent a formal Letter of Demand.`
+            )
+          );
+          if (!pendingModal) {
+            pendingModal = {
+              type: 'incoming_call',
+              call: {
+                loanId: loan.id,
+                callerKind: 'bank',
+                callerName: 'Bank Collections Department',
+                callerBadge: 'Bank Collections Officer',
+                roleTitle: 'Bank Collections Officer',
+                phoneNumber: '390 4400',
+                direction: 'incoming',
+                callSubject: 'bank_collections',
+                amountOwed: Math.round(loan.balance),
+                dueYear: nextYear,
+                lineText: bankDlg.text,
+                situation: 'collections_call',
+                phase: 'ringing',
+                extensionAllowed: !loan.extensionUsed,
+              },
+            };
+          }
+        } else if (effectiveStage === 'called' && !loan.demandNoticeSent) {
+          // Stage 2: Letter of Demand (strictly after Bank Collections Call)
+          loan.collectionStage = 'demand_sent';
           loan.demandNoticeSent = true;
           loan.delinquencyStage = 'letter_of_demand';
           loan.demandDeadlineYear = nextYear + 1;
@@ -1825,7 +1921,7 @@ export function processAnnualLoansAndEnforcement(
               msg
             )
           );
-          if (!pendingModal) {
+          if (!pendingModal || pendingModal.type === 'incoming_call') {
             pendingModal = {
               type: 'letter_of_demand',
               loanId: loan.id,
@@ -1835,8 +1931,9 @@ export function processAnnualLoansAndEnforcement(
               noticeText: msg,
             };
           }
-        } else if (loan.yearsMissedPayment >= 3 && !loan.courtSummonsIssued) {
-          // Stage 2: High Court Summons (interactive choice modal)
+        } else if (effectiveStage === 'demand_sent' && !loan.courtSummonsIssued) {
+          // Stage 3: High Court Summons (strictly after BOTH Bank Call AND Letter of Demand)
+          loan.collectionStage = 'summons_issued';
           loan.courtSummonsIssued = true;
           loan.delinquencyStage = 'court_summons';
           const legalFee = Math.max(
@@ -1929,9 +2026,15 @@ export function processAnnualLoansAndEnforcement(
               summonsText
             )
           );
-          if (loan.balance > 0 && (!pendingModal || pendingModal.type === 'letter_of_demand')) {
+          if (
+            loan.balance > 0 &&
+            (!pendingModal ||
+              pendingModal.type === 'letter_of_demand' ||
+              pendingModal.type === 'incoming_call')
+          ) {
             pendingModal = {
               type: 'court_summons',
+              summonsKind: 'debt',
               loanId: loan.id,
               loanLabel: loan.label,
               amountDue: loan.balance,
@@ -2041,6 +2144,7 @@ export function processAnnualLoansAndEnforcement(
     totalInterestCharged,
     extraLogs,
     extraGrievances,
+    extraCallLogs,
     pendingModal,
   };
 }

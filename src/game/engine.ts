@@ -715,6 +715,14 @@ export function createInitialGameState(params: {
     soccerLeague: createInitialSoccerLeague(2026, rng),
     teamSponsorships: [],
     leagueSponsorship: null,
+    phoneContacts: [],
+    whatsappThreads: {},
+    facebookPosts: [],
+    facebookFollowers: 150,
+    phoneCallLog: [],
+    mutedWhatsAppGroups: false,
+    activeAffairs: [],
+    harassmentReportedCount: 0,
   };
   const seededCampaign = ensureWardCampaignState(
     { ...state, activeCampaignTier: 'vdc' },
@@ -5486,6 +5494,14 @@ export function continueAsHeir(
     rumors: [],
     pendingPrimaryApplications: [],
     spokenDialogueHistory: {},
+    phoneContacts: [],
+    whatsappThreads: {},
+    facebookPosts: [],
+    facebookFollowers: inheritedPresidency ? 24000 : 150,
+    phoneCallLog: [],
+    mutedWhatsAppGroups: false,
+    activeAffairs: [],
+    harassmentReportedCount: 0,
     rebel: {
       active: false,
       strength: 0,
@@ -5864,7 +5880,8 @@ export function ageUpYear(
     nextYear,
     nextBalance,
     multiStudyTurn.tuitionLoanAdded,
-    newOverdraftAdded
+    newOverdraftAdded,
+    rng
   );
   nextBalance = debtCheck.bankBalance;
   let nextDebt = debtCheck.bankDebt;
@@ -6553,6 +6570,7 @@ export function ageUpYear(
   nextBalance = Math.max(0, nextBalance + socialAge.bankBalanceDelta);
   const nextHealthAfterSocial = clamp(workplaceTurn.health + socialAge.healthDelta);
   finalStats.approval = clamp(finalStats.approval + socialAge.approvalDelta);
+  finalStats.integrity = clamp(finalStats.integrity + socialAge.integrityDelta);
   extraLogs.push(...socialAge.extraLogs);
 
   // Private Clients & Advertising annual tick
@@ -6750,6 +6768,7 @@ export function ageUpYear(
       );
       const nextChronicle = [
         ...debtNewArticles,
+        ...socialAge.extraChronicleArticles,
         ...sabotageTurn.newArticles,
         ...leakedPlayerArticles,
         ...nextEditionArticles,
@@ -6762,7 +6781,12 @@ export function ageUpYear(
         chronicleArticles: nextChronicle,
         unreadChronicle:
           (state.unreadChronicle ?? 0) +
-          (debtNewArticles.length > 0 || leakedPlayerArticles.length > 0 || sabotageTurn.newArticles.length > 0 ? 1 : 0),
+          (debtNewArticles.length > 0 ||
+          socialAge.extraChronicleArticles.length > 0 ||
+          leakedPlayerArticles.length > 0 ||
+          sabotageTurn.newArticles.length > 0
+            ? 1
+            : 0),
         editorBribedYears: Math.max(0, (state.editorBribedYears ?? 0) - 1),
         citizens: socialAge.citizens,
         politicians: socialAge.politicians,
@@ -6771,9 +6795,37 @@ export function ageUpYear(
         soccerLeague: sheriffSeizedThisYear ? debtCheck.soccerLeague : soccerTurn.soccerLeague,
         teamSponsorships: soccerTurn.teamSponsorships,
         leagueSponsorship: soccerTurn.leagueSponsorship,
+        spokenDialogueHistory: socialAge.spokenDialogueHistory,
+        activeAffairs: socialAge.activeAffairs,
+        facebookPosts: [
+          ...socialAge.extraFacebookPosts,
+          ...(state.facebookPosts ?? []),
+        ].slice(0, 40),
+        phoneCallLog: [
+          ...debtCheck.extraCallLogs,
+          ...socialAge.extraPhoneCalls,
+          ...(state.phoneCallLog ?? []),
+        ].slice(0, 50),
+        phoneContacts: (state.phoneContacts ?? []).map((c) => {
+          const live = socialAge.people.find((p) => p.id === c.id);
+          if (!live) return c;
+          return {
+            ...c,
+            relationshipStatus: live.relationshipStatus ?? c.relationshipStatus,
+            spouseName: live.spouseName ?? null,
+            trust: live.trust,
+            affection: live.affection,
+            relationshipType: live.relationshipType,
+            activeAffair: Boolean(live.activeSecretAffair),
+          };
+        }),
       };
     })(),
-    unreadWhatsApp: (state.unreadWhatsApp ?? 0) + newRumors.length,
+    unreadWhatsApp:
+      (state.unreadWhatsApp ?? 0) +
+      newRumors.length +
+      socialAge.extraRumors.length +
+      socialAge.extraPhoneCalls.length,
     mutiCoupShieldYears: nextMutiShield,
     companies: debtCheck.extraLogs.some((l) => l.headline.includes('DEPUTY SHERIFF SEIZURE'))
       ? debtCheck.companies
@@ -6812,7 +6864,7 @@ export function ageUpYear(
       budgetSubmittedThisYear: false,
       ...syncedSeats,
     },
-    rumors: [...newRumors, ...state.rumors].slice(0, 24),
+    rumors: [...socialAge.extraRumors, ...newRumors, ...state.rumors].slice(0, 24),
     logs: [
       ...(() => {
         const netCashFlow = nextBalance - state.bankBalance;
@@ -9214,3 +9266,24 @@ export {
   publishChronicleArticle,
   rollPlayerLeak,
 } from './chronicleSystem';
+
+export {
+  boostFacebookPost,
+  generateBotswanaPhone,
+  initiateOutgoingCall,
+  performPhoneCall,
+  postToFacebook,
+  resolveActivePhoneCallAction,
+  resolveCyberHarassmentCourtChoice,
+  saveFacebookCommenterContact,
+  savePhoneContact,
+  sendWhatsAppMessage,
+  toggleBlockContact,
+  toggleMuteAllGroups,
+  toggleMuteContact,
+} from './smartphoneSystem';
+export type {
+  PhoneCallActionId,
+  UnifiedCallActionId,
+  WhatsAppQuickActionId,
+} from './smartphoneSystem';

@@ -24,12 +24,42 @@ export interface AllyBorrowOffer {
 }
 
 function findSocialNpc(state: GameState, npcId: string): SocialNpc | null {
-  return (
+  const fromPool =
     state.citizens?.find((p) => p.id === npcId) ??
     state.politicians?.find((p) => p.id === npcId) ??
-    state.people?.find((p) => p.id === npcId) ??
-    null
-  );
+    state.people?.find((p) => p.id === npcId);
+  if (fromPool) return fromPool;
+  const fromPhone = state.phoneContacts?.find((c) => c.id === npcId);
+  if (!fromPhone) return null;
+  return {
+    id: fromPhone.id,
+    name: fromPhone.name,
+    archetype:
+      fromPhone.wealthTier === 'Tycoon' || fromPhone.wealthTier === 'Wealthy'
+        ? 'Businessperson'
+        : fromPhone.roleType === 'politician'
+        ? 'Party Activist'
+        : 'Professional',
+    roleTitle: fromPhone.roleTitle,
+    age: 32,
+    town: fromPhone.town,
+    gender: fromPhone.gender,
+    relationshipStatus: fromPhone.relationshipStatus,
+    spouseName: fromPhone.spouseName,
+    phoneNumber: fromPhone.phoneNumber,
+    relationshipType: fromPhone.relationshipType ?? 'acquaintance',
+    affection: fromPhone.affection,
+    trust: fromPhone.trust,
+    popularity: fromPhone.popularity ?? 50,
+    looks: fromPhone.looks ?? 68,
+    wealthStandards: fromPhone.wealthStandards ?? 45,
+    expectedSalary: fromPhone.expectedSalary ?? 26000,
+    bio: `${fromPhone.roleTitle} saved in Phone Contacts.`,
+    roleType: fromPhone.roleType,
+    directoryCategory: fromPhone.roleType,
+    isAlly: fromPhone.isAlly,
+    partyCode: fromPhone.partyCode,
+  };
 }
 
 function updateSocialNpcTrust(
@@ -41,10 +71,14 @@ function updateSocialNpcTrust(
     list?.map((p) =>
       p.id === npcId ? { ...p, trust: clamp(p.trust + trustDelta) } : p
     );
+  const patchContacts = state.phoneContacts?.map((c) =>
+    c.id === npcId ? { ...c, trust: clamp(c.trust + trustDelta) } : c
+  );
   return {
     citizens: patchList(state.citizens),
     politicians: patchList(state.politicians),
     people: patchList(state.people),
+    ...(patchContacts ? { phoneContacts: patchContacts } : {}),
   };
 }
 
@@ -409,17 +443,38 @@ export function processAnnualAllyLoans(
     const updatedLoans = activeLoans.map((l) =>
       l.id === overdueAlly.id ? { ...l, warningStage: 1 } : l
     );
+    const matchedNpc = overdueAlly.creditorId ? findSocialNpc(state, overdueAlly.creditorId) : null;
+    const nextCallLog = [
+      {
+        id: `call_ally_${nextYear}_${overdueAlly.id}`,
+        contactId: overdueAlly.creditorId,
+        callerName: creditorName,
+        phoneNumber: matchedNpc?.phoneNumber,
+        direction: 'incoming' as const,
+        summary: `Overdue Loan (${formatMoney(overdueAlly.balance)}): "${dlg.text}"`,
+        year: nextYear,
+        timestamp: `Yr ${nextYear}`,
+        isScandalOrDebt: true,
+      },
+      ...(state.phoneCallLog ?? []),
+    ].slice(0, 50);
     return {
       ...state,
       loans: updatedLoans,
+      phoneCallLog: nextCallLog,
       spokenDialogueHistory: dlg.spokenDialogueHistory,
       activeModal: {
         type: 'incoming_call',
         call: {
           loanId: overdueAlly.id,
+          contactId: overdueAlly.creditorId,
           callerKind: 'ally',
           callerName: creditorName,
           callerBadge: `Ally • ${tier} Lender`,
+          roleTitle: `Ally • ${tier} Lender`,
+          phoneNumber: matchedNpc?.phoneNumber ?? '71 420 519',
+          direction: 'incoming',
+          callSubject: 'ally_debt',
           wealthTier: tier,
           amountOwed: Math.round(overdueAlly.balance),
           dueYear: overdueAlly.dueYear ?? nextYear,
@@ -437,9 +492,47 @@ export function processAnnualAllyLoans(
     const updatedLoans = activeLoans.map((l) =>
       l.id === overdueAlly.id ? { ...l, warningStage: 2 } : l
     );
+    const nextThreads = { ...(state.whatsappThreads ?? {}) };
+    if (overdueAlly.creditorId) {
+      const prevThread = nextThreads[overdueAlly.creditorId] ?? {
+        contactId: overdueAlly.creditorId,
+        unreadCount: 0,
+        messages: [],
+      };
+      nextThreads[overdueAlly.creditorId] = {
+        ...prevThread,
+        unreadCount: prevThread.unreadCount + 1,
+        messages: [
+          ...prevThread.messages,
+          {
+            id: `wa_debt_${nextYear}_${overdueAlly.id}`,
+            sender: 'contact' as const,
+            text: dlg.text,
+            year: nextYear,
+            timestamp: `Yr ${nextYear} · 21:14`,
+          },
+        ].slice(-40),
+      };
+    }
+    const nextCallLog = [
+      {
+        id: `call_allytxt_${nextYear}_${overdueAlly.id}`,
+        contactId: overdueAlly.creditorId,
+        callerName: creditorName,
+        direction: 'alert' as const,
+        summary: `WhatsApp Legal Warning (${formatMoney(overdueAlly.balance)}): "${dlg.text}"`,
+        year: nextYear,
+        timestamp: `Yr ${nextYear} · 21:14`,
+        isScandalOrDebt: true,
+      },
+      ...(state.phoneCallLog ?? []),
+    ].slice(0, 50);
     return {
       ...state,
       loans: updatedLoans,
+      whatsappThreads: nextThreads,
+      phoneCallLog: nextCallLog,
+      unreadWhatsApp: (state.unreadWhatsApp ?? 0) + 1,
       spokenDialogueHistory: dlg.spokenDialogueHistory,
       activeModal: {
         type: 'phone_text_message',
@@ -514,6 +607,7 @@ export function processAnnualAllyLoans(
     ].slice(0, 80),
     activeModal: {
       type: 'court_summons',
+      summonsKind: 'debt',
       loanId: overdueAlly.id,
       loanLabel: overdueAlly.label,
       amountDue: Math.round(overdueAlly.balance),

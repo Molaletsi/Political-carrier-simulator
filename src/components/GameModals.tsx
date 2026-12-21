@@ -139,19 +139,28 @@ export const GameModals: React.FC<GameModalsProps> = ({
     }
   }, [modal, secondsLeft, onResolvePressConference]);
 
-  if (
-    modal.type === 'none' ||
-    modal.type === 'national_budget' ||
-    modal.type === 'budget_vote' ||
-    modal.type === 'coalition_negotiation' ||
-    modal.type === 'register_party' ||
-    modal.type === 'rebel_hq' ||
-    modal.type === 'foreign_backers' ||
-    modal.type === 'foreign_leak' ||
-    modal.type === 'bank_loan' ||
-    modal.type === 'general_election_ballot' ||
-    modal.type === 'general_election_tally'
-  ) {
+  const handledByGameModals =
+    modal.type === 'election' ||
+    modal.type === 'election_result' ||
+    modal.type === 'parliament_vote' ||
+    modal.type === 'no_confidence' ||
+    modal.type === 'press_conference' ||
+    modal.type === 'opposition_arrest' ||
+    modal.type === 'election_rigging' ||
+    modal.type === 'plot_rumour' ||
+    modal.type === 'blackmail' ||
+    modal.type === 'sovereign_default' ||
+    modal.type === 'by_election' ||
+    modal.type === 'investor_meeting' ||
+    modal.type === 'dilemma' ||
+    modal.type === 'affair_caught' ||
+    modal.type === 'crackdown' ||
+    modal.type === 'coup' ||
+    modal.type === 'transfer_of_power' ||
+    modal.type === 'save_menu' ||
+    modal.type === 'legacy';
+
+  if (!handledByGameModals) {
     return null;
   }
 

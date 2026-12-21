@@ -6,6 +6,7 @@ import { HeaderHUD } from './components/HeaderHUD';
 import { LifeLogFeed } from './components/LifeLogFeed';
 import { NetworkTab } from './components/NetworkTab';
 import { PersonnelModal } from './components/PersonnelModal';
+import { PhoneTab } from './components/PhoneTab';
 import { PoliticsTab } from './components/PoliticsTab';
 import { SpecialModals } from './components/SpecialModals';
 import { StateTab } from './components/StateTab';
@@ -140,6 +141,7 @@ import {
   Globe2,
   HeartHandshake,
   Landmark,
+  Smartphone,
 } from 'lucide-react';
 
 function loadSavedState(): GameState | null {
@@ -460,6 +462,18 @@ function loadSavedState(): GameState | null {
         activeCampaignTier: parsed.activeCampaignTier ?? parsed.wardCampaign?.activeCampaignTier ?? resolveCampaignTierForOffice(parsed.office),
         rankScopedNeeds: Array.isArray(parsed.rankScopedNeeds) ? parsed.rankScopedNeeds : undefined,
         leadershipSabotage: parsed.leadershipSabotage ?? null,
+        phoneContacts: Array.isArray(parsed.phoneContacts) ? parsed.phoneContacts : [],
+        whatsappThreads: parsed.whatsappThreads ?? {},
+        facebookPosts: Array.isArray(parsed.facebookPosts) ? parsed.facebookPosts : [],
+        facebookFollowers:
+          typeof parsed.facebookFollowers === 'number'
+            ? parsed.facebookFollowers
+            : Math.max(150, parsed.following ?? 120),
+        phoneCallLog: Array.isArray(parsed.phoneCallLog) ? parsed.phoneCallLog : [],
+        mutedWhatsAppGroups: Boolean(parsed.mutedWhatsAppGroups),
+        activeAffairs: Array.isArray(parsed.activeAffairs) ? parsed.activeAffairs : [],
+        harassmentReportedCount:
+          typeof parsed.harassmentReportedCount === 'number' ? parsed.harassmentReportedCount : 0,
       };
       const syncedHydrated = syncPoliticalRolesAndTitles(hydratedWithCampaign);
       const ensured = {
@@ -786,7 +800,8 @@ export default function App() {
   ];
 
   const rightTabs: { id: TabId; label: string; icon: typeof Landmark }[] = [
-    { id: 'network', label: 'Life & Allies', icon: HeartHandshake },
+    { id: 'network', label: 'Allies', icon: HeartHandshake },
+    { id: 'phone', label: 'Phone', icon: Smartphone },
     { id: 'state', label: 'Districts', icon: Globe2 },
   ];
 
@@ -827,6 +842,7 @@ export default function App() {
       <button
         key={tab.id}
         type="button"
+        data-testid={`nav-tab-${tab.id}`}
         onClick={() => {
           setActiveTab(tab.id);
           setFeedOverlay('none');
@@ -1058,6 +1074,10 @@ export default function App() {
                   <NetworkTab
                     state={gameState}
                     onUpdateState={(next) => setGameState(next)}
+                    onOpenPhoneTab={() => {
+                      setActiveTab('phone');
+                      setFeedOverlay('none');
+                    }}
                     onGiftAlly={(id, gift) =>
                       setGameState((prev) =>
                         prev ? bribeOrGiftNpc(prev, id, gift) : prev
@@ -1103,6 +1123,17 @@ export default function App() {
                         prev ? designateHeir(prev, childId) : prev
                       )
                     }
+                  />
+                )}
+
+                {activeTab === 'phone' && (
+                  <PhoneTab
+                    state={gameState}
+                    onUpdateState={(next) => setGameState(next)}
+                    onGoToPeople={() => {
+                      setActiveTab('network');
+                      setFeedOverlay('none');
+                    }}
                   />
                 )}
 
@@ -1160,7 +1191,7 @@ export default function App() {
             {/* Bottom Navigation Bar with Centered Glowing Gold "+ Age Up" FAB */}
             <nav
               aria-label="Primary Tabs and Age Up"
-              className="relative grid shrink-0 grid-cols-5 items-end border-t border-slate-200 bg-white shadow-[0_-4px_16px_rgba(15,23,42,0.06)]"
+              className="relative grid shrink-0 grid-cols-6 items-end border-t border-slate-200 bg-white shadow-[0_-4px_16px_rgba(15,23,42,0.06)]"
             >
               {leftTabs.map(renderNavButton)}
 
@@ -1171,7 +1202,7 @@ export default function App() {
                   onClick={handleAdvanceTime}
                   disabled={gameState.activeModal.type !== 'none'}
                   aria-label="Advance 6 Months"
-                  className="btn-civic fab-gold-glow -mt-5 flex h-14 w-14 flex-col items-center justify-center rounded-full border-2 border-[#1E293B] bg-gradient-to-b from-[#FACC15] to-[#EAB308] text-[#1E293B] hover:brightness-105 disabled:opacity-50"
+                  className="btn-civic fab-gold-glow -mt-4 sm:-mt-5 flex h-12 w-12 sm:h-14 sm:w-14 flex-col items-center justify-center rounded-full border-2 border-[#1E293B] bg-gradient-to-b from-[#FACC15] to-[#EAB308] text-[#1E293B] hover:brightness-105 disabled:opacity-50"
                 >
                   <CalendarPlus className="h-5 w-5" />
                   <span className="text-[9px] font-extrabold leading-none mt-0.5">

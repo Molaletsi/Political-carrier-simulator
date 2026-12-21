@@ -36,6 +36,10 @@ export const CharacterPortrait: React.FC<CharacterPortraitProps> = ({
       ? '#991B1B'
       : kind === 'worker'
       ? '#D97706'
+      : kind === 'bank'
+      ? '#0F172A'
+      : kind === 'police'
+      ? '#172554'
       : '#0F172A';
 
   return (
@@ -44,7 +48,7 @@ export const CharacterPortrait: React.FC<CharacterPortraitProps> = ({
       className={`shrink-0 overflow-hidden rounded-2xl border-2 ${
         kind === 'ally' && wealthTier === 'Tycoon'
           ? 'border-[#FACC15]'
-          : kind === 'judge' || kind === 'sheriff'
+          : kind === 'judge' || kind === 'sheriff' || kind === 'bank' || kind === 'police'
           ? 'border-[#FACC15]/80'
           : 'border-white/80'
       } shadow-md ${className}`}
@@ -197,6 +201,53 @@ export const CharacterPortrait: React.FC<CharacterPortraitProps> = ({
                 P
               </text>
             )}
+          </g>
+        )}
+
+        {kind === 'bank' && (
+          <g>
+            {/* Bank navy suit + emerald tie */}
+            <path d="M8 64 C10 45 20 42 32 42 C44 42 54 45 56 64 Z" fill="#1E293B" />
+            <path d="M25 42 L32 56 L39 42 Z" fill="#FAFAF9" />
+            <path d="M32 43 L29.5 57 L32 61 L34.5 57 Z" fill="#15803D" />
+            {/* Neck & Face */}
+            <rect x="27" y="34" width="10" height="9" rx="3" fill="#8D5524" />
+            <ellipse cx="32" cy="27" rx="10" ry="11" fill="#A06133" />
+            <path d="M21.5 23 C21 14 43 14 42.5 23 C39 18 25 18 21.5 23 Z" fill="#0F172A" />
+            <rect x="25" y="25" width="6" height="3.5" rx="1" fill="none" stroke="#FACC15" strokeWidth="1.1" />
+            <rect x="33" y="25" width="6" height="3.5" rx="1" fill="none" stroke="#FACC15" strokeWidth="1.1" />
+            <line x1="31" y1="26.8" x2="33" y2="26.8" stroke="#FACC15" strokeWidth="1.1" />
+            <circle cx="28" cy="26.8" r="1.1" fill="#0F172A" />
+            <circle cx="36" cy="26.8" r="1.1" fill="#0F172A" />
+            <path d="M28.5 33 Q32 32 35.5 33" fill="none" stroke="#451A03" strokeWidth="1.4" strokeLinecap="round" />
+            {/* Gold Pula Coin Emblem */}
+            <circle cx="51" cy="51" r="8.5" fill="#FACC15" />
+            <text x="51" y="54.5" textAnchor="middle" fontSize="10" fontWeight="900" fill="#1E293B">
+              P
+            </text>
+          </g>
+        )}
+
+        {kind === 'police' && (
+          <g>
+            {/* Police Dark Navy Uniform */}
+            <path d="M8 64 C10 45 20 42 32 42 C44 42 54 45 56 64 Z" fill="#1E3A8A" />
+            <path d="M26 42 L32 51 L38 42 Z" fill="#93C5FD" />
+            <path d="M32 43 L30.5 56 L32 59 L33.5 56 Z" fill="#0F172A" />
+            <rect x="13" y="44" width="8" height="3" rx="1" fill="#FACC15" />
+            <rect x="43" y="44" width="8" height="3" rx="1" fill="#FACC15" />
+            {/* Neck & Face */}
+            <rect x="27" y="34" width="10" height="9" rx="3" fill="#7C4720" />
+            <ellipse cx="32" cy="27" rx="10" ry="11" fill="#8D5524" />
+            {/* Police Peaked Cap */}
+            <path d="M18 22 C20 11 44 11 46 22 Z" fill="#0F172A" />
+            <rect x="18" y="21" width="28" height="4" rx="2" fill="#1E3A8A" />
+            <circle cx="32" cy="17" r="2.4" fill="#FACC15" />
+            <circle cx="28" cy="27.2" r="1.25" fill="#0F172A" />
+            <circle cx="36" cy="27.2" r="1.25" fill="#0F172A" />
+            <path d="M28.5 33.2 Q32 32 35.5 33.2" fill="none" stroke="#3B1D0A" strokeWidth="1.4" strokeLinecap="round" />
+            {/* Police Star Badge */}
+            <polygon points="48,47 50,51 54,51 51,54 52,58 48,55.5 44,58 45,54 42,51 46,51" fill="#FACC15" />
           </g>
         )}
       </svg>

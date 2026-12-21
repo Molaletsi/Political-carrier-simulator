@@ -4,6 +4,7 @@ import {
   actOnWard,
   advanceHalfYear,
   ageUpYear,
+  boostFacebookPost,
   bribeChronicleEditor,
   computeTenderBidPricingPreview,
   dateSocialNpc,
@@ -14,6 +15,17 @@ import {
   getPopularityElectionBonusPct,
   hireNamedEmployee,
   hireSocialNpc,
+  initiateOutgoingCall,
+  performPhoneCall,
+  postToFacebook,
+  resolveActivePhoneCallAction,
+  resolveCyberHarassmentCourtChoice,
+  saveFacebookCommenterContact,
+  savePhoneContact,
+  sendWhatsAppMessage,
+  toggleBlockContact,
+  toggleMuteAllGroups,
+  toggleMuteContact,
   isChronicleWorthyHeadline,
   partyWithSocialNpc,
   promoteNamedEmployee,
@@ -6166,6 +6178,466 @@ test('59. Ally Personal Loans, Smartphone Call/SMS Escalation, Court Pipeline & 
   assert.equal(heir.bankDebt, 0);
   assert.deepEqual(heir.spokenDialogueHistory, {});
 });
+
+test('60. People Gender, Relationship Status, Botswana Phone Numbers, Permanent Contacts Survival & Heir Wipe', () => {
+  const start = createInitialGameState({
+    playerName: 'Phone Tester',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.5),
+  });
+
+  const allPeople = [...(start.citizens ?? []), ...(start.politicians ?? [])];
+  assert.ok(allPeople.length >= 20);
+  for (const p of allPeople) {
+    assert.ok(p.gender === 'male' || p.gender === 'female');
+    assert.ok(
+      p.relationshipStatus === 'single' ||
+        p.relationshipStatus === 'in_relationship' ||
+        p.relationshipStatus === 'married'
+    );
+    assert.ok(/^(71|72|74|75|76)\s\d{3}\s\d{3}$/.test(p.phoneNumber ?? ''));
+    if (p.relationshipStatus === 'married') {
+      assert.ok(typeof p.spouseName === 'string' && p.spouseName.length > 0);
+    }
+  }
+
+  // Save a casual citizen's number permanently, then rotate pools until they rotate out
+  const casualCitizen = (start.citizens ?? []).find((p) => !p.isAlly)!;
+  const savedRes = savePhoneContact(start, casualCitizen.id);
+  assert.equal(savedRes.ok, true);
+  assert.equal(savedRes.state.phoneContacts?.length, 1);
+
+  // Strip that NPC out of citizens[] & people[] to simulate pool rotation drop
+  let rotatedOutState: import('../types/game').GameState = {
+    ...savedRes.state,
+    citizens: (savedRes.state.citizens ?? []).filter((p) => p.id !== casualCitizen.id),
+    people: (savedRes.state.people ?? []).filter((p) => p.id !== casualCitizen.id),
+  };
+  const rotatedPools = rotatePeoplePoolsHalfYear(rotatedOutState, fixedRng(0.5));
+  rotatedOutState = {
+    ...rotatedOutState,
+    citizens: rotatedPools.citizens,
+    politicians: rotatedPools.politicians,
+    people: rotatedPools.people,
+  };
+
+  // Saved PhoneContact remains permanently callable & WhatsAppable even after pool rotation!
+  assert.equal(
+    rotatedOutState.phoneContacts?.some((c) => c.id === casualCitizen.id),
+    true
+  );
+  const callRes = performPhoneCall(rotatedOutState, casualCitizen.id, 'chat', undefined, fixedRng(0.3));
+  assert.equal(callRes.ok, true);
+  assert.ok((callRes.state.phoneCallLog?.length ?? 0) >= 1);
+
+  // Heir succession wipes phoneContacts, whatsappThreads, facebookPosts, phoneCallLog & activeAffairs
+  const withParentData: import('../types/game').GameState = {
+    ...callRes.state,
+    activeAffairs: [
+      {
+        contactId: casualCitizen.id,
+        partnerName: casualCitizen.name,
+        spouseName: 'Old Spouse',
+        startedYear: 2026,
+        exposed: false,
+        marriageWrecked: false,
+      },
+    ],
+    facebookPosts: [
+      {
+        id: 'fb_p1',
+        category: 'politics',
+        authorName: 'Parent',
+        text: 'Parent status',
+        year: 2026,
+        timestamp: 'Yr 2026',
+        likes: 20,
+        shares: 2,
+        followerDelta: 10,
+        influenceDelta: 1,
+        comments: [],
+      },
+    ],
+    children: [
+      {
+        id: 'heir_phone_1',
+        name: 'Kabo Phone',
+        age: 22,
+        gender: 'Son',
+        smarts: 75,
+        isHeir: true,
+      },
+    ],
+  };
+  const heirState = continueAsHeir(withParentData, fixedRng(0.5));
+  assert.deepEqual(heirState.phoneContacts, []);
+  assert.deepEqual(heirState.whatsappThreads, {});
+  assert.deepEqual(heirState.facebookPosts, []);
+  assert.deepEqual(heirState.phoneCallLog, []);
+  assert.deepEqual(heirState.activeAffairs, []);
+});
+
+test('61. Smartphone Apps (Dialer, WhatsApp, Facebook Boost), Trash Talk Leaks, Politician Ban & Married Affair Homewrecking', () => {
+  const base = createInitialGameState({
+    playerName: 'Social Politician',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.5),
+  });
+
+  const marriedCitizen = (base.citizens ?? []).find(
+    (p) => p.relationshipStatus === 'married'
+  )!;
+  const singleCitizen = (base.citizens ?? []).find(
+    (p) => p.relationshipStatus === 'single'
+  )!;
+  const politician = (base.politicians ?? [])[0]!;
+
+  let state: import('../types/game').GameState = {
+    ...base,
+    bankBalance: 60000,
+    bankDebt: 90000,
+    influence: 35,
+    popularityScore: 50,
+    citizens: (base.citizens ?? []).map((p) =>
+      p.id === singleCitizen.id
+        ? { ...p, trust: 75, expectedSalary: 48000, wealthStandards: 75 }
+        : p.id === marriedCitizen.id
+        ? { ...p, trust: 70, affection: 75 }
+        : p
+    ),
+  };
+
+  state = savePhoneContact(state, singleCitizen.id).state;
+  state = savePhoneContact(state, marriedCitizen.id).state;
+  state = savePhoneContact(state, politician.id).state;
+
+  // 1. Politician flirting over Phone Call or WhatsApp is strictly blocked
+  const polCallFlirt = performPhoneCall(state, politician.id, 'flirt', undefined, fixedRng(0.1));
+  assert.equal(polCallFlirt.ok, false);
+  const polWaFlirt = sendWhatsAppMessage(state, politician.id, 'flirt', undefined, fixedRng(0.1));
+  assert.equal(polWaFlirt.ok, false);
+
+  // 2. Borrow & Repay Debt via WhatsApp quick actions
+  const waBorrow = sendWhatsAppMessage(state, singleCitizen.id, 'ask_loan', 5000, fixedRng(0.3));
+  assert.equal(waBorrow.ok, true);
+  assert.equal(waBorrow.state.bankBalance, 65000);
+  const waRepay = sendWhatsAppMessage(waBorrow.state, singleCitizen.id, 'repay_debt', undefined, fixedRng(0.3));
+  assert.equal(waRepay.ok, true);
+  assert.equal(waRepay.state.bankBalance, 60000);
+  state = waRepay.state;
+
+  // 3. Talk Rubbish lowers trust & triggers Facebook leak at low rng
+  const trustBeforeRubbish = state.phoneContacts!.find((c) => c.id === singleCitizen.id)!.trust;
+  const rubbishRes = sendWhatsAppMessage(state, singleCitizen.id, 'talk_rubbish', undefined, fixedRng(0.1));
+  assert.equal(rubbishRes.ok, true);
+  const trustAfterRubbish = rubbishRes.state.phoneContacts!.find((c) => c.id === singleCitizen.id)!.trust;
+  assert.ok(trustAfterRubbish < trustBeforeRubbish);
+  assert.ok(rubbishRes.state.facebookPosts!.some((p) => p.category === 'leak'));
+
+  // Apologize restores trust; Block disables calls/messages until unblocked; Mute works
+  const apologized = sendWhatsAppMessage(rubbishRes.state, singleCitizen.id, 'apologize', undefined, fixedRng(0.4));
+  assert.ok(
+    apologized.state.phoneContacts!.find((c) => c.id === singleCitizen.id)!.trust >
+      trustAfterRubbish
+  );
+  const blocked = toggleBlockContact(apologized.state, singleCitizen.id);
+  assert.equal(blocked.blocked, true);
+  assert.equal(performPhoneCall(blocked.state, singleCitizen.id, 'chat').ok, false);
+  const unblocked = toggleBlockContact(blocked.state, singleCitizen.id);
+  assert.equal(unblocked.blocked, false);
+  const mutedChat = toggleMuteContact(unblocked.state, singleCitizen.id);
+  assert.equal(mutedChat.muted, true);
+  const mutedGroups = toggleMuteAllGroups(mutedChat.state);
+  assert.equal(mutedGroups.muted, true);
+  state = mutedGroups.state;
+
+  // 4. Married citizen flirt acceptance starts activeAffair -> annual ageUp wrecks marriage & fires scandal!
+  const affairStart = sendWhatsAppMessage(state, marriedCitizen.id, 'flirt', undefined, fixedRng(0.05));
+  assert.equal(affairStart.ok, true);
+  assert.equal(affairStart.state.hasAffair, true);
+  assert.ok((affairStart.state.activeAffairs?.length ?? 0) >= 1);
+
+  const socialWreck = ageSocialPeopleYear(affairStart.state, fixedRng(0.05));
+  assert.equal(socialWreck.activeAffairs.some((a) => a.marriageWrecked), true);
+  const wreckedNpc = socialWreck.citizens.find((c) => c.id === marriedCitizen.id)!;
+  assert.equal(wreckedNpc.relationshipStatus, 'single');
+  assert.equal(wreckedNpc.spouseName, null);
+  assert.ok(socialWreck.extraPhoneCalls.length >= 1);
+  assert.ok(socialWreck.extraFacebookPosts.some((p) => p.category === 'leak'));
+  assert.ok(socialWreck.extraChronicleArticles.some((a) => a.kicker.includes('HOMEWRECKER')));
+
+  // 5. Facebook Politics Post + Viral Boost + Backlash on hypocritical luxury flexing while deep in debt
+  const fbGood = postToFacebook(
+    state,
+    'politics',
+    'Meeting ward youth leaders to plan clinics and local boreholes.',
+    fixedRng(0.4)
+  );
+  assert.equal(fbGood.ok, true);
+  assert.equal(fbGood.backlash, false);
+  assert.ok((fbGood.state.facebookFollowers ?? 0) > (state.facebookFollowers ?? 150));
+  assert.ok(fbGood.state.influence >= state.influence);
+  assert.ok(fbGood.state.facebookPosts![0].comments.length >= 3);
+
+  const postId = fbGood.state.facebookPosts![0].id;
+  const followersBeforeBoost = fbGood.state.facebookFollowers ?? 0;
+  const boosted = boostFacebookPost(fbGood.state, postId, 2500, fixedRng(0.4));
+  assert.equal(boosted.ok, true);
+  assert.ok((boosted.state.facebookFollowers ?? 0) > followersBeforeBoost);
+
+  const fbFlex = postToFacebook(
+    boosted.state,
+    'personal',
+    'Champagne lifestyle and luxury villa upgrades all week!',
+    fixedRng(0.4)
+  );
+  assert.equal(fbFlex.backlash, true);
+});
+
+test('62. Unified Incoming/Outgoing Call UI state machine, Bank 3-stage collections & Student Loan exemption', () => {
+  const base = createInitialGameState({
+    playerName: 'Kabo Collections',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.35),
+  });
+  const citizen = (base.citizens ?? [])[0]!;
+  let state = savePhoneContact(base, citizen.id).state;
+
+  // 1. Outgoing call lifecycle: ringing -> connected -> chat -> hang_up
+  const dialRes = initiateOutgoingCall(state, citizen.id, fixedRng(0.5));
+  assert.equal(dialRes.ok, true);
+  assert.equal(dialRes.state.activeModal.type, 'incoming_call');
+  if (dialRes.state.activeModal.type === 'incoming_call') {
+    assert.equal(dialRes.state.activeModal.call.direction, 'outgoing');
+    assert.equal(dialRes.state.activeModal.call.phase, 'ringing');
+    assert.equal(dialRes.state.activeModal.call.callSubject, 'contact');
+  }
+  const connected = resolveActivePhoneCallAction(dialRes.state, 'connect_outgoing', undefined, fixedRng(0.5));
+  assert.equal(connected.activeModal.type, 'incoming_call');
+  if (connected.activeModal.type === 'incoming_call') {
+    assert.equal(connected.activeModal.call.phase, 'connected');
+  }
+  const chatted = resolveActivePhoneCallAction(connected, 'chat', undefined, fixedRng(0.5));
+  assert.ok(
+    (chatted.phoneContacts ?? []).find((c) => c.id === citizen.id)!.trust >
+      (state.phoneContacts ?? []).find((c) => c.id === citizen.id)!.trust
+  );
+  const hungUp = resolveActivePhoneCallAction(chatted, 'hang_up', undefined, fixedRng(0.5));
+  assert.equal(hungUp.activeModal.type, 'none');
+
+  // 2. Blocked outgoing call transitions to rejected cleanly and cancels out
+  const blocked = toggleBlockContact(hungUp, citizen.id).state;
+  const blockedDial = initiateOutgoingCall(blocked, citizen.id, fixedRng(0.5));
+  const rejected = resolveActivePhoneCallAction(blockedDial.state, 'connect_outgoing', undefined, fixedRng(0.5));
+  assert.equal(rejected.activeModal.type, 'incoming_call');
+  if (rejected.activeModal.type === 'incoming_call') {
+    assert.equal(rejected.activeModal.call.phase, 'rejected');
+  }
+  const closedRejected = resolveActivePhoneCallAction(rejected, 'cancel_outgoing', undefined, fixedRng(0.5));
+  assert.equal(closedRejected.activeModal.type, 'none');
+
+  // 3. Bank 3-stage collections pipeline: NEVER skips Stage 1 Call -> Stage 2 Demand -> Stage 3 Summons
+  // Also include a Student Loan alongside to prove 100% exemption!
+  let bankState: import('../types/game').GameState = {
+    ...base,
+    office: 0,
+    bankBalance: 1500,
+    bankDebt: 45000,
+    ownedAssets: ['asset_sedan'],
+    loans: [
+      {
+        id: 'loan_bank_3stage',
+        type: 'personal',
+        label: 'Personal Loan (11% Fixed)',
+        principal: 30000,
+        interestRate: 0.11,
+        balance: 30000,
+        annualInterestAdded: 0,
+        totalInterestAccrued: 0,
+        lastPaymentYear: null,
+        originYear: base.year - 2,
+        yearsMissedPayment: 2, // Even with prior missed years, explicit collectionStage: 'none' MUST start at Stage 1 Call!
+        collectionStage: 'none',
+      },
+      {
+        id: 'loan_student_exempt',
+        type: 'student',
+        label: 'Student Loan — UB Governance',
+        principal: 15000,
+        interestRate: 0,
+        balance: 15000,
+        annualInterestAdded: 0,
+        totalInterestAccrued: 0,
+        lastPaymentYear: null,
+        originYear: base.year - 3,
+        yearsMissedPayment: 0,
+        collectionStage: 'none',
+      },
+    ],
+  };
+
+  // Year 1 unpaid -> Stage 1: Bank Collections Call on unified full-screen UI
+  bankState = ageUpYear(bankState, fixedRng(0.95));
+  assert.equal(bankState.activeModal.type, 'incoming_call');
+  if (bankState.activeModal.type === 'incoming_call') {
+    assert.equal(bankState.activeModal.call.callerKind, 'bank');
+    assert.equal(bankState.activeModal.call.callSubject, 'bank_collections');
+    assert.equal(bankState.activeModal.call.direction, 'incoming');
+    assert.equal(bankState.activeModal.call.phase, 'ringing');
+  }
+  const loanAfterStage1 = (bankState.loans ?? []).find((l) => l.id === 'loan_bank_3stage')!;
+  assert.equal(loanAfterStage1.collectionStage, 'called');
+  assert.equal(Boolean(loanAfterStage1.demandNoticeSent), false);
+  assert.equal(Boolean(loanAfterStage1.courtSummonsIssued), false);
+
+  // Answer -> Talk Rubbish (hurts credit score) -> Promise to Pay Later (keeps 'called')
+  const bankConnected = resolveActivePhoneCallAction(bankState, 'answer', undefined, fixedRng(0.5));
+  const scoreBefore = bankConnected.creditScore ?? 650;
+  const insultedBank = resolveActivePhoneCallAction(bankConnected, 'talk_rubbish', undefined, fixedRng(0.5));
+  assert.ok((insultedBank.creditScore ?? 650) < scoreBefore);
+  const promisedLater = resolveActivePhoneCallAction(insultedBank, 'promise_later', undefined, fixedRng(0.5));
+  assert.equal(promisedLater.activeModal.type, 'none');
+
+  // Year 2 still unpaid -> Stage 2: Letter of Demand
+  const afterStage2 = ageUpYear(promisedLater, fixedRng(0.95));
+  assert.equal(afterStage2.activeModal.type, 'letter_of_demand');
+  const loanAfterStage2 = (afterStage2.loans ?? []).find((l) => l.id === 'loan_bank_3stage')!;
+  assert.equal(loanAfterStage2.collectionStage, 'demand_sent');
+  assert.equal(loanAfterStage2.demandNoticeSent, true);
+  assert.equal(Boolean(loanAfterStage2.courtSummonsIssued), false);
+  const dismissedDemand: import('../types/game').GameState = {
+    ...afterStage2,
+    activeModal: { type: 'none' },
+  };
+
+  // Year 3 still unpaid -> Stage 3: Court Summons
+  const afterStage3 = ageUpYear(dismissedDemand, fixedRng(0.95));
+  assert.equal(afterStage3.activeModal.type, 'court_summons');
+  const loanAfterStage3 = (afterStage3.loans ?? []).find((l) => l.id === 'loan_bank_3stage')!;
+  assert.equal(loanAfterStage3.collectionStage, 'summons_issued');
+  assert.equal(loanAfterStage3.courtSummonsIssued, true);
+
+  // Student loan stayed 100% exempt throughout all 3 cycles
+  const studentLoanEnd = (afterStage3.loans ?? []).find((l) => l.id === 'loan_student_exempt')!;
+  assert.equal(studentLoanEnd.balance, 15000);
+  assert.equal(studentLoanEnd.collectionStage, 'none');
+  assert.equal(Boolean(studentLoanEnd.demandNoticeSent), false);
+  assert.equal(Boolean(studentLoanEnd.courtSummonsIssued), false);
+});
+
+test('63. Facebook Get Number on comments, repeated Talk Rubbish -> Police Warning Call -> Judge Court Summons', () => {
+  const base = createInitialGameState({
+    playerName: 'Naledi Social',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.4),
+  });
+  let state: import('../types/game').GameState = {
+    ...base,
+    bankBalance: 60000,
+    criminalRecord: [],
+  };
+
+  // 1. Publish a Facebook post & grab a Troll commenter + Rival commenter number
+  const posted = postToFacebook(
+    state,
+    'politics',
+    'Building boreholes and youth jobs across every ward in Botswana.',
+    fixedRng(0.4)
+  );
+  assert.equal(posted.ok, true);
+  const comments = posted.state.facebookPosts![0]!.comments;
+  const trollComment = comments.find((c) => c.authorRole === 'Troll')!;
+  const rivalComment = comments.find((c) => c.authorRole === 'Rival')!;
+  assert.ok(trollComment);
+  assert.ok(rivalComment);
+
+  const grabbedTroll = saveFacebookCommenterContact(posted.state, {
+    idHint: trollComment.authorId,
+    name: trollComment.authorName,
+    authorRole: trollComment.authorRole,
+    phoneNumber: trollComment.authorPhoneNumber,
+  });
+  assert.equal(grabbedTroll.ok, true);
+  const trollContact = (grabbedTroll.state.phoneContacts ?? []).find(
+    (c) => c.id === grabbedTroll.contactId
+  )!;
+  assert.equal(trollContact.sourceTag, 'Facebook Commenter');
+  assert.ok(trollContact.phoneNumber.length >= 8);
+
+  const grabbedRival = saveFacebookCommenterContact(grabbedTroll.state, {
+    idHint: rivalComment.authorId,
+    name: rivalComment.authorName,
+    authorRole: rivalComment.authorRole,
+    phoneNumber: rivalComment.authorPhoneNumber,
+  });
+  const rivalContact = (grabbedRival.state.phoneContacts ?? []).find(
+    (c) => c.id === grabbedRival.contactId
+  )!;
+  assert.equal(rivalContact.roleType, 'politician');
+  // Strict politician dating ban preserved
+  const rivalCall = initiateOutgoingCall(grabbedRival.state, rivalContact.id, fixedRng(0.5)).state;
+  const rivalConn = resolveActivePhoneCallAction(rivalCall, 'connect_outgoing', undefined, fixedRng(0.5));
+  const flirtAttempt = resolveActivePhoneCallAction(rivalConn, 'flirt', undefined, fixedRng(0.05));
+  assert.equal(flirtAttempt.hasAffair, false);
+  state = resolveActivePhoneCallAction(flirtAttempt, 'hang_up', undefined, fixedRng(0.5));
+
+  // 2. Insult the Facebook Troll repeatedly on WhatsApp -> triggers Police Warning Call!
+  const wa1 = sendWhatsAppMessage(state, trollContact.id, 'talk_rubbish', undefined, fixedRng(0.05));
+  assert.equal((wa1.state.phoneContacts ?? []).find((c) => c.id === trollContact.id)!.insultCount, 1);
+  assert.equal(wa1.state.activeModal.type, 'none');
+
+  const wa2 = sendWhatsAppMessage(wa1.state, trollContact.id, 'talk_rubbish', undefined, fixedRng(0.05));
+  assert.equal((wa2.state.phoneContacts ?? []).find((c) => c.id === trollContact.id)!.insultCount, 2);
+  assert.equal(wa2.state.activeModal.type, 'incoming_call');
+  if (wa2.state.activeModal.type === 'incoming_call') {
+    assert.equal(wa2.state.activeModal.call.callerKind, 'police');
+    assert.equal(wa2.state.activeModal.call.callSubject, 'police_warning');
+    assert.equal(wa2.state.activeModal.call.phase, 'ringing');
+  }
+
+  // 3. Answer Police call -> Accept Court Summons -> Judge modal with Pay+Apologize preserving Clean Record!
+  const policeConnected = resolveActivePhoneCallAction(wa2.state, 'answer', undefined, fixedRng(0.5));
+  const judgeSummons = resolveActivePhoneCallAction(
+    policeConnected,
+    'police_accept_summons',
+    undefined,
+    fixedRng(0.5)
+  );
+  assert.equal(judgeSummons.activeModal.type, 'court_summons');
+  if (judgeSummons.activeModal.type === 'court_summons') {
+    assert.equal(judgeSummons.activeModal.summonsKind, 'cyber_harassment');
+  }
+  const settledClean = resolveCyberHarassmentCourtChoice(judgeSummons, 'pay_apologize', fixedRng(0.5));
+  assert.equal(settledClean.activeModal.type, 'none');
+  assert.equal(settledClean.criminalRecord.length, 0);
+  assert.ok(settledClean.facebookPosts!.some((p) => p.text.includes('Public Apology')));
+
+  // 4. Repeat harassment over Phone Call -> Hang up triggers Police Call -> Contest/Ignore logs Conviction!
+  let callState = initiateOutgoingCall(settledClean, trollContact.id, fixedRng(0.5)).state;
+  callState = resolveActivePhoneCallAction(callState, 'connect_outgoing', undefined, fixedRng(0.5));
+  callState = resolveActivePhoneCallAction(callState, 'talk_rubbish', undefined, fixedRng(0.05));
+  callState = resolveActivePhoneCallAction(callState, 'talk_rubbish', undefined, fixedRng(0.05));
+  assert.equal(callState.activeModal.type, 'incoming_call');
+  if (callState.activeModal.type === 'incoming_call') {
+    assert.equal(callState.activeModal.call.pendingPoliceReport, true);
+  }
+  const policeAfterHangup = resolveActivePhoneCallAction(callState, 'hang_up', undefined, fixedRng(0.05));
+  assert.equal(policeAfterHangup.activeModal.type, 'incoming_call');
+  if (policeAfterHangup.activeModal.type === 'incoming_call') {
+    assert.equal(policeAfterHangup.activeModal.call.callSubject, 'police_warning');
+  }
+  // Declining Police Warning call escalates directly to Judge summons!
+  const ignoredPolice = resolveActivePhoneCallAction(policeAfterHangup, 'decline', undefined, fixedRng(0.5));
+  assert.equal(ignoredPolice.activeModal.type, 'court_summons');
+  const convicted = resolveCyberHarassmentCourtChoice(ignoredPolice, 'contest_ignore', fixedRng(0.5));
+  assert.ok(convicted.criminalRecord.includes('Cyber-Harassment & Defamation Conviction'));
+  assert.equal(convicted.activeModal.type, 'none');
+});
+
 
 
 

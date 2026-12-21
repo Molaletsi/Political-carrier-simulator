@@ -273,7 +273,7 @@ export interface ForeignLeakState {
   penaltySummary: string;
 }
 
-export type TabId = 'politics' | 'actions' | 'network' | 'state';
+export type TabId = 'politics' | 'actions' | 'network' | 'state' | 'phone';
 
 export type FeedOverlay = 'none' | 'chronicle' | 'whatsapp';
 
@@ -1153,6 +1153,9 @@ export type SocialNpcArchetype =
 
 export type PeopleDirectoryCategory = 'citizen' | 'politician';
 
+export type NpcGender = 'male' | 'female';
+export type NpcRelationshipStatus = 'single' | 'in_relationship' | 'married';
+
 export interface SocialNpc {
   id: string;
   name: string;
@@ -1160,6 +1163,11 @@ export interface SocialNpc {
   roleTitle: string;
   age: number;
   town: string;
+  gender?: NpcGender;
+  relationshipStatus?: NpcRelationshipStatus;
+  spouseName?: string | null;
+  phoneNumber?: string;
+  activeSecretAffair?: boolean;
   relationshipType: SocialRelationshipType;
   affection: number; // 0-100
   trust: number; // 0-100
@@ -1178,6 +1186,100 @@ export interface SocialNpc {
   hiredCompanyId?: string;
   hiredAsAide?: boolean;
   lastInteractionYear?: number;
+}
+
+export interface PhoneContact {
+  id: string;
+  name: string;
+  gender: NpcGender;
+  relationshipStatus: NpcRelationshipStatus;
+  spouseName?: string | null;
+  wealthTier: AllyWealthTier;
+  trust: number;
+  affection: number;
+  roleType: PeopleDirectoryCategory;
+  roleTitle: string;
+  town: string;
+  partyCode?: string;
+  phoneNumber: string;
+  savedYear: number;
+  blocked?: boolean;
+  muted?: boolean;
+  isAlly?: boolean;
+  relationshipType?: SocialRelationshipType;
+  activeAffair?: boolean;
+  expectedSalary?: number;
+  wealthStandards?: number;
+  looks?: number;
+  popularity?: number;
+  insultCount?: number;
+  sourceTag?: 'Facebook Commenter' | 'People Directory' | 'Bank' | 'Police';
+}
+
+export interface WhatsAppMessage {
+  id: string;
+  sender: 'player' | 'contact' | 'system';
+  text: string;
+  year: number;
+  timestamp: string;
+}
+
+export interface WhatsAppThread {
+  contactId: string;
+  unreadCount: number;
+  muted?: boolean;
+  messages: WhatsAppMessage[];
+}
+
+export interface FacebookComment {
+  id: string;
+  authorId?: string;
+  authorName: string;
+  authorRole: 'Fan' | 'Troll' | 'Rival' | 'Citizen' | 'Ally';
+  authorPhoneNumber?: string;
+  authorGender?: NpcGender;
+  text: string;
+  sentiment: 'positive' | 'snark' | 'hostile';
+}
+
+export interface FacebookPost {
+  id: string;
+  category: 'personal' | 'politics' | 'leak';
+  authorId?: string;
+  authorName: string;
+  authorPhoneNumber?: string;
+  authorGender?: NpcGender;
+  text: string;
+  year: number;
+  timestamp: string;
+  likes: number;
+  shares: number;
+  followerDelta: number;
+  influenceDelta: number;
+  boosted?: boolean;
+  backlash?: boolean;
+  comments: FacebookComment[];
+}
+
+export interface PhoneCallLogEntry {
+  id: string;
+  contactId?: string;
+  callerName: string;
+  phoneNumber?: string;
+  direction: 'incoming' | 'outgoing' | 'missed' | 'alert';
+  summary: string;
+  year: number;
+  timestamp: string;
+  isScandalOrDebt?: boolean;
+}
+
+export interface ActiveAffairRecord {
+  contactId: string;
+  partnerName: string;
+  spouseName: string;
+  startedYear: number;
+  exposed: boolean;
+  marriageWrecked: boolean;
 }
 
 export type SoccerPosition = 'GK' | 'DEF' | 'MID' | 'FWD';
@@ -1665,6 +1767,10 @@ export type ActiveModal =
       legalFees: number;
       extensionDeadlineYear: number;
       seizureRiskText: string;
+      summonsKind?: 'debt' | 'cyber_harassment';
+      chargeTitle?: string;
+      complainantName?: string;
+      contactId?: string;
     }
   | {
       type: 'sheriff_seizure';
@@ -1685,9 +1791,16 @@ export type ActiveModal =
 
 export type AllyWealthTier = 'Modest' | 'Comfortable' | 'Wealthy' | 'Tycoon';
 
+export type CallSubject =
+  | 'ally_debt'
+  | 'bank_collections'
+  | 'contact'
+  | 'police_warning'
+  | 'spouse_affair';
+
 export interface IncomingCallState {
   loanId: string;
-  callerKind: 'ally' | 'rival' | 'sheriff' | 'worker';
+  callerKind: 'ally' | 'rival' | 'sheriff' | 'worker' | 'bank' | 'police';
   callerName: string;
   callerBadge: string;
   wealthTier?: AllyWealthTier;
@@ -1695,7 +1808,15 @@ export interface IncomingCallState {
   dueYear: number;
   lineText: string;
   situation: string;
-  phase?: 'ringing' | 'connected';
+  phase?: 'ringing' | 'connected' | 'rejected';
+  direction?: 'incoming' | 'outgoing';
+  callSubject?: CallSubject;
+  contactId?: string;
+  phoneNumber?: string;
+  roleTitle?: string;
+  willReject?: boolean;
+  pendingPoliceReport?: boolean;
+  insultCountThisCall?: number;
   extensionAllowed?: boolean;
 }
 
@@ -1733,6 +1854,13 @@ export type LoanRiskStatus =
   | 'Garnishee / Seizure Risk'
   | 'Dormant Judgment — Watching Account & Assets';
 
+export type BankCollectionStage =
+  | 'none'
+  | 'called'
+  | 'demand_sent'
+  | 'summons_issued'
+  | 'dormant_judgment';
+
 export interface BankLoanRecord {
   id: string;
   type: LoanType;
@@ -1750,6 +1878,7 @@ export interface BankLoanRecord {
   courtSummonsIssued?: boolean;
   demandNoticeSent?: boolean;
   delinquencyStage?: DebtDelinquencyStage;
+  collectionStage?: BankCollectionStage;
   demandDeadlineYear?: number;
   courtExtensionDeadlineYear?: number;
   courtOrderActive?: boolean;
@@ -1966,6 +2095,14 @@ export interface GameState {
   rankScopedNeeds?: RankScopedNeed[];
   leadershipSabotage?: LeadershipSabotageState | null;
   spokenDialogueHistory?: Record<string, string[]>;
+  phoneContacts?: PhoneContact[];
+  whatsappThreads?: Record<string, WhatsAppThread>;
+  facebookPosts?: FacebookPost[];
+  facebookFollowers?: number;
+  phoneCallLog?: PhoneCallLogEntry[];
+  mutedWhatsAppGroups?: boolean;
+  activeAffairs?: ActiveAffairRecord[];
+  harassmentReportedCount?: number;
 }
 
 export type OfficialResidenceTier =

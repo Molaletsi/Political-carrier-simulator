@@ -1,16 +1,22 @@
 import React, { useEffect, useState } from 'react';
 import {
   formatMoney,
-  resolveIncomingCallChoice,
+  resolveActivePhoneCallAction,
   resolvePhoneTextChoice,
 } from '../game/engine';
 import type { GameState, IncomingCallState, PhoneTextState } from '../types/game';
 import {
+  AlertTriangle,
   Clock,
+  Flame,
+  Heart,
+  MessageCircle,
   MessageSquare,
   Phone,
   PhoneCall,
   PhoneOff,
+  PhoneOutgoing,
+  Scale,
   Wallet,
 } from 'lucide-react';
 import { CharacterPortrait } from './CharacterPortrait';
@@ -26,9 +32,29 @@ export const SmartphoneCallModal: React.FC<SmartphoneCallModalProps> = ({
   call,
   onUpdateState,
 }) => {
+  const isOutgoing = call.direction === 'outgoing';
   const isConnected = call.phase === 'connected';
+  const isRejected = call.phase === 'rejected';
+  const isRinging = call.phase === 'ringing';
   const [seconds, setSeconds] = useState(0);
 
+  const subject =
+    call.callSubject ??
+    (call.callerKind === 'bank'
+      ? 'bank_collections'
+      : call.callerKind === 'police'
+      ? 'police_warning'
+      : isOutgoing
+      ? 'contact'
+      : 'ally_debt');
+
+  const contact = call.contactId
+    ? (state.phoneContacts ?? []).find((c) => c.id === call.contactId) ?? null
+    : null;
+  const isPolitician = contact?.roleType === 'politician';
+  const trustValue = contact?.trust ?? 0;
+
+  // Live connected call duration timer
   useEffect(() => {
     if (!isConnected) {
       setSeconds(0);
@@ -38,159 +64,457 @@ export const SmartphoneCallModal: React.FC<SmartphoneCallModalProps> = ({
     return () => window.clearInterval(id);
   }, [isConnected]);
 
+  // Brief realistic ringing state on outgoing calls before connecting or voicemail
+  useEffect(() => {
+    if (!isOutgoing || !isRinging) return;
+    const timer = window.setTimeout(() => {
+      onUpdateState(resolveActivePhoneCallAction(state, 'connect_outgoing'));
+    }, 850);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOutgoing, isRinging, call.loanId, call.contactId]);
+
   const mins = Math.floor(seconds / 60);
   const secs = String(seconds % 60).padStart(2, '0');
-  const canPayFull = state.bankBalance >= call.amountOwed;
+  const canPayFull = call.amountOwed > 0 && state.bankBalance >= call.amountOwed;
+  const canAffordPartBank =
+    subject === 'bank_collections' && call.amountOwed > 0 && state.bankBalance > 0;
+  const canBorrowAlly = subject === 'contact' && trustValue >= 25;
+
+  const isPolice = subject === 'police_warning' || call.callerKind === 'police';
+  const isBank = subject === 'bank_collections' || call.callerKind === 'bank';
+
+  const statusPillText = isConnected
+    ? `Connected · ${mins}:${secs}`
+    : isRejected
+    ? 'Call Not Answered'
+    : isOutgoing
+    ? 'Calling... Ringing...'
+    : 'Incoming Call...';
+
+  const statusPillCls = isConnected
+    ? 'bg-[#15803D] text-white'
+    : isRejected
+    ? 'bg-rose-600 text-white'
+    : isPolice
+    ? 'bg-rose-600 text-white animate-pulse'
+    : 'bg-[#FACC15] text-[#1E293B] animate-pulse';
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={`Incoming Call from ${call.callerName}`}
+      aria-label={`${isOutgoing ? 'Outgoing' : 'Incoming'} Call with ${call.callerName}`}
       data-testid="smartphone-call-modal"
-      className="absolute inset-0 z-50 flex items-center justify-center bg-[#0F172A]/85 p-4 backdrop-blur-xs"
+      data-call-direction={isOutgoing ? 'outgoing' : 'incoming'}
+      data-call-phase={call.phase}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
     >
-      {/* Sleek Smartphone Frame */}
-      <div className="w-full max-w-[300px] overflow-hidden rounded-[34px] border-[5px] border-[#1E293B] bg-gradient-to-b from-[#0F172A] via-[#1E293B] to-[#064E3B] text-white shadow-2xl">
-        {/* Top Notch & Status */}
-        <div className="flex items-center justify-between px-5 pt-2.5 pb-1 text-[9.5px] font-bold text-slate-300">
-          <span>BW-Mobile</span>
-          <div className="h-3.5 w-16 rounded-full bg-black/70" />
+      <div
+        data-testid="smartphone-call-card"
+        className="flex max-h-[85vh] w-full max-w-[360px] flex-col overflow-hidden rounded-3xl border-4 border-slate-900 bg-gradient-to-b from-[#061811] via-[#0B251B] to-[#04100B] text-white shadow-2xl"
+      >
+        {/* Top Status & Network Strip */}
+        <div className="flex shrink-0 items-center justify-between border-b border-white/10 bg-black/25 px-4 py-2.5 text-[10.5px] font-bold text-emerald-200/80">
+          <span>BW-Mobile · HD</span>
+          <span className="rounded-full border border-white/15 bg-white/5 px-2.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider text-[#FACC15]">
+            {isOutgoing ? 'Outgoing Call' : 'Incoming Call'}
+          </span>
           <span>5G</span>
         </div>
 
-        {/* Caller Header */}
-        <div className="flex flex-col items-center px-5 pt-4 pb-3 text-center space-y-2">
+        {/* Center Caller Stage (scrollable if needed on small screens) */}
+        <div className="thin-scroll flex flex-1 flex-col items-center overflow-y-auto px-4 py-4 text-center">
           <div
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${
-              isConnected
-                ? 'bg-[#15803D] text-white'
-                : 'bg-[#FACC15] text-[#1E293B] animate-pulse'
-            }`}
+            data-testid="call-status-pill"
+            className={`mb-3 inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[10.5px] font-extrabold uppercase tracking-wider shadow-md ${statusPillCls}`}
           >
             {isConnected ? (
               <>
-                <PhoneCall className="h-3 w-3" />
-                <span className="font-mono-tabular">Connected · {mins}:{secs}</span>
+                <PhoneCall className="h-3.5 w-3.5" />
+                <span className="font-mono-tabular">{statusPillText}</span>
+              </>
+            ) : isRejected ? (
+              <>
+                <PhoneOff className="h-3.5 w-3.5" />
+                <span>{statusPillText}</span>
+              </>
+            ) : isOutgoing ? (
+              <>
+                <PhoneOutgoing className="h-3.5 w-3.5" />
+                <span>{statusPillText}</span>
               </>
             ) : (
               <>
-                <Phone className="h-3 w-3" />
-                <span>Incoming Call...</span>
+                <Phone className="h-3.5 w-3.5" />
+                <span>{statusPillText}</span>
               </>
             )}
           </div>
 
-          <div className={isConnected ? '' : 'ring-4 ring-[#FACC15]/50 rounded-2xl animate-pulse'}>
+          <div
+            className={`rounded-3xl p-1 transition-all ${
+              isRinging
+                ? isPolice
+                  ? 'ring-4 ring-rose-500/70 animate-pulse'
+                  : 'ring-4 ring-[#FACC15]/60 animate-pulse'
+                : 'ring-2 ring-[#15803D]/70'
+            }`}
+          >
             <CharacterPortrait
               kind={call.callerKind}
               wealthTier={call.wealthTier}
-              size={84}
+              size={88}
             />
           </div>
 
-          <div>
-            <h2 className="font-display text-lg font-extrabold leading-tight text-white">
-              {call.callerName}
-            </h2>
-            <div className="text-[11px] font-bold text-[#FACC15]">
-              {call.callerBadge}
-            </div>
-            <div className="mt-1 rounded-full bg-white/10 px-2.5 py-0.5 text-[10px] font-mono-tabular font-bold text-emerald-200">
-              Owed: {formatMoney(call.amountOwed)} · Due {call.dueYear}
-            </div>
-          </div>
-        </div>
+          <h2
+            data-testid="call-caller-name"
+            className="mt-2.5 font-display text-xl font-extrabold tracking-tight text-white"
+          >
+            {call.callerName}
+          </h2>
 
-        {/* Connected Speech Bubble or Ringing Prompt */}
-        <div className="px-4 pb-4">
-          {!isConnected ? (
-            <div className="space-y-4">
-              <div className="rounded-2xl border border-white/15 bg-white/10 px-3 py-2 text-center text-[11px] font-semibold text-slate-200">
-                Personal call regarding an overdue loan. Answer to talk or decline at a heavy trust penalty.
-              </div>
-              <div className="grid grid-cols-2 gap-4 pt-1">
-                <button
-                  type="button"
-                  data-testid="call-decline-btn"
-                  onClick={() =>
-                    onUpdateState(resolveIncomingCallChoice(state, call.loanId, 'decline'))
-                  }
-                  className="btn-civic flex flex-col items-center justify-center gap-1 rounded-2xl bg-rose-600 py-3 text-xs font-extrabold text-white hover:bg-rose-500"
-                >
-                  <PhoneOff className="h-5 w-5" />
-                  <span>Decline</span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="call-answer-btn"
-                  onClick={() =>
-                    onUpdateState(resolveIncomingCallChoice(state, call.loanId, 'answer'))
-                  }
-                  className="btn-civic flex flex-col items-center justify-center gap-1 rounded-2xl bg-[#15803D] py-3 text-xs font-extrabold text-white hover:bg-emerald-600"
-                >
-                  <PhoneCall className="h-5 w-5" />
-                  <span>Answer</span>
-                </button>
-              </div>
+          <div className="mt-1 inline-flex flex-wrap items-center justify-center gap-1.5">
+            <span className="rounded-lg bg-white/10 px-2 py-0.5 text-[11px] font-extrabold text-[#FACC15]">
+              {call.roleTitle ?? call.callerBadge}
+            </span>
+            {call.phoneNumber && (
+              <span className="rounded-lg border border-emerald-700/40 bg-emerald-950/80 px-2 py-0.5 font-mono-tabular text-[11px] font-bold text-emerald-200">
+                {call.phoneNumber}
+              </span>
+            )}
+          </div>
+
+          {call.amountOwed > 0 && (
+            <div className="mt-2 rounded-full border border-amber-400/35 bg-amber-500/15 px-3 py-0.5 font-mono-tabular text-[11px] font-extrabold text-[#FACC15]">
+              {isPolice
+                ? `Potential Fine: ${formatMoney(call.amountOwed)}`
+                : `Owed: ${formatMoney(call.amountOwed)} · Due ${call.dueYear}`}
+            </div>
+          )}
+
+          {/* Contextual Dialogue Bubble / Pre-Connect Prompt */}
+          {isConnected || isRejected ? (
+            <div
+              data-testid="call-live-quote"
+              className="mt-3 w-full rounded-2xl border-2 border-[#FACC15]/70 bg-[#FAFAF9] p-3 text-left text-xs font-semibold leading-relaxed text-[#1E293B] shadow-xl"
+            >
+              <p className="italic">&ldquo;{call.lineText}&rdquo;</p>
+              {call.pendingPoliceReport && (
+                <div className="mt-2 flex items-center gap-1.5 rounded-lg bg-rose-100 px-2.5 py-1.5 text-[10.5px] font-extrabold text-rose-800">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span>Call recorded! Police Cyber Unit is dialing you next...</span>
+                </div>
+              )}
             </div>
           ) : (
-            <div className="space-y-3">
-              <div
-                data-testid="call-live-quote"
-                className="rounded-2xl border border-[#FACC15]/50 bg-[#FAFAF9] p-3 text-xs font-semibold italic leading-relaxed text-[#1E293B] shadow-md"
-              >
-                &ldquo;{call.lineText}&rdquo;
-              </div>
-              <div className="space-y-1.5">
-                <button
-                  type="button"
-                  data-testid="call-pay-now-btn"
-                  disabled={!canPayFull}
-                  onClick={() =>
-                    onUpdateState(resolveIncomingCallChoice(state, call.loanId, 'pay_now'))
-                  }
-                  className="btn-civic flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#15803D] py-2.5 text-xs font-extrabold text-white hover:bg-emerald-600 disabled:opacity-40"
-                >
-                  <Wallet className="h-4 w-4" />
-                  <span>
-                    {canPayFull
-                      ? `Pay Now (${formatMoney(call.amountOwed)})`
-                      : `Need ${formatMoney(call.amountOwed)} to Pay`}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="call-ask-time-btn"
-                  onClick={() =>
-                    onUpdateState(resolveIncomingCallChoice(state, call.loanId, 'ask_time'))
-                  }
-                  className="btn-civic flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#1E293B] bg-[#FACC15] py-2 text-xs font-extrabold text-[#1E293B] hover:brightness-105"
-                >
-                  <Clock className="h-3.5 w-3.5" />
-                  <span>
-                    {call.extensionAllowed ? 'Ask for More Time (+1 yr)' : 'Beg for Extension'}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  data-testid="call-hangup-btn"
-                  onClick={() =>
-                    onUpdateState(resolveIncomingCallChoice(state, call.loanId, 'hang_up'))
-                  }
-                  className="btn-civic flex w-full items-center justify-center gap-1.5 rounded-xl bg-rose-600/90 py-2 text-xs font-extrabold text-white hover:bg-rose-500"
-                >
-                  <PhoneOff className="h-3.5 w-3.5" />
-                  <span>Hang Up</span>
-                </button>
-              </div>
+            <div className="mt-3 w-full rounded-2xl border border-white/15 bg-white/10 px-3.5 py-2.5 text-xs font-semibold leading-relaxed text-emerald-100/90">
+              {isOutgoing
+                ? `Dialing ${call.callerName}${call.phoneNumber ? ` (${call.phoneNumber})` : ''}... Wait for them to pick up.`
+                : isPolice
+                ? 'Official Botswana Police Service call regarding a filed cyber-harassment complaint.'
+                : isBank
+                ? 'National Commercial Bank Collections Department calling about an overdue non-student loan.'
+                : 'Personal call regarding an overdue loan. Answer to respond or decline.'}
             </div>
           )}
         </div>
 
-        {/* Home indicator bar */}
-        <div className="flex justify-center pb-2">
-          <div className="h-1 w-24 rounded-full bg-white/30" />
+        {/* Bottom Controls Stage */}
+        <div className="shrink-0 space-y-2 border-t border-white/10 bg-black/20 px-4 py-3">
+        {isRinging && !isOutgoing && (
+          <div className="grid grid-cols-2 gap-4">
+            <button
+              type="button"
+              data-testid="call-decline-btn"
+              onClick={() =>
+                onUpdateState(resolveActivePhoneCallAction(state, 'decline'))
+              }
+              className="btn-civic flex min-h-[58px] flex-col items-center justify-center gap-1 rounded-2xl bg-rose-600 py-3 text-xs font-extrabold text-white shadow-lg hover:bg-rose-500"
+            >
+              <PhoneOff className="h-5 w-5" />
+              <span>Decline</span>
+            </button>
+            <button
+              type="button"
+              data-testid="call-answer-btn"
+              onClick={() =>
+                onUpdateState(resolveActivePhoneCallAction(state, 'answer'))
+              }
+              className="btn-civic flex min-h-[58px] flex-col items-center justify-center gap-1 rounded-2xl bg-[#15803D] py-3 text-xs font-extrabold text-white shadow-lg hover:bg-emerald-600"
+            >
+              <PhoneCall className="h-5 w-5" />
+              <span>Answer</span>
+            </button>
+          </div>
+        )}
+
+        {isRinging && isOutgoing && (
+          <button
+            type="button"
+            data-testid="call-cancel-btn"
+            onClick={() =>
+              onUpdateState(resolveActivePhoneCallAction(state, 'cancel_outgoing'))
+            }
+            className="btn-civic flex min-h-[56px] w-full items-center justify-center gap-2 rounded-2xl bg-rose-600 py-3 text-sm font-extrabold text-white shadow-lg hover:bg-rose-500"
+          >
+            <PhoneOff className="h-5 w-5" />
+            <span>Cancel Call</span>
+          </button>
+        )}
+
+        {isRejected && (
+          <button
+            type="button"
+            data-testid="call-close-rejected-btn"
+            onClick={() =>
+              onUpdateState(resolveActivePhoneCallAction(state, 'cancel_outgoing'))
+            }
+            className="btn-civic flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl bg-rose-600 py-3 text-sm font-extrabold text-white shadow-lg hover:bg-rose-500"
+          >
+            <PhoneOff className="h-5 w-5" />
+            <span>End Call</span>
+          </button>
+        )}
+
+        {isConnected && subject === 'bank_collections' && (
+          <div className="space-y-2">
+            <button
+              type="button"
+              data-testid="call-pay-now-btn"
+              disabled={!canAffordPartBank}
+              onClick={() =>
+                onUpdateState(
+                  resolveActivePhoneCallAction(state, 'pay_now', {
+                    amount: Math.min(state.bankBalance, call.amountOwed),
+                  })
+                )
+              }
+              className="btn-civic flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-[#15803D] py-2.5 text-xs font-extrabold text-white hover:bg-emerald-600 disabled:opacity-40"
+            >
+              <Wallet className="h-4 w-4" />
+              <span>
+                {canPayFull
+                  ? `Pay Full Debt (${formatMoney(call.amountOwed)})`
+                  : canAffordPartBank
+                  ? `Pay Available Cash (${formatMoney(state.bankBalance)})`
+                  : `Need Funds (${formatMoney(call.amountOwed)})`}
+              </span>
+            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-testid="call-promise-later-btn"
+                onClick={() =>
+                  onUpdateState(resolveActivePhoneCallAction(state, 'promise_later'))
+                }
+                className="btn-civic flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-[#1E293B] bg-[#FACC15] py-2 text-xs font-extrabold text-[#1E293B] hover:brightness-105"
+              >
+                <Clock className="h-4 w-4" />
+                <span>Promise to Pay Later</span>
+              </button>
+              <button
+                type="button"
+                data-testid="call-rubbish-btn"
+                onClick={() =>
+                  onUpdateState(resolveActivePhoneCallAction(state, 'talk_rubbish'))
+                }
+                className="btn-civic flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-amber-400/50 bg-amber-500/20 py-2 text-xs font-extrabold text-[#FACC15] hover:bg-amber-500/30"
+              >
+                <Flame className="h-4 w-4" />
+                <span>Talk Rubbish</span>
+              </button>
+            </div>
+            <button
+              type="button"
+              data-testid="call-hangup-btn"
+              onClick={() =>
+                onUpdateState(resolveActivePhoneCallAction(state, 'hang_up'))
+              }
+              className="btn-civic flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-rose-600 py-2.5 text-xs font-extrabold text-white hover:bg-rose-500"
+            >
+              <PhoneOff className="h-4 w-4" />
+              <span>Hang Up</span>
+            </button>
+          </div>
+        )}
+
+        {isConnected && subject === 'ally_debt' && (
+          <div className="space-y-2">
+            <button
+              type="button"
+              data-testid="call-pay-now-btn"
+              disabled={!canPayFull}
+              onClick={() =>
+                onUpdateState(resolveActivePhoneCallAction(state, 'pay_now'))
+              }
+              className="btn-civic flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-[#15803D] py-2.5 text-xs font-extrabold text-white hover:bg-emerald-600 disabled:opacity-40"
+            >
+              <Wallet className="h-4 w-4" />
+              <span>
+                {canPayFull
+                  ? `Pay Now (${formatMoney(call.amountOwed)})`
+                  : `Need ${formatMoney(call.amountOwed)} to Pay`}
+              </span>
+            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-testid="call-ask-time-btn"
+                onClick={() =>
+                  onUpdateState(resolveActivePhoneCallAction(state, 'promise_later'))
+                }
+                className="btn-civic flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-[#1E293B] bg-[#FACC15] py-2 text-xs font-extrabold text-[#1E293B] hover:brightness-105"
+              >
+                <Clock className="h-4 w-4" />
+                <span>
+                  {call.extensionAllowed ? 'Ask for More Time (+1 yr)' : 'Beg for Extension'}
+                </span>
+              </button>
+              <button
+                type="button"
+                data-testid="call-rubbish-btn"
+                onClick={() =>
+                  onUpdateState(resolveActivePhoneCallAction(state, 'talk_rubbish'))
+                }
+                className="btn-civic flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-amber-400/50 bg-amber-500/20 py-2 text-xs font-extrabold text-[#FACC15] hover:bg-amber-500/30"
+              >
+                <Flame className="h-4 w-4" />
+                <span>Talk Rubbish</span>
+              </button>
+            </div>
+            <button
+              type="button"
+              data-testid="call-hangup-btn"
+              onClick={() =>
+                onUpdateState(resolveActivePhoneCallAction(state, 'hang_up'))
+              }
+              className="btn-civic flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-rose-600 py-2.5 text-xs font-extrabold text-white hover:bg-rose-500"
+            >
+              <PhoneOff className="h-4 w-4" />
+              <span>Hang Up</span>
+            </button>
+          </div>
+        )}
+
+        {isConnected && subject === 'police_warning' && (
+          <div className="space-y-2">
+            <button
+              type="button"
+              data-testid="call-police-summons-btn"
+              onClick={() =>
+                onUpdateState(resolveActivePhoneCallAction(state, 'police_accept_summons'))
+              }
+              className="btn-civic flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border border-[#1E293B] bg-[#FACC15] py-2.5 text-xs font-extrabold text-[#1E293B] hover:brightness-105"
+            >
+              <Scale className="h-4 w-4" />
+              <span>Accept Court Summons &amp; Appear Before Judge</span>
+            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-testid="call-rubbish-btn"
+                onClick={() =>
+                  onUpdateState(resolveActivePhoneCallAction(state, 'talk_rubbish'))
+                }
+                className="btn-civic flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-amber-400/50 bg-amber-500/20 py-2 text-xs font-extrabold text-[#FACC15] hover:bg-amber-500/30"
+              >
+                <Flame className="h-4 w-4" />
+                <span>Argue With Police</span>
+              </button>
+              <button
+                type="button"
+                data-testid="call-hangup-btn"
+                onClick={() =>
+                  onUpdateState(resolveActivePhoneCallAction(state, 'hang_up'))
+                }
+                className="btn-civic flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl bg-rose-600 py-2 text-xs font-extrabold text-white hover:bg-rose-500"
+              >
+                <PhoneOff className="h-4 w-4" />
+                <span>Hang Up</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {isConnected && subject === 'contact' && (
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-testid="call-chat-btn"
+                onClick={() =>
+                  onUpdateState(resolveActivePhoneCallAction(state, 'chat'))
+                }
+                className="btn-civic flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl bg-[#15803D] py-2 text-xs font-extrabold text-white hover:bg-emerald-600"
+              >
+                <MessageCircle className="h-4 w-4" />
+                <span>Chat / Catch Up</span>
+              </button>
+              <button
+                type="button"
+                data-testid="call-ask-loan-btn"
+                disabled={!canBorrowAlly}
+                onClick={() =>
+                  onUpdateState(resolveActivePhoneCallAction(state, 'ask_loan'))
+                }
+                className="btn-civic flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-[#1E293B] bg-[#FACC15] py-2 text-xs font-extrabold text-[#1E293B] hover:brightness-105 disabled:border-white/15 disabled:bg-white/10 disabled:text-emerald-100/70 disabled:opacity-100"
+              >
+                <Wallet className="h-4 w-4" />
+                <span>{canBorrowAlly ? 'Ask for Loan' : 'Loan (Need 25+ Trust)'}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="call-flirt-btn"
+                disabled={isPolitician}
+                onClick={() =>
+                  onUpdateState(resolveActivePhoneCallAction(state, 'flirt'))
+                }
+                className="btn-civic flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-rose-400/50 bg-rose-500/20 py-2 text-xs font-extrabold text-rose-100 hover:bg-rose-500/30 disabled:opacity-40"
+              >
+                <Heart className="h-4 w-4" />
+                <span>{isPolitician ? 'No Dating (Pol)' : 'Flirt / Ask Out'}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="call-rubbish-btn"
+                onClick={() =>
+                  onUpdateState(resolveActivePhoneCallAction(state, 'talk_rubbish'))
+                }
+                className="btn-civic flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-amber-400/50 bg-amber-500/20 py-2 text-xs font-extrabold text-[#FACC15] hover:bg-amber-500/30"
+              >
+                <Flame className="h-4 w-4" />
+                <span>Talk Rubbish / Insult</span>
+              </button>
+            </div>
+            {call.amountOwed > 0 && (
+              <button
+                type="button"
+                data-testid="call-pay-now-btn"
+                disabled={!canPayFull}
+                onClick={() =>
+                  onUpdateState(resolveActivePhoneCallAction(state, 'pay_now'))
+                }
+                className="btn-civic flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl bg-[#15803D] py-2 text-xs font-extrabold text-white hover:bg-emerald-600 disabled:opacity-40"
+              >
+                <Wallet className="h-4 w-4" />
+                <span>Pay Back Debt ({formatMoney(call.amountOwed)})</span>
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="call-hangup-btn"
+              onClick={() =>
+                onUpdateState(resolveActivePhoneCallAction(state, 'hang_up'))
+              }
+              className="btn-civic flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-rose-600 py-2.5 text-sm font-extrabold text-white shadow-lg hover:bg-rose-500"
+            >
+              <PhoneOff className="h-5 w-5" />
+              <span>Hang Up</span>
+            </button>
+          </div>
+        )}
         </div>
       </div>
     </div>
@@ -215,7 +539,7 @@ export const PhoneTextNotificationModal: React.FC<PhoneTextNotificationModalProp
       aria-modal="true"
       aria-label={`Text message from ${message.senderName}`}
       data-testid="phone-text-modal"
-      className="absolute inset-0 z-50 flex items-center justify-center bg-[#0F172A]/75 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#061811]/85 p-4 backdrop-blur-xs"
     >
       <div className="w-full max-w-xs overflow-hidden rounded-[26px] border-2 border-[#FACC15] bg-[#1E293B] text-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-white/10 bg-[#0F172A] px-4 py-2 text-[10px] font-extrabold">
@@ -226,7 +550,7 @@ export const PhoneTextNotificationModal: React.FC<PhoneTextNotificationModalProp
           <span className="font-mono-tabular text-slate-400">{message.timestamp}</span>
         </div>
 
-        <div className="p-4 space-y-3">
+        <div className="space-y-3 p-4">
           <div className="flex items-center gap-2.5">
             <CharacterPortrait
               kind={message.senderKind}
@@ -240,7 +564,7 @@ export const PhoneTextNotificationModal: React.FC<PhoneTextNotificationModalProp
               <div className="text-[10px] font-bold text-[#FACC15]">
                 {message.senderBadge}
               </div>
-              <div className="text-[9.5px] font-mono-tabular text-rose-300 font-bold">
+              <div className="font-mono-tabular text-[9.5px] font-bold text-rose-300">
                 Balance: {formatMoney(message.amountOwed)} · Due {message.dueYear}
               </div>
             </div>
