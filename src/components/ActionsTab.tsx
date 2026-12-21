@@ -1,25 +1,40 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BUSINESS_CATALOG, CRIME_CATALOG, DEGREE_CATALOG } from '../game/constants';
 import {
   ActionId,
   EDUCATION_FIELDS,
   EDUCATION_LEVELS,
+  FORCE_BADGE_SPECS,
+  TRADE_CATALOG,
   applyForVacancy,
   canAccessRebelHQ,
   canUseCorporateLobbying,
+  completeForceSpecialistCourse,
+  computeForceBoardScore,
   enrollInCourse,
+  enrollInTradeCourse,
   evaluateVacancyEligibility,
   filterGrievancesForRole,
   formatMoney,
+  generateTradeHustleGigs,
   getCourseSpec,
+  getCoursesForBranch,
+  getForcePromotionProgress,
   getTierEarningCap,
   getWorkContactPoliticalBonus,
+  hasBlockingCriminalRecord,
+  hasTradeQualification,
   inferJobSector,
   isActiveInPolitics,
   performWorkAction,
+  resignFromJob,
   resolvePlayerOfficeTitle,
+  retireForceWithHonour,
+  runTuckshopHustle,
   syncOfficialResidence,
+  workTradeHustleGig,
 } from '../game/engine';
+import { BusinessManagerPanel } from './BusinessManagerPanel';
 import type {
   CitizenPath,
   CrimeType,
@@ -44,6 +59,7 @@ import {
   Landmark,
   MapPin,
   Mic,
+  Shield,
   ShieldAlert,
   Siren,
   Skull,
@@ -51,7 +67,12 @@ import {
   TrendingUp,
   Users,
 } from 'lucide-react';
-import { ActionArtworkIcon } from './GameArtwork';
+import {
+  ActionArtworkIcon,
+  ForceRankInsigniaBadge,
+  ForceSpecialistBadgeIcon,
+  ForceUniformAvatar,
+} from './GameArtwork';
 import { GrievancesPanel } from './GrievancesPanel';
 import { BusinessEmpirePanel } from './BusinessEmpirePanel';
 
@@ -76,6 +97,8 @@ interface ActionsTabProps {
   onJoinPolitics: () => void;
   onResignPolitics: () => void;
   onUpdateState: (next: GameState) => void;
+  navRequest?: { tab?: LifeSubTab; nonce: number } | null;
+  onOpenMilitaryTab?: () => void;
 }
 
 type ActionsSubTab = 'citizen' | 'grievances' | 'campaign' | 'business' | 'crime';
@@ -102,6 +125,8 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
   onJoinPolitics,
   onResignPolitics,
   onUpdateState,
+  navRequest,
+  onOpenMilitaryTab,
 }) => {
   const initialTab: ActionsSubTab =
     state.office === 0
@@ -118,6 +143,17 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
   const [eduPayMode, setEduPayMode] = useState<'cash' | 'student_loan'>('student_loan');
   const [vacancyNotice, setVacancyNotice] = useState<string | null>(null);
   const [workNotice, setWorkNotice] = useState<string | null>(null);
+  const [tradeNotice, setTradeNotice] = useState<string | null>(null);
+  const [hustleNotice, setHustleNotice] = useState<string | null>(null);
+
+  const navNonce = navRequest?.nonce ?? 0;
+  const navLifeTab = navRequest?.tab;
+  useEffect(() => {
+    if (navNonce > 0 && navLifeTab) {
+      setSubTab('citizen');
+      setLifeTab(navLifeTab);
+    }
+  }, [navNonce, navLifeTab]);
 
   const inPolitics = isActiveInPolitics(state);
   const activeSubTab: ActionsSubTab =
@@ -474,23 +510,7 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
                             disabled={locked}
                             onClick={() => {
                               setWorkNotice(`Resigned from ${state.job?.title}.`);
-                              onUpdateState(
-                                syncOfficialResidence(state, {
-                                  ...state,
-                                  job: null,
-                                  logs: [
-                                    {
-                                      id: `log_quit_${Date.now()}`,
-                                      age: state.age,
-                                      year: state.year,
-                                      category: 'career' as const,
-                                      headline: `Resigned from ${state.job?.title}`,
-                                      detail: 'Left your post to pursue new vacancies or ventures.',
-                                    },
-                                    ...state.logs,
-                                  ].slice(0, 80),
-                                })
-                              );
+                              onUpdateState(resignFromJob(state, state.enteredPolitics));
                             }}
                             className="text-[9px] font-extrabold text-rose-700 underline hover:text-rose-900"
                           >
@@ -498,6 +518,271 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
                           </button>
                         </div>
                       </div>
+
+                      {state.forceCareer?.active && (() => {
+                        const fc = state.forceCareer;
+                        const prog = getForcePromotionProgress(state);
+                        const blockedRecord = hasBlockingCriminalRecord(state);
+                        const isPolice = fc.branch === 'police';
+                        return (
+                          <div
+                            data-testid="force-career-status-card"
+                            className={`rounded-xl border-2 p-2.5 space-y-2 ${
+                              isPolice
+                                ? 'border-blue-800/35 bg-blue-50/70'
+                                : 'border-[#3F6212]/40 bg-lime-50/70'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <ForceUniformAvatar
+                                  branch={fc.branch}
+                                  rankIndex={fc.rankIndex}
+                                  earnedBadges={fc.earnedBadges}
+                                  className="h-10 w-10 shrink-0"
+                                />
+                                <ForceRankInsigniaBadge
+                                  branch={fc.branch}
+                                  rankIndex={fc.rankIndex}
+                                  className="h-8 w-8 shrink-0"
+                                />
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    <span className="text-[11px] font-black text-[#1E293B] truncate">
+                                      {fc.rankTitle}
+                                    </span>
+                                    <span
+                                      className={`rounded px-1.5 py-0 text-[8.5px] font-extrabold uppercase ${
+                                        fc.track === 'commissioned'
+                                          ? 'bg-[#FACC15] text-[#1E293B]'
+                                          : 'bg-slate-200 text-slate-700'
+                                      }`}
+                                    >
+                                      {fc.track === 'commissioned' ? 'Commissioned Officer' : 'Non-Commissioned'}
+                                    </span>
+                                  </div>
+                                  <div className="text-[9.5px] font-bold text-slate-600">
+                                    Discipline {fc.discipline}% · Readiness {fc.readiness}% · Medals {fc.medals.length}
+                                    {isPolice ? ` · Arrests ${fc.validArrests}` : ''}
+                                  </div>
+                                  {(fc.earnedBadges?.length ?? 0) > 0 && (
+                                    <div
+                                      data-testid="force-card-badges"
+                                      className="mt-1 flex flex-wrap items-center gap-1"
+                                    >
+                                      {(fc.earnedBadges ?? []).map((bId) => (
+                                        <span
+                                          key={bId}
+                                          className="inline-flex items-center gap-0.5 rounded border border-amber-300 bg-amber-50 px-1 py-0 text-[8px] font-extrabold text-[#92400E]"
+                                        >
+                                          <ForceSpecialistBadgeIcon badgeId={bId} className="h-3 w-3 shrink-0" />
+                                          <span>{FORCE_BADGE_SPECS[bId]?.shortLabel ?? bId}</span>
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            {prog && (
+                              <div className="space-y-1">
+                                <div className="flex flex-wrap justify-between gap-1 text-[9px] font-bold text-slate-700">
+                                  <span>
+                                    {prog.isTopRank
+                                      ? 'Highest Command Rank Achieved'
+                                      : `Next Rank: ${prog.nextRankTitle}`}
+                                  </span>
+                                  <span className="font-mono-tabular text-[#15803D]">
+                                    {prog.requirements?.tierLabel
+                                      ? `${prog.requirements.tierLabel}${
+                                          prog.requirements.boardCompetitive
+                                            ? ` · Board ${prog.boardScore} vs ${computeForceBoardScore(state, fc.rankIndex + 1).rivalBenchmark}`
+                                            : ''
+                                        } · `
+                                      : ''}
+                                    {prog.progressPct}%
+                                  </span>
+                                </div>
+                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/80">
+                                  <div
+                                    className={`h-full rounded-full transition-all ${
+                                      isPolice ? 'bg-[#1E3A8A]' : 'bg-[#3F6212]'
+                                    }`}
+                                    style={{ width: `${prog.progressPct}%` }}
+                                  />
+                                </div>
+                                {!prog.isTopRank && prog.checklist.length > 0 && (
+                                  <div className="flex flex-wrap gap-1 pt-0.5">
+                                    {prog.checklist.map((item) => (
+                                      <span
+                                        key={item.label}
+                                        className={`rounded border px-1 py-0 text-[8px] font-bold ${
+                                          item.met
+                                            ? 'border-emerald-300 bg-emerald-50 text-[#15803D]'
+                                            : 'border-slate-200 bg-white text-slate-600'
+                                        }`}
+                                      >
+                                        {item.met ? '✓' : '○'} {item.label}: {item.detail}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                                {fc.lastPromotionBoardNote && (
+                                  <div className="rounded-lg border border-amber-300 bg-amber-50 px-2 py-1 text-[8.5px] font-bold text-[#92400E]">
+                                    {fc.lastPromotionBoardNote}
+                                  </div>
+                                )}
+                                {!prog.isTopRank && prog.blockedReason && (
+                                  <div className="text-[8.5px] font-semibold text-slate-600">
+                                    {prog.blockedReason}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {blockedRecord && (
+                              <div className="rounded-lg border border-rose-300 bg-rose-50 px-2 py-1 text-[9px] font-extrabold text-rose-700">
+                                Criminal record stalls promotions &amp; blocks Honourable Retirement.
+                              </div>
+                            )}
+
+                            {isPolice && (
+                              <div
+                                data-testid="police-academy-section"
+                                className="rounded-xl border border-blue-200 bg-white p-2 space-y-1.5"
+                              >
+                                <div className="flex items-center justify-between">
+                                  <span className="text-[9.5px] font-extrabold uppercase text-[#1E3A8A]">
+                                    Police Specialist Academy &amp; Wings (1 AP)
+                                  </span>
+                                  <span className="text-[9px] font-bold text-slate-500">
+                                    {(fc.completedCourses ?? []).length}/5 Earned
+                                  </span>
+                                </div>
+                                <div className="space-y-1">
+                                  {getCoursesForBranch('police').map((course) => {
+                                    const completed = (fc.completedCourses ?? []).includes(course.id);
+                                    const canEnroll =
+                                      !completed &&
+                                      !locked &&
+                                      !blockedRecord &&
+                                      fc.rankIndex >= course.minRankIndex &&
+                                      state.stats.smarts >= course.minSmarts &&
+                                      fc.discipline >= course.minDiscipline &&
+                                      fc.readiness >= course.minReadiness &&
+                                      state.actionPoints >= course.apCost &&
+                                      state.bankBalance >= course.cost;
+                                    return (
+                                      <div
+                                        key={course.id}
+                                        data-testid={`police-course-${course.id}`}
+                                        className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-1.5 ${
+                                          completed
+                                            ? 'border-emerald-300 bg-emerald-50/70'
+                                            : 'border-slate-200 bg-[#FAFAF9]'
+                                        }`}
+                                      >
+                                        <div className="flex items-center gap-1.5 min-w-0">
+                                          <ForceSpecialistBadgeIcon
+                                            badgeId={course.badgeId}
+                                            className="h-6 w-6 shrink-0"
+                                          />
+                                          <div className="min-w-0">
+                                            <div className="flex flex-wrap items-center gap-1">
+                                              <span className="text-[10px] font-black leading-tight text-[#1E293B]">
+                                                {course.title}
+                                              </span>
+                                              {course.requiredForSeniorCommand && (
+                                                <span className="rounded bg-[#FACC15] px-1 text-[7.5px] font-extrabold uppercase text-[#1E293B]">
+                                                  Req ACP+
+                                                </span>
+                                              )}
+                                            </div>
+                                            <div className="text-[8.5px] font-bold text-[#15803D]">
+                                              {course.perkSummary}
+                                            </div>
+                                            <div className="text-[8px] text-slate-500">
+                                              Req: {course.minRankLabel} · Smarts {course.minSmarts}+ · Disc {course.minDiscipline}% · P{course.cost.toLocaleString('en-US')}
+                                            </div>
+                                          </div>
+                                        </div>
+                                        {completed ? (
+                                          <span className="shrink-0 rounded bg-[#15803D] px-1.5 py-0.5 text-[8.5px] font-extrabold text-white">
+                                            Earned
+                                          </span>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            data-testid={`enroll-police-course-${course.id}`}
+                                            disabled={!canEnroll}
+                                            onClick={() => {
+                                              const res = completeForceSpecialistCourse(state, course.id);
+                                              setWorkNotice(res.message);
+                                              if (res.ok) onUpdateState(res.state);
+                                            }}
+                                            className="btn-civic shrink-0 rounded-lg border border-[#1E3A8A] bg-[#1E3A8A] px-2 py-1 text-[8.5px] font-extrabold text-white disabled:opacity-40"
+                                          >
+                                            Attend ({course.apCost} AP)
+                                          </button>
+                                        )}
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                                {(fc.earnedBadges?.length ?? 0) > 0 && (
+                                  <div
+                                    data-testid="police-badges-wall"
+                                    className="flex flex-wrap gap-1 pt-1 border-t border-slate-100"
+                                  >
+                                    {(fc.earnedBadges ?? []).map((bId) => (
+                                      <span
+                                        key={bId}
+                                        className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[8.5px] font-extrabold text-[#1E3A8A]"
+                                      >
+                                        <ForceSpecialistBadgeIcon badgeId={bId} className="h-3.5 w-3.5 shrink-0" />
+                                        <span>{FORCE_BADGE_SPECS[bId]?.name ?? bId}</span>
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {!isPolice && onOpenMilitaryTab && (
+                                <button
+                                  type="button"
+                                  data-testid="open-military-hq-btn"
+                                  onClick={onOpenMilitaryTab}
+                                  className="btn-civic inline-flex items-center gap-1 rounded-lg border border-[#3F6212] bg-[#3F6212] px-2.5 py-1 text-[9.5px] font-extrabold text-white"
+                                >
+                                  <Shield className="h-3 w-3" />
+                                  Open Military HQ
+                                </button>
+                              )}
+                              {isPolice && (
+                                <span className="text-[9px] font-bold text-[#1E3A8A]">
+                                  Police Powers active in Allies, Phone Contacts &amp; Facebook
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                data-testid="retire-force-honour-btn"
+                                disabled={locked || blockedRecord}
+                                onClick={() => {
+                                  const res = retireForceWithHonour(state);
+                                  setWorkNotice(res.message);
+                                  if (res.ok) onUpdateState(res.state);
+                                }}
+                                className="btn-civic ml-auto rounded-lg border border-[#1E293B] bg-[#FACC15] px-2.5 py-1 text-[9.5px] font-extrabold text-[#1E293B] disabled:opacity-40"
+                              >
+                                Retire With Honour (Enter Politics)
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })()}
 
                       {/* 3 Workplace Bars: Performance, Boss Relationship, Stress/Burnout */}
                       <div className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-2">
@@ -920,6 +1205,93 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
                   </button>
                     </>
                   )}
+
+                  {/* TECHNICAL COLLEGE: 7 SKILLED TRADES */}
+                  <div
+                    data-testid="technical-college-panel"
+                    className="mt-3 border-t border-emerald-200 pt-3 space-y-2"
+                  >
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-[11px] font-extrabold text-[#1E293B] uppercase">
+                        Technical College (7 Skilled Trades)
+                      </h4>
+                      <span className="text-[9.5px] font-bold text-[#15803D]">
+                        {(state.earnedTrades ?? []).length}/7 Earned
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-slate-600">
+                      Complete a 1-year trade certificate to unlock high-paying <strong>0 AP side-hustle gigs</strong> inside Vacancies!
+                    </p>
+                    {tradeNotice && (
+                      <div className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[10px] font-bold text-[#92400E]">
+                        {tradeNotice}
+                      </div>
+                    )}
+                    {state.activeTradeCourse && (
+                      <div className="rounded-xl border border-amber-300 bg-amber-50 p-2.5 text-[10.5px] font-bold text-[#92400E]">
+                        Enrolled in Trade: {state.activeTradeCourse.title} · {state.activeTradeCourse.yearsRemaining} yr remaining ({state.activeTradeCourse.paidViaLoan ? '0% Student Loan' : 'Cash'}).
+                      </div>
+                    )}
+                    <div className="grid gap-1.5">
+                      {TRADE_CATALOG.map((trade) => {
+                        const owned = hasTradeQualification(state, trade.id);
+                        return (
+                          <div
+                            key={trade.id}
+                            className={`flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2 ${
+                              owned ? 'border-[#15803D]/50 bg-emerald-50/70' : 'border-slate-200 bg-[#FAFAF9]'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="text-[10.5px] font-extrabold text-[#1E293B]">
+                                  {trade.title}
+                                </span>
+                                {owned && (
+                                  <span className="rounded bg-[#15803D] px-1.5 py-0 text-[8.5px] font-bold text-white">
+                                    Certified
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[9.5px] font-semibold text-slate-600">
+                                Tuition {formatMoney(trade.tuition)} · Base Gig Pay {formatMoney(trade.baseGigFee)}
+                              </div>
+                            </div>
+                            {!owned && !state.activeTradeCourse && (
+                              <div className="flex shrink-0 flex-col gap-1">
+                                <button
+                                  type="button"
+                                  disabled={locked || ap <= 0 || state.bankBalance < trade.tuition}
+                                  data-testid={`enroll-trade-cash-${trade.id}`}
+                                  onClick={() => {
+                                    const res = enrollInTradeCourse(state, trade.id, 'cash');
+                                    setTradeNotice(res.message);
+                                    if (res.ok) onUpdateState(res.state);
+                                  }}
+                                  className="btn-civic rounded-lg border border-[#15803D] bg-[#15803D] px-2 py-0.5 text-[9px] font-extrabold text-white disabled:opacity-40"
+                                >
+                                  Cash
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={locked || ap <= 0}
+                                  data-testid={`enroll-trade-loan-${trade.id}`}
+                                  onClick={() => {
+                                    const res = enrollInTradeCourse(state, trade.id, 'student_loan');
+                                    setTradeNotice(res.message);
+                                    if (res.ok) onUpdateState(res.state);
+                                  }}
+                                  className="btn-civic rounded-lg border border-[#1E293B] bg-[#FACC15] px-2 py-0.5 text-[9px] font-extrabold text-[#1E293B] disabled:opacity-40"
+                                >
+                                  0% Loan
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </section>
               )}
 
@@ -956,8 +1328,13 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
                     return (
                       <div
                         key={vac.id}
+                        data-testid={`vacancy-card-${vac.id}`}
                         className={`rounded-xl border p-2.5 space-y-1.5 ${
-                          check.eligible
+                          vac.forceBranch === 'police'
+                            ? 'border-blue-600/40 bg-blue-50/35'
+                            : vac.forceBranch === 'military'
+                            ? 'border-[#3F6212]/45 bg-lime-50/40'
+                            : check.eligible
                             ? 'border-[#15803D]/40 bg-white'
                             : 'border-slate-200 bg-[#FAFAF9]'
                         }`}
@@ -971,6 +1348,17 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
                               <span className="rounded bg-slate-100 px-1.5 py-0 text-[8.5px] font-bold text-slate-600">
                                 {vac.sector}
                               </span>
+                              {vac.forceBranch && (
+                                <span
+                                  className={`rounded px-1.5 py-0 text-[8.5px] font-extrabold uppercase ${
+                                    vac.commissioned
+                                      ? 'bg-[#FACC15] text-[#1E293B]'
+                                      : 'bg-slate-800 text-white'
+                                  }`}
+                                >
+                                  {vac.commissioned ? 'Commissioned Entry' : 'Non-Commissioned'}
+                                </span>
+                              )}
                             </div>
                             <div className="text-[10px] font-semibold text-slate-600">
                               {vac.employer} · <strong className="text-[#15803D]">P{vac.annualSalary.toLocaleString('en-US')}/yr</strong>
@@ -978,6 +1366,7 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
                           </div>
                           <button
                             type="button"
+                            data-testid={`vacancy-apply-${vac.id}`}
                             disabled={locked || ap <= 0}
                             onClick={() => {
                               const res = applyForVacancy(state, vac.id);
@@ -1013,6 +1402,117 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
                     );
                   })}
                 </div>
+
+                {/* SIDE-HUSTLE SERVICE GIGS (0 AP, STRESS COST) */}
+                {(() => {
+                  const gigs =
+                    (state.hustleGigs ?? []).length > 0
+                      ? state.hustleGigs ?? []
+                      : generateTradeHustleGigs(state);
+                  const stress = state.stress ?? 10;
+                  return (
+                    <div
+                      data-testid="hustle-gigs-panel"
+                      className="mt-3 rounded-2xl border-2 border-[#15803D]/35 bg-white p-3 space-y-2"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h4 className="text-[11px] font-extrabold text-[#15803D] uppercase">
+                            Side-Hustle Service Gigs (0 AP)
+                          </h4>
+                          <p className="text-[9.5px] font-semibold text-slate-600">
+                            Quick Pula fees with <strong>0 AP cost</strong> — spamming raises <strong>Stress</strong>. Repeat clients: {state.hustleRepeatClients ?? 0}
+                          </p>
+                        </div>
+                        <span
+                          className={`rounded-lg px-2 py-0.5 font-mono-tabular text-[10px] font-extrabold ${
+                            stress >= 75
+                              ? 'bg-rose-100 text-rose-700'
+                              : stress >= 45
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-emerald-100 text-[#15803D]'
+                          }`}
+                        >
+                          Stress {stress}%
+                        </span>
+                      </div>
+
+                      {hustleNotice && (
+                        <div className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[10px] font-bold text-[#92400E]">
+                          {hustleNotice}
+                        </div>
+                      )}
+
+                      <div className="space-y-1.5">
+                        {gigs.map((gig) => {
+                          const hasCert =
+                            gig.tradeId === 'handyman' || hasTradeQualification(state, gig.tradeId);
+                          return (
+                            <div
+                              key={gig.id}
+                              className={`rounded-xl border p-2.5 space-y-1.5 ${
+                                hasCert ? 'border-emerald-200 bg-emerald-50/40' : 'border-slate-200 bg-[#FAFAF9] opacity-80'
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div>
+                                  <div className="flex flex-wrap items-center gap-1">
+                                    <span className="text-[11px] font-extrabold text-[#1E293B]">
+                                      {gig.title}
+                                    </span>
+                                    {gig.tradeLabel && (
+                                      <span className="rounded bg-white border border-slate-200 px-1.5 py-0 text-[8.5px] font-bold text-slate-600">
+                                        {gig.tradeLabel}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-[9.5px] font-semibold text-slate-600">
+                                    Client: {gig.clientName} · Deposit {formatMoney(gig.scamDeposit)} · Full Fee{' '}
+                                    <strong className="text-[#15803D]">{formatMoney(gig.fee)}</strong> · +{gig.stressCost} Stress
+                                  </div>
+                                </div>
+                              </div>
+                              {hasCert ? (
+                                <div className="grid grid-cols-2 gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={locked}
+                                    data-testid={`gig-honest-${gig.id}`}
+                                    onClick={() => {
+                                      const res = workTradeHustleGig(state, gig.id, 'honest');
+                                      setHustleNotice(res.message);
+                                      onUpdateState(res.state);
+                                    }}
+                                    className="btn-civic rounded-lg border border-[#15803D] bg-[#15803D] px-2 py-1.5 text-[9.5px] font-extrabold text-white disabled:opacity-40"
+                                  >
+                                    Do Job Well (+{formatMoney(gig.fee)})
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={locked}
+                                    data-testid={`gig-scam-${gig.id}`}
+                                    onClick={() => {
+                                      const res = workTradeHustleGig(state, gig.id, 'scam');
+                                      setHustleNotice(res.message);
+                                      onUpdateState(res.state);
+                                    }}
+                                    className="btn-civic rounded-lg border border-rose-400 bg-rose-50 px-2 py-1.5 text-[9.5px] font-extrabold text-rose-800 disabled:opacity-40"
+                                  >
+                                    Take Deposit &amp; Run (+{formatMoney(gig.scamDeposit)})
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="text-[9.5px] font-bold text-rose-700">
+                                  Requires Technical College certification: {gig.tradeLabel}.
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
               </section>
               )}
 
@@ -1523,9 +2023,56 @@ export const ActionsTab: React.FC<ActionsTabProps> = ({
                           {owned ? `Upgrade ${formatMoney(cost)}` : `Buy ${formatMoney(cost)}`}
                         </button>
                       </div>
+
+                      {owned && spec.id === 'biz_tuckshop' && (
+                        <div className="mt-2 grid grid-cols-2 gap-1.5 border-t border-emerald-200 pt-2">
+                          <button
+                            type="button"
+                            disabled={locked}
+                            data-testid="tuckshop-safe-btn"
+                            onClick={() => {
+                              const res = runTuckshopHustle(state, 'safe');
+                              setHustleNotice(res.message);
+                              onUpdateState(res.state);
+                            }}
+                            className="btn-civic rounded-lg border border-[#15803D] bg-white px-2 py-1.5 text-[9.5px] font-extrabold text-[#15803D] disabled:opacity-40"
+                          >
+                            Sell Snacks &amp; Airtime
+                          </button>
+                          <button
+                            type="button"
+                            disabled={locked}
+                            data-testid="tuckshop-contraband-btn"
+                            onClick={() => {
+                              const res = runTuckshopHustle(state, 'contraband');
+                              setHustleNotice(res.message);
+                              onUpdateState(res.state);
+                            }}
+                            className="btn-civic rounded-lg border border-rose-400 bg-rose-50 px-2 py-1.5 text-[9.5px] font-extrabold text-rose-800 disabled:opacity-40"
+                          >
+                            Contraband Hustle (High Risk!)
+                          </button>
+                        </div>
+                      )}
+
+                      {owned && (spec.id === 'biz_tuckshop' || spec.id === 'biz_supermarket') && (
+                        <BusinessManagerPanel
+                          state={state}
+                          entityId={spec.id}
+                          entityName={spec.name}
+                          entityKind={spec.id === 'biz_supermarket' ? 'supermarket' : 'tuckshop'}
+                          onUpdateState={onUpdateState}
+                          locked={locked}
+                        />
+                      )}
                     </div>
                   );
                 })}
+                {hustleNotice && (
+                  <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[10.5px] font-bold text-[#92400E]">
+                    {hustleNotice}
+                  </div>
+                )}
               </div>
             }
           />

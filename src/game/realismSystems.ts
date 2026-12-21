@@ -286,14 +286,14 @@ export function lobbyForCabinetMinistry(
   );
 }
 
-export function resignFromJob(state: GameState): GameState {
-  const networkBonus = !state.enteredPolitics
+export function resignFromJob(state: GameState, enterPolitics = true): GameState {
+  const networkBonus = !state.enteredPolitics && enterPolitics
     ? getWorkContactPoliticalBonus(state)
     : { backingBonus: 0, influenceBonus: 0, contactCount: 0 };
   if (!state.job) {
     return {
       ...state,
-      enteredPolitics: true,
+      enteredPolitics: enterPolitics ? true : state.enteredPolitics,
       influence: clamp(state.influence + networkBonus.influenceBonus),
       stats: {
         ...state.stats,
@@ -310,7 +310,10 @@ export function resignFromJob(state: GameState): GameState {
   return syncOfficialResidence(state, {
     ...state,
     job: null,
-    enteredPolitics: true,
+    forceCareer: state.forceCareer?.active
+      ? { ...state.forceCareer, active: false }
+      : state.forceCareer,
+    enteredPolitics: enterPolitics ? true : state.enteredPolitics,
     influence: clamp(state.influence + networkBonus.influenceBonus),
     stats: {
       ...state.stats,

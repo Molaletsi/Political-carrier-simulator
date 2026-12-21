@@ -48,6 +48,7 @@ import {
   updateTenderOperations,
 } from '../game/engine';
 import { SportsLeaguePanel } from './SportsLeaguePanel';
+import { BusinessManagerPanel } from './BusinessManagerPanel';
 import type {
   ActiveTenderContract,
   ExperienceTier,
@@ -330,7 +331,7 @@ export const BusinessEmpirePanel: React.FC<BusinessEmpirePanelProps> = ({
               {formatMoney(state.businessLawsuit.claimAmount)}
             </span>
           </div>
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
             <button
               type="button"
               disabled={locked || state.bankBalance < state.businessLawsuit.settlementAmount}
@@ -346,6 +347,15 @@ export const BusinessEmpirePanel: React.FC<BusinessEmpirePanelProps> = ({
               className="btn-civic rounded-lg border border-[#1E293B] bg-[#FACC15] px-2 py-1.5 text-[9.5px] font-extrabold text-[#1E293B] disabled:opacity-40"
             >
               Fight ({formatMoney(state.businessLawsuit.lawyerFee)})
+            </button>
+            <button
+              type="button"
+              data-testid="lawsuit-blame-manager-btn"
+              disabled={locked || !state.businessOperations?.[state.businessLawsuit.companyId]?.manager}
+              onClick={() => onUpdateState(resolveBusinessLawsuit(state, 'blame_manager'))}
+              className="btn-civic rounded-lg border border-amber-500 bg-amber-100 px-2 py-1.5 text-[9.5px] font-extrabold text-amber-900 disabled:opacity-40"
+            >
+              Blame Manager
             </button>
             <button
               type="button"
@@ -813,6 +823,15 @@ export const BusinessEmpirePanel: React.FC<BusinessEmpirePanelProps> = ({
                   Repair Fleet ({formatMoney(Math.round((100 - activeComp.equipmentCondition) * 180))})
                 </button>
               </div>
+
+              <BusinessManagerPanel
+                state={state}
+                entityId={activeComp.id}
+                entityName={activeComp.name}
+                entityKind={activeComp.type === 'retail' ? 'supermarket' : 'company'}
+                onUpdateState={onUpdateState}
+                locked={locked}
+              />
 
               {!activeComp.taxCompliant && activeComp.taxesOwed > 0 && (
                 <button

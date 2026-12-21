@@ -272,10 +272,35 @@ export const PARTY_ROLE_DUTIES: PartyRoleDutySpec[] = [
   { id: 'ld_seats', role: 'leader', label: 'Defend Seat Share & Recruit Defectors', description: 'Lock down MPs and grow national branch cells.', loyaltyGain: 5, confidenceGain: 18, influenceGain: 4, membersGain: 210, treasuryGain: 38000, branchesGain: 2, approvalGain: 2, eldersGain: 5 },
 ];
 
+export function isPlayerLeaderOfParty(
+  state: GameState,
+  partyId: PartyId
+): boolean {
+  if (partyId === 'IND' || state.playerPartyId !== partyId) return false;
+  if (state.isPartyLeader || state.playerPartyRole === 'leader') return true;
+  const leaderSlot = state.partyStructures?.[partyId]?.find(
+    (s) => s.role === 'leader'
+  );
+  if (leaderSlot?.isPlayer) return true;
+  // Breakaway / custom party founder fallback (e.g., older mid-game saves)
+  if (partyId === 'CUSTOM' && state.customParty) {
+    const founderMatches =
+      !state.customParty.founderName ||
+      state.customParty.founderName === state.playerName;
+    const replacedByOtherNpc =
+      leaderSlot !== undefined &&
+      !leaderSlot.isPlayer &&
+      leaderSlot.holderName.trim().length > 0 &&
+      leaderSlot.holderName !== state.playerName;
+    if (founderMatches && !replacedByOtherNpc) return true;
+  }
+  return false;
+}
+
 export function isPlayerLeaderOfOpposition(state: GameState): boolean {
   if (state.playerPartyId === 'IND') return false;
   if (state.playerPartyId === state.stateMetrics.rulingPartyId) return false;
-  const isLeader = state.isPartyLeader || state.playerPartyRole === 'leader';
+  const isLeader = isPlayerLeaderOfParty(state, state.playerPartyId);
   if (!isLeader) return false;
   const seats = state.stateMetrics.partySeats;
   const rulingId = state.stateMetrics.rulingPartyId;
@@ -324,12 +349,15 @@ export function syncPoliticalRolesAndTitles(
       ? 'ruling'
       : 'opposition';
 
+  const hasLeaderSlotInStructures =
+    state.playerPartyId !== 'IND' &&
+    isPlayerLeaderOfParty(state, state.playerPartyId);
   let nextPlayerPartyRole =
     state.playerPartyId === 'IND' ? null : state.playerPartyRole;
   let nextIsPartyLeader =
     state.playerPartyId === 'IND'
       ? false
-      : nextPlayerPartyRole === 'leader'
+      : nextPlayerPartyRole === 'leader' || hasLeaderSlotInStructures
       ? true
       : state.isPartyLeader;
   if (state.playerPartyId !== 'IND' && nextIsPartyLeader && !nextPlayerPartyRole) {
@@ -393,10 +421,19 @@ export function syncPoliticalRolesAndTitles(
   const isRulingParty =
     nextRoute === 'ruling' && provisional.playerPartyId !== 'IND';
   const isPartyPresident =
-    provisional.isPartyLeader || provisional.playerPartyRole === 'leader';
+    provisional.isPartyLeader ||
+    provisional.playerPartyRole === 'leader' ||
+    hasLeaderSlotInStructures;
   const isPartyVp = provisional.playerPartyRole === 'vice_president';
   const oppLeaderActive =
     provisional.office >= 3 && isPlayerLeaderOfOpposition(provisional);
+
+  const rulingPartySeats =
+    provisional.stateMetrics.partySeats?.[rulingPartyId] ??
+    provisional.stateMetrics.rulingSeats ??
+    0;
+  const isRulingPartyLeader =
+    isRulingParty && isPartyPresident && rulingPartySeats > 0;
 
   let nextOffice: OfficeId = provisional.office;
   let nextMinistry = provisional.ministry;
@@ -406,6 +443,11 @@ export function syncPoliticalRolesAndTitles(
     if (provisional.office > 3) {
       nextOffice = 3;
     }
+    nextMinistry = null;
+  } else if (isRulingPartyLeader) {
+    // Unconditional Rule: Leader/Founder of the Ruling Party (majority OR governing plurality) IS President.
+    // Winning or contesting an individual MP seat is NOT required.
+    nextOffice = 6;
     nextMinistry = null;
   } else if (provisional.office === 6) {
     if (!(isRulingParty && isPartyPresident)) {
@@ -431,6 +473,7 @@ export function syncPoliticalRolesAndTitles(
     nextMinistry = null;
   }
 
+  const promotedToPresident = nextOffice === 6 && state.office !== 6;
   const nextHighest = Math.max(provisional.highestOffice, nextOffice) as OfficeId;
   const clearSabotage =
     state.playerPartyId === 'IND' ||
@@ -441,10 +484,40 @@ export function syncPoliticalRolesAndTitles(
     office: nextOffice,
     highestOffice: nextHighest,
     ministry: nextMinistry,
+    activeContestedOffice: nextOffice === 6 ? null : provisional.activeContestedOffice,
+    primaryWonForOffice: nextOffice === 6 ? null : provisional.primaryWonForOffice,
+    primaryNominationSeat: nextOffice === 6 ? null : provisional.primaryNominationSeat,
+    pendingPrimaryApplications:
+      nextOffice === 6 ? [] : provisional.pendingPrimaryApplications,
     leadershipSabotage: clearSabotage ? null : provisional.leadershipSabotage,
     yearsInCurrentOffice:
       nextOffice !== state.office ? 0 : provisional.yearsInCurrentOffice,
   };
+
+  if (promotedToPresident) {
+    const alreadyLoggedPres = result.logs.some(
+      (l) => l.year === result.year && l.headline.includes('President')
+    );
+    const partyShort =
+      result.playerPartyId === 'CUSTOM' && result.customParty
+        ? result.customParty.shortCode
+        : result.playerPartyId;
+    if (!alreadyLoggedPres) {
+      result = {
+        ...result,
+        logs: [
+          mkLog(
+            result.age,
+            result.year,
+            'victory',
+            `Sworn In as President (${partyShort} ${rulingPartySeats}/67)`,
+            `As leader of ${partyShort}, the governing party in Parliament (${rulingPartySeats}/67 seats), you assumed the Presidency of Botswana.`
+          ),
+          ...result.logs,
+        ].slice(0, 80),
+      };
+    }
+  }
 
   const becameOppLeader =
     nextOffice === 5 && nextRoute === 'opposition' && state.office !== 5;

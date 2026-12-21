@@ -3,6 +3,7 @@ import type {
   AllyWealthTier,
   BankLoanRecord,
   GameState,
+  LifeLogEntry,
   SocialNpc,
 } from '../types/game';
 import { clamp, formatMoney, makeLog, type Rng } from './engine';
@@ -21,6 +22,141 @@ export interface AllyBorrowOffer {
   existingOwed: number;
   dueYear: number;
   reason: string;
+  isSpouseBlocked?: boolean;
+  grudgeBlocked?: boolean;
+  defaultRefused?: boolean;
+}
+
+/**
+ * Reliably checks whether a person/contact/NPC is the player's current spouse.
+ */
+export function isPlayerSpouse(
+  state: Pick<GameState, 'spouse' | 'citizens' | 'politicians' | 'people' | 'phoneContacts'>,
+  target: {
+    id?: string | null;
+    name?: string | null;
+    relationshipType?: string | null;
+    role?: string | null;
+    isSpouse?: boolean;
+  } | null | undefined
+): boolean {
+  if (!target) return false;
+  if (target.isSpouse === true) return true;
+  if (target.role === 'spouse' || target.relationshipType === 'spouse') return true;
+  if (!state.spouse) return false;
+  if (target.id && state.spouse.spouseNpcId && target.id === state.spouse.spouseNpcId) {
+    return true;
+  }
+  if (
+    target.name &&
+    state.spouse.name &&
+    target.name.trim().toLowerCase() === state.spouse.name.trim().toLowerCase()
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Returns the persistent betrayed-spouse grudge if this NPC holds one against the player.
+ */
+export function getNpcGrudge(
+  state: Pick<GameState, 'betrayedSpouseGrudges' | 'citizens' | 'politicians' | 'people' | 'phoneContacts'>,
+  target: { id?: string | null; name?: string | null; grudges?: SocialNpc['grudges'] } | null | undefined
+): SocialNpc['grudges'] | null {
+  if (!target) return null;
+  if (target.grudges?.betrayedByPlayer) return target.grudges;
+  const nameKey = target.name?.trim().toLowerCase();
+  if (nameKey && state.betrayedSpouseGrudges?.[nameKey]?.betrayedByPlayer) {
+    return state.betrayedSpouseGrudges[nameKey];
+  }
+  if (target.id) {
+    const found =
+      state.citizens?.find((p) => p.id === target.id) ??
+      state.politicians?.find((p) => p.id === target.id) ??
+      state.people?.find((p) => p.id === target.id);
+    if (found?.grudges?.betrayedByPlayer) return found.grudges;
+    const foundContact = state.phoneContacts?.find((c) => c.id === target.id);
+    if (foundContact?.grudges?.betrayedByPlayer) return foundContact.grudges;
+  }
+  return null;
+}
+
+/**
+ * Checks whether the player previously defaulted on a personal loan owed to this lender.
+ */
+export function hasDefaultHistoryWithLender(
+  state: Pick<GameState, 'lenderDefaultHistory' | 'citizens' | 'politicians' | 'people' | 'phoneContacts'>,
+  lenderId?: string | null,
+  lenderName?: string | null
+): boolean {
+  const history = state.lenderDefaultHistory ?? {};
+  if (lenderId && (history[lenderId] ?? 0) > 0) return true;
+  const nameKey = lenderName?.trim().toLowerCase();
+  if (nameKey && (history[`name:${nameKey}`] ?? 0) > 0) return true;
+  if (lenderId) {
+    const npc =
+      state.citizens?.find((p) => p.id === lenderId) ??
+      state.politicians?.find((p) => p.id === lenderId) ??
+      state.people?.find((p) => p.id === lenderId);
+    if (npc?.hasDefaultedToPlayer || (npc?.defaultedToMeCount ?? 0) > 0) return true;
+    const contact = state.phoneContacts?.find((c) => c.id === lenderId);
+    if (contact?.hasDefaultedToPlayer || (contact?.defaultedToMeCount ?? 0) > 0) return true;
+  }
+  return false;
+}
+
+/**
+ * Persists a permanent default memory on the lender NPC, contact, and state map.
+ */
+export function recordLenderDefault(
+  state: GameState,
+  creditorId?: string | null,
+  creditorName?: string | null
+): Partial<GameState> {
+  const nextHistory: Record<string, number> = { ...(state.lenderDefaultHistory ?? {}) };
+  if (creditorId) {
+    nextHistory[creditorId] = (nextHistory[creditorId] ?? 0) + 1;
+  }
+  const nameKey = creditorName?.trim().toLowerCase();
+  if (nameKey) {
+    nextHistory[`name:${nameKey}`] = (nextHistory[`name:${nameKey}`] ?? 0) + 1;
+  }
+
+  const matches = (entry: { id: string; name: string }) =>
+    Boolean(
+      (creditorId && entry.id === creditorId) ||
+        (nameKey && entry.name.trim().toLowerCase() === nameKey)
+    );
+
+  const patchList = (list?: SocialNpc[]) =>
+    list?.map((p) =>
+      matches(p)
+        ? {
+            ...p,
+            hasDefaultedToPlayer: true,
+            defaultedToMeCount: (p.defaultedToMeCount ?? 0) + 1,
+          }
+        : p
+    );
+
+  const patchContacts = state.phoneContacts?.map((c) =>
+    matches(c)
+      ? {
+          ...c,
+          hasDefaultedToPlayer: true,
+          defaultedToMeCount: (c.defaultedToMeCount ?? 0) + 1,
+        }
+      : c
+  );
+
+  return {
+    lenderDefaultHistory: nextHistory,
+    citizens: patchList(state.citizens),
+    politicians: patchList(state.politicians),
+    people: patchList(state.people),
+    ...(patchContacts ? { phoneContacts: patchContacts } : {}),
+  };
 }
 
 function findSocialNpc(state: GameState, npcId: string): SocialNpc | null {
@@ -131,6 +267,48 @@ export function computeAllyBorrowOffer(
     .filter((l) => l.creditorType === 'ally' && l.creditorId === allyId)
     .reduce((sum, l) => sum + Math.round(l.balance), 0);
 
+  if (isPlayerSpouse(state, npc)) {
+    return {
+      eligible: false,
+      wealthTier,
+      trust,
+      maxAmount: 0,
+      suggestedAmounts: [],
+      existingOwed,
+      dueYear: state.year + 2,
+      isSpouseBlocked: true,
+      reason: 'Spouse — Loans Unavailable.',
+    };
+  }
+
+  if (getNpcGrudge(state, npc)) {
+    return {
+      eligible: false,
+      wealthTier,
+      trust,
+      maxAmount: 0,
+      suggestedAmounts: [],
+      existingOwed,
+      dueYear: state.year + 2,
+      grudgeBlocked: true,
+      reason: `${npc.name} holds a bitter grudge over your behavior with their spouse and refuses all loans.`,
+    };
+  }
+
+  if (hasDefaultHistoryWithLender(state, allyId, npc.name)) {
+    return {
+      eligible: false,
+      wealthTier,
+      trust,
+      maxAmount: 0,
+      suggestedAmounts: [],
+      existingOwed,
+      dueYear: state.year + 2,
+      defaultRefused: true,
+      reason: `${npc.name} remembers your previous default and refuses to lend to you again.`,
+    };
+  }
+
   if (state.inPrisonYears > 0) {
     return {
       eligible: false,
@@ -209,10 +387,52 @@ export function computeAllyBorrowOffer(
 export function borrowFromAlly(
   state: GameState,
   allyId: string,
-  requestedAmount: number
+  requestedAmount: number,
+  rng: Rng = Math.random
 ): { state: GameState; ok: boolean; message: string } {
   const npc = findSocialNpc(state, allyId);
   if (!npc) return { state, ok: false, message: 'Ally not found.' };
+
+  // Hard Guard 1: Never allow borrowing money from your own spouse.
+  if (isPlayerSpouse(state, npc)) {
+    const dlg = pickDialogueForState(state, 'ally', 'spouse_loan_blocked', rng);
+    return {
+      state: {
+        ...state,
+        spokenDialogueHistory: dlg.spokenDialogueHistory,
+      },
+      ok: false,
+      message: `${npc.name}: "${dlg.text}"`,
+    };
+  }
+
+  // Hard Guard 2: Betrayed spouse grudge blocks loans & favors immediately.
+  if (getNpcGrudge(state, npc)) {
+    const dlg = pickDialogueForState(state, 'ally', 'betrayed_grudge', rng);
+    return {
+      state: {
+        ...state,
+        ...updateSocialNpcTrust(state, allyId, -8),
+        spokenDialogueHistory: dlg.spokenDialogueHistory,
+      },
+      ok: false,
+      message: `${npc.name}: "${dlg.text}"`,
+    };
+  }
+
+  // Hard Guard 3: Prior default / lawsuit makes lender permanently refuse future loans.
+  if (hasDefaultHistoryWithLender(state, allyId, npc.name)) {
+    const dlg = pickDialogueForState(state, 'ally', 'default_refusal', rng);
+    return {
+      state: {
+        ...state,
+        ...updateSocialNpcTrust(state, allyId, -4),
+        spokenDialogueHistory: dlg.spokenDialogueHistory,
+      },
+      ok: false,
+      message: `${npc.name}: "${dlg.text}"`,
+    };
+  }
 
   const offer = computeAllyBorrowOffer(state, allyId);
   if (!offer.eligible) {
@@ -568,11 +788,19 @@ export function processAnnualAllyLoans(
       : l
   );
 
+  const trustPatch = overdueAlly.creditorId
+    ? updateSocialNpcTrust(state, overdueAlly.creditorId, -22)
+    : {};
+  const stateAfterTrust = { ...state, ...trustPatch };
+  const defaultPatch = recordLenderDefault(
+    stateAfterTrust,
+    overdueAlly.creditorId,
+    creditorName
+  );
+
   return {
-    ...state,
-    ...(overdueAlly.creditorId
-      ? updateSocialNpcTrust(state, overdueAlly.creditorId, -22)
-      : {}),
+    ...stateAfterTrust,
+    ...defaultPatch,
     loans: updatedLoans,
     spokenDialogueHistory: dlg.spokenDialogueHistory,
     creditScore: clamp((state.creditScore ?? 650) - 25, 300, 850),
@@ -722,4 +950,310 @@ export function resolvePhoneTextChoice(
     return resolveIncomingCallChoice(state, loanId, 'ask_time', rng);
   }
   return resolveIncomingCallChoice(state, loanId, 'decline', rng);
+}
+
+// =========================================================================
+// TWO-WAY LENDING: NPCs BORROWING FROM THE PLAYER
+// =========================================================================
+
+export function createNpcBorrowRequestCall(
+  state: GameState,
+  rng: Rng = Math.random
+): GameState {
+  if (state.inPrisonYears > 0 || state.activeModal.type !== 'none') return state;
+  const contacts = state.phoneContacts ?? [];
+  const citizens = state.citizens ?? [];
+  const pool = contacts.length > 0
+    ? contacts.map((c) => ({ id: c.id, name: c.name, phone: c.phoneNumber, role: c.roleTitle }))
+    : citizens.filter((p) => p.isAlly || p.trust >= 35).map((p) => ({
+        id: p.id,
+        name: p.name,
+        phone: p.phoneNumber ?? '72 301 914',
+        role: p.roleTitle,
+      }));
+  if (pool.length === 0) return state;
+  const caller = pool[Math.floor(rng() * pool.length)] ?? pool[0];
+  const amount = Math.round((2500 + rng() * Math.min(18000, Math.max(4000, state.bankBalance * 0.2))) / 500) * 500;
+  const dlg = pickDialogueForState(state, 'ally', 'npc_borrow_request', rng);
+
+  return {
+    ...state,
+    spokenDialogueHistory: dlg.spokenDialogueHistory,
+    activeModal: {
+      type: 'incoming_call',
+      call: {
+        loanId: `req_borrow_${caller.id}_${state.year}`,
+        contactId: caller.id,
+        callerKind: 'ally',
+        callerName: caller.name,
+        callerBadge: caller.role,
+        roleTitle: caller.role,
+        phoneNumber: caller.phone,
+        direction: 'incoming',
+        callSubject: 'npc_borrow_request',
+        borrowAmount: Math.max(1500, amount),
+        amountOwed: Math.max(1500, amount),
+        dueYear: state.year + 1,
+        lineText: `${dlg.text} (Asking for ${formatMoney(Math.max(1500, amount))})`,
+        situation: 'npc_borrow_request',
+        phase: 'connected',
+      },
+    },
+  };
+}
+
+export function respondToNpcBorrowRequest(
+  state: GameState,
+  caller: { id: string; name: string; phone: string; role: string },
+  amount: number,
+  accept: boolean
+): { state: GameState; ok: boolean; message: string } {
+  const cleanAmt = Math.max(500, Math.round(amount));
+  if (!accept) {
+    return {
+      state: {
+        ...state,
+        ...updateSocialNpcTrust(state, caller.id, -4),
+        activeModal: { type: 'none' },
+        logs: [
+          makeLog(state.age, state.year, 'finance', `Declined Loan Request From ${caller.name}`, `Politely turned down request for ${formatMoney(cleanAmt)}.`),
+          ...state.logs,
+        ].slice(0, 80),
+      },
+      ok: true,
+      message: `Declined ${caller.name}'s loan request.`,
+    };
+  }
+
+  if (state.bankBalance < cleanAmt) {
+    return {
+      state: { ...state, activeModal: { type: 'none' } },
+      ok: false,
+      message: `Insufficient cash (${formatMoney(cleanAmt)} needed) to lend to ${caller.name}.`,
+    };
+  }
+
+  const after = logBankTransaction(
+    state,
+    cleanAmt,
+    'outflow',
+    'ally_loan',
+    `Lent ${formatMoney(cleanAmt)} to ${caller.name} (Due ${state.year + 1})`
+  );
+  const rec = {
+    id: `recv_${caller.id}_${state.year}_${Math.random().toString(36).slice(2, 6)}`,
+    borrowerId: caller.id,
+    borrowerName: caller.name,
+    borrowerPhone: caller.phone,
+    borrowerRole: caller.role,
+    principal: cleanAmt,
+    balance: cleanAmt,
+    lentYear: state.year,
+    dueYear: state.year + 1,
+    status: 'active' as const,
+    demandsSent: 0,
+  };
+
+  return {
+    state: {
+      ...after,
+      ...updateSocialNpcTrust(after, caller.id, 12),
+      npcLoanReceivables: [rec, ...(after.npcLoanReceivables ?? [])],
+      activeModal: { type: 'none' },
+      logs: [
+        makeLog(
+          state.age,
+          state.year,
+          'finance',
+          `Lent ${formatMoney(cleanAmt)} to ${caller.name}`,
+          `Personal receivable logged. Due back in ${rec.dueYear}. If they default, you can demand repayment or sue them in Court!`
+        ),
+        ...after.logs,
+      ].slice(0, 80),
+    },
+    ok: true,
+    message: `Lent ${formatMoney(cleanAmt)} to ${caller.name} (due ${rec.dueYear}).`,
+  };
+}
+
+export function processAnnualNpcReceivables(
+  state: GameState,
+  nextYear: number,
+  rng: Rng = Math.random
+): {
+  npcLoanReceivables: NonNullable<GameState['npcLoanReceivables']>;
+  repaidTotal: number;
+  extraLogs: LifeLogEntry[];
+} {
+  const existing = state.npcLoanReceivables ?? [];
+  let repaidTotal = 0;
+  const extraLogs: LifeLogEntry[] = [];
+
+  const next = existing.map((rec) => {
+    if (rec.status !== 'active' || nextYear < rec.dueYear) return rec;
+    if (rng() < 0.52) {
+      repaidTotal += rec.balance;
+      extraLogs.push(
+        makeLog(
+          state.age + 1,
+          nextYear,
+          'finance',
+          `${rec.borrowerName} Repaid Your Loan (+${formatMoney(rec.balance)})`,
+          `Honored personal loan from ${rec.lentYear} on time!`
+        )
+      );
+      return { ...rec, balance: 0, status: 'repaid' as const };
+    }
+    extraLogs.push(
+      makeLog(
+        state.age + 1,
+        nextYear,
+        'scandal',
+        `${rec.borrowerName} Defaulted on ${formatMoney(rec.balance)} Loan!`,
+        `Missed ${rec.dueYear} repayment deadline. Open Phone / People to Demand Payment or Sue Them in Court!`
+      )
+    );
+    return { ...rec, status: 'defaulted' as const };
+  });
+
+  return { npcLoanReceivables: next, repaidTotal, extraLogs };
+}
+
+export function demandNpcLoanPayment(
+  state: GameState,
+  receivableId: string,
+  rng: Rng = Math.random
+): { state: GameState; paid: boolean; message: string } {
+  const rec = (state.npcLoanReceivables ?? []).find((r) => r.id === receivableId);
+  if (!rec || rec.status === 'repaid' || rec.status === 'seized') {
+    return { state, paid: false, message: 'Loan already settled.' };
+  }
+
+  if (rng() < 0.42) {
+    const after = logBankTransaction(
+      state,
+      rec.balance,
+      'inflow',
+      'ally_loan',
+      `Recovered Loan from ${rec.borrowerName}: +${formatMoney(rec.balance)}`
+    );
+    return {
+      state: {
+        ...after,
+        npcLoanReceivables: (after.npcLoanReceivables ?? []).map((r) =>
+          r.id === receivableId ? { ...r, balance: 0, status: 'repaid' as const, demandsSent: r.demandsSent + 1 } : r
+        ),
+        activeModal: { type: 'none' },
+        logs: [
+          makeLog(state.age, state.year, 'finance', `${rec.borrowerName} Paid After Demand (+${formatMoney(rec.balance)})`, 'Your firm call convinced them to clear the balance immediately!'),
+          ...after.logs,
+        ].slice(0, 80),
+      },
+      paid: true,
+      message: `${rec.borrowerName} paid back ${formatMoney(rec.balance)}!`,
+    };
+  }
+
+  const dlg = pickDialogueForState(state, 'ally', 'npc_default_excuse', rng);
+  return {
+    state: {
+      ...state,
+      spokenDialogueHistory: dlg.spokenDialogueHistory,
+      npcLoanReceivables: (state.npcLoanReceivables ?? []).map((r) =>
+        r.id === receivableId ? { ...r, demandsSent: r.demandsSent + 1 } : r
+      ),
+      activeModal: {
+        type: 'incoming_call',
+        call: {
+          loanId: rec.id,
+          receivableId: rec.id,
+          contactId: rec.borrowerId,
+          callerKind: 'ally',
+          callerName: rec.borrowerName,
+          callerBadge: rec.borrowerRole,
+          roleTitle: 'Defaulted Debtor',
+          phoneNumber: rec.borrowerPhone,
+          direction: 'outgoing',
+          callSubject: 'npc_owed_demand',
+          amountOwed: rec.balance,
+          dueYear: rec.dueYear,
+          lineText: dlg.text,
+          situation: 'npc_default_excuse',
+          phase: 'connected',
+        },
+      },
+    },
+    paid: false,
+    message: `${rec.borrowerName} stalled with an excuse — sue them in Court to force repayment!`,
+  };
+}
+
+export function sueNpcDebtorInCourt(
+  state: GameState,
+  receivableId: string
+): GameState {
+  const rec = (state.npcLoanReceivables ?? []).find((r) => r.id === receivableId);
+  if (!rec || rec.status === 'repaid' || rec.status === 'seized') return state;
+
+  return {
+    ...state,
+    activeModal: {
+      type: 'court_summons',
+      summonsKind: 'npc_debtor_suit',
+      chargeTitle: `Civil Debt Suit vs ${rec.borrowerName}`,
+      complainantName: rec.borrowerName,
+      receivableId: rec.id,
+      loanId: `suit_recv_${rec.id}`,
+      loanLabel: `Unpaid Personal Loan (${rec.borrowerName})`,
+      amountDue: rec.balance,
+      legalFees: 800,
+      extensionDeadlineYear: state.year,
+      seizureRiskText: `Magistrate Court heard your claim against ${rec.borrowerName} for ${formatMoney(rec.balance)}. Order Deputy Sheriff seizure/repayment or accept a settlement.`,
+    },
+  };
+}
+
+export function resolveNpcDebtorCourtChoice(
+  state: GameState,
+  choice: 'enforce_seizure' | 'accept_settlement'
+): GameState {
+  if (state.activeModal.type !== 'court_summons' || state.activeModal.summonsKind !== 'npc_debtor_suit') {
+    return { ...state, activeModal: { type: 'none' } };
+  }
+  const modal = state.activeModal;
+  const recId = modal.receivableId ?? '';
+  const recovered = choice === 'enforce_seizure' ? modal.amountDue : Math.round(modal.amountDue * 0.72);
+  const fee = choice === 'enforce_seizure' ? Math.min(state.bankBalance, modal.legalFees) : 0;
+
+  let cur = state;
+  if (fee > 0) {
+    cur = logBankTransaction(cur, fee, 'outflow', 'tax', `Court Filing Fee (Civil Suit vs ${modal.complainantName ?? 'Debtor'})`);
+  }
+  cur = logBankTransaction(
+    cur,
+    recovered,
+    'inflow',
+    'ally_loan',
+    `Court Judgment Recovery (${modal.complainantName ?? 'Debtor'}): +${formatMoney(recovered)}`
+  );
+
+  return {
+    ...cur,
+    activeModal: { type: 'none' },
+    npcLoanReceivables: (cur.npcLoanReceivables ?? []).map((r) =>
+      r.id === recId ? { ...r, balance: 0, status: choice === 'enforce_seizure' ? 'seized' : 'repaid' } : r
+    ),
+    logs: [
+      makeLog(
+        state.age,
+        state.year,
+        'victory',
+        `Won Civil Lawsuit vs ${modal.complainantName ?? 'Debtor'} (+${formatMoney(recovered)})`,
+        choice === 'enforce_seizure'
+          ? 'Judge ordered Deputy Sheriff seizure of debtor assets to repay you in full!'
+          : 'Debtor paid immediate court-approved settlement.'
+      ),
+      ...cur.logs,
+    ].slice(0, 80),
+  };
 }

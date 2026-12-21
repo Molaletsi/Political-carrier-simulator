@@ -24,14 +24,24 @@ import {
   Wallet,
 } from 'lucide-react';
 import {
+  assaultPerson,
   boostFacebookPost,
   computeAllyBorrowOffer,
+  demandNpcLoanPayment,
   getActiveLoans,
+  getNpcGrudge,
+  hasDefaultHistoryWithLender,
   initiateOutgoingCall,
+  isPlayerSpouse,
+  isServingInForce,
   performPhoneCall,
+  policeAbusePower,
+  policeArrestCitizen,
+  policeStopAndSearch,
   postToFacebook,
   saveFacebookCommenterContact,
   sendWhatsAppMessage,
+  sueNpcDebtorInCourt,
   toggleBlockContact,
   toggleMuteAllGroups,
   toggleMuteContact,
@@ -336,6 +346,21 @@ export const PhoneTab: React.FC<PhoneTabProps> = ({
                               Blocked
                             </span>
                           )}
+                          {isPlayerSpouse(state, contact) && (
+                            <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase text-[#15803D]">
+                              Spouse
+                            </span>
+                          )}
+                          {getNpcGrudge(state, contact) && (
+                            <span className="rounded bg-rose-700 px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase text-white">
+                              Grudge
+                            </span>
+                          )}
+                          {hasDefaultHistoryWithLender(state, contact.id, contact.name) && (
+                            <span className="rounded bg-amber-600 px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase text-white">
+                              Defaulted
+                            </span>
+                          )}
                         </div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] font-semibold text-slate-500">
                           <span className="font-mono-tabular font-bold text-[#15803D]">
@@ -377,23 +402,40 @@ export const PhoneTab: React.FC<PhoneTabProps> = ({
                         Call
                       </button>
 
-                      <button
-                        type="button"
-                        data-testid={`dial-borrow-${contact.id}`}
-                        disabled={isLocked || Boolean(contact.blocked) || !borrowOffer.eligible}
-                        onClick={() => {
-                          const amt = borrowOffer.suggestedAmounts[0] ?? 1000;
-                          const res = performPhoneCall(state, contact.id, 'borrow', amt);
-                          setFeedback({ tone: res.ok ? 'emerald' : 'amber', text: res.message });
-                          if (res.ok) onUpdateState(res.state);
-                        }}
-                        className="btn-civic inline-flex min-h-[36px] items-center justify-center gap-1 rounded-xl border border-[#1E293B]/30 bg-[#FACC15] px-2 py-1 text-[10px] font-extrabold text-[#1E293B] hover:brightness-105 disabled:opacity-40"
-                      >
-                        <Wallet className="h-3 w-3" />
-                        {borrowOffer.eligible
-                          ? `Borrow ${formatPula(borrowOffer.suggestedAmounts[0] ?? 1000)}`
-                          : 'Borrow (Need 25+ Trust)'}
-                      </button>
+                      {isPlayerSpouse(state, contact) ? (
+                        <span
+                          data-testid={`dial-spouse-loan-disabled-${contact.id}`}
+                          className="inline-flex min-h-[36px] items-center justify-center rounded-xl border border-slate-200 bg-slate-100 px-2 py-1 text-center text-[9.5px] font-bold text-slate-500"
+                        >
+                          Spouse — Loans Unavailable
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          data-testid={`dial-borrow-${contact.id}`}
+                          disabled={
+                            isLocked ||
+                            Boolean(contact.blocked) ||
+                            (!borrowOffer.eligible && !borrowOffer.grudgeBlocked && !borrowOffer.defaultRefused)
+                          }
+                          onClick={() => {
+                            const amt = borrowOffer.suggestedAmounts[0] ?? 1000;
+                            const res = performPhoneCall(state, contact.id, 'borrow', amt);
+                            setFeedback({ tone: res.ok ? 'emerald' : 'rose', text: res.message });
+                            onUpdateState(res.state);
+                          }}
+                          className="btn-civic inline-flex min-h-[36px] items-center justify-center gap-1 rounded-xl border border-[#1E293B]/30 bg-[#FACC15] px-2 py-1 text-[10px] font-extrabold text-[#1E293B] hover:brightness-105 disabled:opacity-40"
+                        >
+                          <Wallet className="h-3 w-3" />
+                          {borrowOffer.grudgeBlocked
+                            ? 'Refused (Grudge)'
+                            : borrowOffer.defaultRefused
+                            ? 'Refused (Default)'
+                            : borrowOffer.eligible
+                            ? `Borrow ${formatPula(borrowOffer.suggestedAmounts[0] ?? 1000)}`
+                            : 'Borrow (Need 25+ Trust)'}
+                        </button>
+                      )}
 
                       <button
                         type="button"
@@ -467,11 +509,194 @@ export const PhoneTab: React.FC<PhoneTabProps> = ({
                         <Ban className="h-3 w-3" />
                         {contact.blocked ? 'Unblock' : 'Block'}
                       </button>
+
+                      {!isPlayerSpouse(state, contact) && (
+                        <button
+                          type="button"
+                          data-testid={`dial-assault-${contact.id}`}
+                          disabled={isLocked}
+                          onClick={() => {
+                            const res = assaultPerson(state, contact.id, contact.name);
+                            setFeedback({
+                              tone: res.reportedToPolice ? 'rose' : 'amber',
+                              text: res.message,
+                            });
+                            onUpdateState(res.state);
+                          }}
+                          className="btn-civic inline-flex min-h-[36px] items-center justify-center gap-1 rounded-xl border border-rose-300 bg-rose-50 px-2 py-1 text-[10px] font-extrabold text-rose-700 hover:bg-rose-100 disabled:opacity-40"
+                        >
+                          <ShieldAlert className="h-3 w-3" />
+                          Confront / Assault
+                        </button>
+                      )}
                     </div>
+
+                    {isServingInForce(state, 'police') && (
+                      <div
+                        data-testid={`phone-police-powers-${contact.id}`}
+                        className="grid grid-cols-2 gap-1.5 rounded-xl border border-blue-800/30 bg-blue-50/70 p-2 sm:grid-cols-4"
+                      >
+                        <button
+                          type="button"
+                          data-testid={`phone-police-search-${contact.id}`}
+                          disabled={isLocked || contact.searchedYear === state.year}
+                          onClick={() => {
+                            const res = policeStopAndSearch(state, {
+                              id: contact.id,
+                              name: contact.name,
+                              roleTitle: contact.roleTitle,
+                              town: contact.town,
+                              isPolitician: contact.roleType === 'politician',
+                              phoneNumber: contact.phoneNumber,
+                            });
+                            setFeedback({
+                              tone: res.foundContraband ? 'emerald' : res.ok ? 'amber' : 'rose',
+                              text: res.message,
+                            });
+                            if (res.ok) onUpdateState(res.state);
+                          }}
+                          className="btn-civic rounded-lg border border-blue-700 bg-[#1E3A8A] px-1.5 py-1 text-[9.5px] font-extrabold text-white disabled:opacity-40"
+                        >
+                          Stop &amp; Search
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`phone-police-arrest-${contact.id}`}
+                          disabled={isLocked || contact.arrestedYear === state.year}
+                          onClick={() => {
+                            const res = policeArrestCitizen(state, {
+                              id: contact.id,
+                              name: contact.name,
+                              roleTitle: contact.roleTitle,
+                              town: contact.town,
+                              isPolitician: contact.roleType === 'politician',
+                              phoneNumber: contact.phoneNumber,
+                            });
+                            setFeedback({
+                              tone: res.validArrest ? 'emerald' : 'rose',
+                              text: res.message,
+                            });
+                            if (res.ok) onUpdateState(res.state);
+                          }}
+                          className="btn-civic rounded-lg border border-[#1E293B] bg-[#FACC15] px-1.5 py-1 text-[9.5px] font-extrabold text-[#1E293B] disabled:opacity-40"
+                        >
+                          Arrest Citizen
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`phone-police-bribe-${contact.id}`}
+                          disabled={isLocked}
+                          onClick={() => {
+                            const res = policeAbusePower(state, 'take_bribe', {
+                              id: contact.id,
+                              name: contact.name,
+                              roleTitle: contact.roleTitle,
+                              town: contact.town,
+                            });
+                            setFeedback({
+                              tone: res.caughtByIA ? 'rose' : 'amber',
+                              text: res.message,
+                            });
+                            if (res.ok) onUpdateState(res.state);
+                          }}
+                          className="btn-civic rounded-lg border border-amber-400 bg-amber-50 px-1.5 py-1 text-[9.5px] font-extrabold text-amber-900 disabled:opacity-40"
+                        >
+                          Take Bribe
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`phone-police-frame-${contact.id}`}
+                          disabled={isLocked}
+                          onClick={() => {
+                            const res = policeAbusePower(state, 'plant_evidence', {
+                              id: contact.id,
+                              name: contact.name,
+                              roleTitle: contact.roleTitle,
+                              town: contact.town,
+                            });
+                            setFeedback({
+                              tone: res.caughtByIA ? 'rose' : 'amber',
+                              text: res.message,
+                            });
+                            if (res.ok) onUpdateState(res.state);
+                          }}
+                          className="btn-civic rounded-lg border border-rose-300 bg-rose-50 px-1.5 py-1 text-[9.5px] font-extrabold text-rose-700 disabled:opacity-40"
+                        >
+                          Plant Evidence
+                        </button>
+                      </div>
+                    )}
                   </article>
                 );
               })}
             </div>
+          )}
+
+          {/* TWO-WAY LENDING: MONEY OWED TO YOU BY CONTACTS */}
+          {(state.npcLoanReceivables ?? []).filter((r) => r.status !== 'repaid' && r.status !== 'seized').length > 0 && (
+            <section
+              data-testid="phone-npc-receivables"
+              className="rounded-2xl border-2 border-[#EAB308] bg-amber-50/70 p-3 space-y-2"
+            >
+              <div className="flex items-center justify-between text-[11px] font-extrabold text-[#1E293B]">
+                <span className="inline-flex items-center gap-1.5">
+                  <ShieldAlert className="h-3.5 w-3.5 text-amber-700" />
+                  <span>Money Owed to You</span>
+                </span>
+                <span className="font-mono-tabular text-[10px] text-amber-800">
+                  {(state.npcLoanReceivables ?? []).filter((r) => r.status !== 'repaid' && r.status !== 'seized').length} Active
+                </span>
+              </div>
+              <div className="space-y-1.5">
+                {(state.npcLoanReceivables ?? [])
+                  .filter((r) => r.status !== 'repaid' && r.status !== 'seized')
+                  .map((rec) => (
+                    <div
+                      key={rec.id}
+                      className="rounded-xl border border-amber-200 bg-white p-2 space-y-1.5"
+                    >
+                      <div className="flex items-start justify-between gap-2 text-[10px]">
+                        <div>
+                          <div className="font-extrabold text-[#1E293B]">{rec.borrowerName}</div>
+                          <div className="text-slate-500">
+                            {rec.borrowerRole} · Due {rec.dueYear} ·{' '}
+                            <strong className={rec.status === 'defaulted' ? 'text-rose-700' : 'text-[#15803D]'}>
+                              {rec.status.toUpperCase()}
+                            </strong>
+                          </div>
+                        </div>
+                        <span className="font-mono-tabular font-extrabold text-[#15803D]">
+                          {formatPula(rec.balance)}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isLocked}
+                          data-testid={`demand-npc-btn-${rec.id}`}
+                          onClick={() => {
+                            const res = demandNpcLoanPayment(state, rec.id);
+                            setFeedback({ tone: res.paid ? 'emerald' : 'amber', text: res.message });
+                            onUpdateState(res.state);
+                          }}
+                          className="btn-civic rounded-lg border border-[#15803D] bg-emerald-50 px-2 py-1 text-[9.5px] font-extrabold text-[#15803D] disabled:opacity-40"
+                        >
+                          Demand Payment
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isLocked}
+                          data-testid={`sue-npc-btn-${rec.id}`}
+                          onClick={() => onUpdateState(sueNpcDebtorInCourt(state, rec.id))}
+                          className="btn-civic rounded-lg border border-rose-600 bg-rose-600 px-2 py-1 text-[9.5px] font-extrabold text-white disabled:opacity-40"
+                        >
+                          Sue in Court
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+              </div>
+            </section>
           )}
         </div>
       )}
@@ -686,20 +911,37 @@ export const PhoneTab: React.FC<PhoneTabProps> = ({
                         Send Greeting
                       </button>
 
-                      <button
-                        type="button"
-                        data-testid={`wa-chip-loan-${activeContact.id}`}
-                        disabled={isLocked || Boolean(activeContact.blocked) || !borrowOffer.eligible}
-                        onClick={() => {
-                          const amt = borrowOffer.suggestedAmounts[0] ?? 1000;
-                          const res = sendWhatsAppMessage(state, activeContact.id, 'ask_loan', amt);
-                          setFeedback({ tone: res.ok ? 'emerald' : 'amber', text: res.message });
-                          onUpdateState(res.state);
-                        }}
-                        className="btn-civic rounded-xl border border-[#1E293B]/30 bg-[#FACC15] px-2 py-1.5 text-[10px] font-extrabold text-[#1E293B] hover:brightness-105 disabled:opacity-40"
-                      >
-                        Ask for Loan ({borrowOffer.eligible ? formatPula(borrowOffer.suggestedAmounts[0] ?? 1000) : 'Need 25+ Trust'})
-                      </button>
+                      {isPlayerSpouse(state, activeContact) ? (
+                        <span
+                          data-testid={`wa-spouse-loan-disabled-${activeContact.id}`}
+                          className="inline-flex items-center justify-center rounded-xl border border-slate-200 bg-slate-100 px-2 py-1.5 text-center text-[9.5px] font-bold text-slate-500"
+                        >
+                          Spouse — Loans Unavailable
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          data-testid={`wa-chip-loan-${activeContact.id}`}
+                          disabled={
+                            isLocked ||
+                            Boolean(activeContact.blocked) ||
+                            (!borrowOffer.eligible && !borrowOffer.grudgeBlocked && !borrowOffer.defaultRefused)
+                          }
+                          onClick={() => {
+                            const amt = borrowOffer.suggestedAmounts[0] ?? 1000;
+                            const res = sendWhatsAppMessage(state, activeContact.id, 'ask_loan', amt);
+                            setFeedback({ tone: res.ok ? 'emerald' : 'rose', text: res.message });
+                            onUpdateState(res.state);
+                          }}
+                          className="btn-civic rounded-xl border border-[#1E293B]/30 bg-[#FACC15] px-2 py-1.5 text-[10px] font-extrabold text-[#1E293B] hover:brightness-105 disabled:opacity-40"
+                        >
+                          {borrowOffer.grudgeBlocked
+                            ? 'Loan Refused (Grudge)'
+                            : borrowOffer.defaultRefused
+                            ? 'Loan Refused (Default)'
+                            : `Ask for Loan (${borrowOffer.eligible ? formatPula(borrowOffer.suggestedAmounts[0] ?? 1000) : 'Need 25+ Trust'})`}
+                        </button>
+                      )}
 
                       <button
                         type="button"
@@ -970,6 +1212,27 @@ export const PhoneTab: React.FC<PhoneTabProps> = ({
                       </div>
                       <span className="text-[9.5px] text-slate-400">{post.timestamp}</span>
                     </div>
+                    {post.category === 'leak' && post.authorName !== state.playerName && (
+                      <button
+                        type="button"
+                        data-testid={`fb-track-confront-${post.id}`}
+                        disabled={isLocked}
+                        onClick={() => {
+                          const saved = findSavedByNameOrId(post.authorId, post.authorName);
+                          const targetId = saved?.id ?? post.authorId ?? `troll_${post.id}`;
+                          const res = assaultPerson(state, targetId, post.authorName);
+                          setFeedback({
+                            tone: res.reportedToPolice ? 'rose' : 'amber',
+                            text: res.message,
+                          });
+                          onUpdateState(res.state);
+                        }}
+                        className="btn-civic inline-flex items-center gap-1 rounded-lg border border-rose-400 bg-rose-50 px-2 py-1 text-[9.5px] font-black text-rose-700 hover:bg-rose-100 disabled:opacity-40"
+                      >
+                        <ShieldAlert className="h-3 w-3" />
+                        Track &amp; Confront
+                      </button>
+                    )}
                     {post.category !== 'leak' && !post.boosted && (
                       <button
                         type="button"
@@ -994,6 +1257,59 @@ export const PhoneTab: React.FC<PhoneTabProps> = ({
                   <p className="text-[11px] font-medium text-[#1E293B] leading-snug">
                     {post.text}
                   </p>
+
+                  {isServingInForce(state, 'police') && post.authorName !== state.playerName && (
+                    <div
+                      data-testid={`fb-police-powers-${post.id}`}
+                      className="flex flex-wrap items-center gap-1.5 rounded-xl border border-blue-800/30 bg-blue-50/70 px-2 py-1.5"
+                    >
+                      <span className="text-[9px] font-black uppercase text-[#1E3A8A]">
+                        Police Action:
+                      </span>
+                      <button
+                        type="button"
+                        data-testid={`fb-police-search-${post.id}`}
+                        disabled={isLocked}
+                        onClick={() => {
+                          const saved = findSavedByNameOrId(post.authorId, post.authorName);
+                          const res = policeStopAndSearch(state, {
+                            id: saved?.id ?? post.authorId ?? `fb_${post.id}`,
+                            name: post.authorName,
+                            phoneNumber: post.authorPhoneNumber,
+                          });
+                          setFeedback({
+                            tone: res.foundContraband ? 'emerald' : res.ok ? 'amber' : 'rose',
+                            text: res.message,
+                          });
+                          if (res.ok) onUpdateState(res.state);
+                        }}
+                        className="btn-civic rounded-lg border border-blue-700 bg-[#1E3A8A] px-2 py-0.5 text-[9px] font-extrabold text-white disabled:opacity-40"
+                      >
+                        Stop &amp; Search
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`fb-police-arrest-${post.id}`}
+                        disabled={isLocked}
+                        onClick={() => {
+                          const saved = findSavedByNameOrId(post.authorId, post.authorName);
+                          const res = policeArrestCitizen(state, {
+                            id: saved?.id ?? post.authorId ?? `fb_${post.id}`,
+                            name: post.authorName,
+                            phoneNumber: post.authorPhoneNumber,
+                          });
+                          setFeedback({
+                            tone: res.validArrest ? 'emerald' : 'rose',
+                            text: res.message,
+                          });
+                          if (res.ok) onUpdateState(res.state);
+                        }}
+                        className="btn-civic rounded-lg border border-[#1E293B] bg-[#FACC15] px-2 py-0.5 text-[9px] font-extrabold text-[#1E293B] disabled:opacity-40"
+                      >
+                        Arrest Suspect
+                      </button>
+                    </div>
+                  )}
 
                   <div className="flex items-center gap-3 border-y border-slate-100 py-1 text-[9.5px] font-bold text-slate-500">
                     <span className="inline-flex items-center gap-1 text-[#15803D]">

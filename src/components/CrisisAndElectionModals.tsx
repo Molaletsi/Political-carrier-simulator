@@ -1,13 +1,22 @@
 import React from 'react';
 import {
+  LAWYER_TIERS,
   PARTY_BADGE_COLORS,
   finalizeGeneralElectionTally,
   formatMoney,
+  getLawyerSpec,
   getPartyColorHex,
+  getPartyName,
   getPartyShort,
+  hireLawyerForCourtCase,
+  resolveAssaultCourtChoice,
+  resolveClientScamCourtChoice,
+  resolveCourtPerjuryChoice,
   resolveCourtSummonsChoice,
   resolveCyberHarassmentCourtChoice,
   resolveGeneralElectionBallotChoice,
+  resolveManagerEmbezzlementCourtChoice,
+  resolveNpcDebtorCourtChoice,
   resolvePoliticalScandal,
   resolveProtestCrisis,
   stepRevealElectionTally,
@@ -184,17 +193,26 @@ export const CrisisAndElectionModals: React.FC<CrisisAndElectionModalsProps> = (
 
   if (modal.type === 'court_summons') {
     const isCyberHarassment = modal.summonsKind === 'cyber_harassment';
-    const settleApologyFine = Math.round(modal.amountDue * 0.7);
-    const fullCyberFine = modal.amountDue + modal.legalFees;
+    const isAssault = modal.summonsKind === 'assault';
+    const isClientScam = modal.summonsKind === 'client_scam';
+    const isManagerEmbezzlement = modal.summonsKind === 'manager_embezzlement';
+    const isNpcDebtorSuit = modal.summonsKind === 'npc_debtor_suit';
+    const isCustomCivilSuit = isClientScam || isManagerEmbezzlement || isNpcDebtorSuit || isAssault;
+    const activeLawyer = getLawyerSpec(modal.lawyerTier ?? state.activeLawyerTier);
+    const fineDiscount = activeLawyer ? 1 - activeLawyer.fineDiscountPct / 100 : 1;
+    const settleApologyFine = Math.round(modal.amountDue * 0.7 * fineDiscount);
+    const fullCyberFine = Math.round((modal.amountDue + modal.legalFees) * fineDiscount);
+    const assaultFine = Math.round(Math.max(2000, modal.amountDue + modal.legalFees) * fineDiscount);
     const canPayFull = state.bankBalance >= modal.amountDue;
     const canPayApology = state.bankBalance >= settleApologyFine;
     const canPayCyberFull = state.bankBalance >= fullCyberFine;
+    const canPayAssault = state.bankBalance >= assaultFine;
 
     return (
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={isCyberHarassment ? 'Cyber-Harassment Court Summons' : 'High Court Summons'}
+        aria-label={isCyberHarassment ? 'Cyber-Harassment Court Summons' : modal.chargeTitle ?? 'High Court Summons'}
         data-testid="court-summons-modal"
         className="fixed inset-0 z-50 flex items-center justify-center bg-[#1E293B]/80 p-4 backdrop-blur-xs"
       >
@@ -204,11 +222,13 @@ export const CrisisAndElectionModals: React.FC<CrisisAndElectionModalsProps> = (
               <span className="text-[9.5px] font-extrabold tracking-widest text-[#FACC15] uppercase">
                 {isCyberHarassment
                   ? `Magistrate Court · Cyber Docket · ${state.year}`
+                  : isCustomCivilSuit
+                  ? `Civil Court Docket · ${state.year}`
                   : `High Court Docket · ${state.year}`}
               </span>
               <h2 className="font-display text-lg font-bold leading-tight">
-                {isCyberHarassment
-                  ? modal.chargeTitle ?? 'Cyber-Harassment & Defamation'
+                {isCyberHarassment || isCustomCivilSuit
+                  ? modal.chargeTitle ?? 'Court Hearing'
                   : 'Court Summons Issued'}
               </h2>
             </div>
@@ -253,7 +273,91 @@ export const CrisisAndElectionModals: React.FC<CrisisAndElectionModalsProps> = (
             <p className="text-[11px] leading-relaxed text-slate-700">
               {modal.seizureRiskText}
             </p>
-            {isCyberHarassment ? (
+            {/* Hire / Engage a Lawyer Panel */}
+            <div
+              data-testid="court-lawyer-panel"
+              className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-2.5 space-y-1.5"
+            >
+              <div className="flex items-center justify-between text-[10px] font-extrabold text-[#15803D]">
+                <span>Legal Representation</span>
+                {activeLawyer ? (
+                  <span className="rounded bg-[#15803D] px-1.5 py-0.5 text-[8.5px] text-white uppercase">
+                    {activeLawyer.label} Retained
+                  </span>
+                ) : (
+                  <span className="text-slate-500 font-semibold">Unrepresented</span>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(['junior', 'senior'] as const).map((tierId) => {
+                  const spec = LAWYER_TIERS[tierId];
+                  const isHired = activeLawyer?.id === tierId;
+                  const upgradeCredit = activeLawyer?.id === 'junior' && tierId === 'senior' ? LAWYER_TIERS.junior.fee : 0;
+                  const price = Math.max(0, spec.fee - upgradeCredit);
+                  const blocked = isHired || (activeLawyer?.id === 'senior' && tierId === 'junior') || state.bankBalance < price;
+                  return (
+                    <button
+                      key={tierId}
+                      type="button"
+                      data-testid={`hire-lawyer-${tierId}-btn`}
+                      disabled={blocked}
+                      onClick={() => {
+                        const res = hireLawyerForCourtCase(state, tierId);
+                        if (res.ok) onUpdateState(res.state);
+                      }}
+                      className={`btn-civic rounded-lg border px-2 py-1.5 text-left text-[9.5px] transition ${
+                        isHired
+                          ? 'border-[#15803D] bg-[#15803D] text-white'
+                          : 'border-emerald-300 bg-white text-[#1E293B] hover:bg-emerald-100 disabled:opacity-45'
+                      }`}
+                    >
+                      <div className="font-extrabold leading-tight">{tierId === 'junior' ? 'Junior Lawyer' : 'Senior Advocate'}</div>
+                      <div className={`font-mono-tabular font-bold ${isHired ? 'text-[#FACC15]' : 'text-[#15803D]'}`}>
+                        {isHired ? 'Active' : formatMoney(price)}
+                      </div>
+                      <div className={`text-[8px] leading-tight ${isHired ? 'text-emerald-100' : 'text-slate-500'}`}>
+                        {tierId === 'junior' ? '+22% odds · -25% fine' : '+52% odds · -50% fine'}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            {isAssault ? (
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  data-testid="assault-court-plead-btn"
+                  disabled={!canPayAssault}
+                  onClick={() =>
+                    onUpdateState(resolveAssaultCourtChoice(state, 'plead_guilty_pay'))
+                  }
+                  className="btn-civic w-full rounded-xl border border-[#15803D] bg-[#15803D] px-3 py-2 text-left text-white hover:brightness-105 disabled:opacity-45"
+                >
+                  <div className="text-xs font-extrabold">
+                    Plead Guilty &amp; Pay Fine ({formatMoney(assaultFine)})
+                  </div>
+                  <div className="text-[10px] text-emerald-100">
+                    {activeLawyer ? `${activeLawyer.label} discount applied.` : 'Resolves assault charge without extra prison time.'}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  data-testid="assault-court-contest-btn"
+                  onClick={() =>
+                    onUpdateState(resolveAssaultCourtChoice(state, 'contest_defend'))
+                  }
+                  className="btn-civic w-full rounded-xl border border-[#1E293B] bg-[#FACC15] px-3 py-2 text-left text-[#1E293B] hover:brightness-105"
+                >
+                  <div className="text-xs font-extrabold">
+                    Contest &amp; Defend Honestly
+                  </div>
+                  <div className="text-[10px] text-slate-800">
+                    Chance to dismiss ({activeLawyer ? `+${activeLawyer.winBoostPct}% lawyer boost` : 'better odds with a lawyer'}).
+                  </div>
+                </button>
+              </div>
+            ) : isCyberHarassment ? (
               <div className="space-y-1.5">
                 <button
                   type="button"
@@ -300,6 +404,104 @@ export const CrisisAndElectionModals: React.FC<CrisisAndElectionModalsProps> = (
                   <div className="text-xs font-extrabold">Contest / Ignore Court Order</div>
                   <div className="text-[10px] text-rose-700">
                     Records Cyber-Harassment Conviction (blocks Party HQ clean-record eligibility)!
+                  </div>
+                </button>
+              </div>
+            ) : isClientScam ? (
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  data-testid="client-scam-repay-btn"
+                  disabled={state.bankBalance < modal.amountDue + modal.legalFees}
+                  onClick={() =>
+                    onUpdateState(resolveClientScamCourtChoice(state, 'repay_and_fine'))
+                  }
+                  className="btn-civic w-full rounded-xl border border-[#15803D] bg-[#15803D] px-3 py-2 text-left text-white hover:brightness-105 disabled:opacity-45"
+                >
+                  <div className="text-xs font-extrabold">
+                    Repay Client + Fine ({formatMoney(modal.amountDue + modal.legalFees)})
+                  </div>
+                  <div className="text-[10px] text-emerald-100">
+                    Settles the fraud claim and keeps your record clean.
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  data-testid="client-scam-default-btn"
+                  onClick={() =>
+                    onUpdateState(resolveClientScamCourtChoice(state, 'contest_default'))
+                  }
+                  className="btn-civic w-full rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-left text-rose-800 hover:bg-rose-100"
+                >
+                  <div className="text-xs font-extrabold">Contest / Refuse to Pay</div>
+                  <div className="text-[10px] text-rose-700">
+                    Logs a Criminal Record offense &amp; damages integrity!
+                  </div>
+                </button>
+              </div>
+            ) : isManagerEmbezzlement ? (
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  data-testid="mgr-court-recover-btn"
+                  onClick={() =>
+                    onUpdateState(resolveManagerEmbezzlementCourtChoice(state, 'recover_and_jail'))
+                  }
+                  className="btn-civic w-full rounded-xl border border-[#15803D] bg-[#15803D] px-3 py-2 text-left text-white hover:brightness-105"
+                >
+                  <div className="text-xs font-extrabold">
+                    Demand Full Repayment &amp; Prosecution
+                  </div>
+                  <div className="text-[10px] text-emerald-100">
+                    Recovers missing funds via court order &amp; fires the manager.
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  data-testid="mgr-court-settle-btn"
+                  onClick={() =>
+                    onUpdateState(resolveManagerEmbezzlementCourtChoice(state, 'settle_partial'))
+                  }
+                  className="btn-civic w-full rounded-xl border border-[#1E293B] bg-[#FACC15] px-3 py-2 text-left text-[#1E293B] hover:brightness-105"
+                >
+                  <div className="text-xs font-extrabold">
+                    Accept Partial Settlement Out of Court
+                  </div>
+                  <div className="text-[10px] text-slate-800">
+                    Quickly recovers ~55% and resolves the statement dispute.
+                  </div>
+                </button>
+              </div>
+            ) : isNpcDebtorSuit ? (
+              <div className="space-y-1.5">
+                <button
+                  type="button"
+                  data-testid="npc-debtor-seize-btn"
+                  onClick={() =>
+                    onUpdateState(resolveNpcDebtorCourtChoice(state, 'enforce_seizure'))
+                  }
+                  className="btn-civic w-full rounded-xl border border-[#15803D] bg-[#15803D] px-3 py-2 text-left text-white hover:brightness-105"
+                >
+                  <div className="text-xs font-extrabold">
+                    Enforce Sheriff Seizure Against Debtor
+                  </div>
+                  <div className="text-[10px] text-emerald-100">
+                    Recover full debt via Deputy Sheriff enforcement.
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  data-testid="npc-debtor-settle-btn"
+                  onClick={() =>
+                    onUpdateState(resolveNpcDebtorCourtChoice(state, 'accept_settlement'))
+                  }
+                  className="btn-civic w-full rounded-xl border border-[#1E293B] bg-[#FACC15] px-3 py-2 text-left text-[#1E293B] hover:brightness-105"
+                >
+                  <div className="text-xs font-extrabold">
+                    Accept Reduced Settlement (~60%)
+                  </div>
+                  <div className="text-[10px] text-slate-800">
+                    Preserves some goodwill and closes the court case.
                   </div>
                 </button>
               </div>
@@ -350,6 +552,23 @@ export const CrisisAndElectionModals: React.FC<CrisisAndElectionModalsProps> = (
                 </button>
               </div>
             )}
+            {/* High-risk Perjury Option across all Court Summons hearings */}
+            <button
+              type="button"
+              data-testid="court-perjury-lie-btn"
+              onClick={() => {
+                const res = resolveCourtPerjuryChoice(state);
+                onUpdateState(res.state);
+              }}
+              className="btn-civic w-full rounded-xl border border-rose-500 bg-rose-950 px-3 py-2 text-left text-white hover:bg-rose-900"
+            >
+              <div className="text-xs font-extrabold text-[#FACC15]">
+                Lie / Deny Everything (Perjury Risk)
+              </div>
+              <div className="text-[9.5px] text-rose-100">
+                Gambling under oath: get away &amp; slash charges, OR get caught for Perjury, heavier fines &amp; longer prison time!
+              </div>
+            </button>
           </div>
         </div>
       </div>
@@ -887,6 +1106,24 @@ export const CrisisAndElectionModals: React.FC<CrisisAndElectionModalsProps> = (
 
           {tally.finalized ? (
             <div className="space-y-2.5">
+              {tally.playerBecamePresident && (
+                <div
+                  data-testid="majority-victory-president-banner"
+                  className="rounded-xl border-2 border-[#FACC15] bg-gradient-to-r from-[#15803D] to-[#166534] p-3 text-white shadow-md space-y-1"
+                >
+                  <div className="flex items-center gap-1.5 text-[10px] font-extrabold tracking-widest text-[#FACC15] uppercase">
+                    <Crown className="h-4 w-4 shrink-0" />
+                    <span>{tally.hungParliament ? 'Plurality Victory' : 'Majority Victory'}</span>
+                  </div>
+                  <p className="text-[11.5px] font-extrabold leading-snug">
+                    {tally.hungParliament ? 'PLURALITY VICTORY' : 'MAJORITY VICTORY'} — As leader of{' '}
+                    {getPartyName(tally.rulingPartyId, state.customParty)} (
+                    {tally.finalSeats[tally.rulingPartyId]}/{tally.totalSeats} seats), you have
+                    been elected President of Botswana!
+                  </p>
+                </div>
+              )}
+
               <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-2.5 text-[11px] space-y-1">
                 <div className="font-extrabold text-[#15803D] flex items-center gap-1.5">
                   <Crown className="h-3.5 w-3.5" />
@@ -897,6 +1134,11 @@ export const CrisisAndElectionModals: React.FC<CrisisAndElectionModalsProps> = (
                 </div>
                 <div className="text-slate-700">
                   President: <strong>{tally.presidentName}</strong>
+                  {tally.playerBecamePresident && (
+                    <span className="ml-1 rounded bg-[#FACC15] px-1 py-0 text-[9px] font-extrabold text-[#1E293B]">
+                      You
+                    </span>
+                  )}
                 </div>
                 {tally.vicePresidentName && (
                   <div className="text-slate-700">

@@ -97,7 +97,16 @@ import {
   processAnnualLoansAndEnforcement,
   takeUnderwrittenLoan,
 } from './loanUnderwriting';
-import { processAnnualAllyLoans } from './allyLoans';
+import {
+  createNpcBorrowRequestCall,
+  processAnnualAllyLoans,
+  processAnnualNpcReceivables,
+} from './allyLoans';
+import {
+  advanceTradeCourseYear,
+  generateTradeHustleGigs,
+} from './tradesAndHustles';
+import { processAnnualBusinessOperations } from './businessOperations';
 import {
   advanceStudyYear,
   canManagePartyAndCabinet,
@@ -115,6 +124,7 @@ import {
   generateMemberTreasuryRequests,
   getPrimaryWindowStatus,
   isDefendingIncumbentSeat,
+  isPlayerLeaderOfParty,
   launchSeatPrimary,
   resolvePlayerOfficeTitle,
   runAnnualIncumbentPrimaryChallengeTick,
@@ -163,6 +173,7 @@ import {
   getOwnedHousingIds,
   syncOfficialResidence,
 } from './housingSystems';
+import { processAnnualForceTurn } from './forceCareers';
 import type {
   ActiveDilemma,
   BillEffectId,
@@ -723,6 +734,18 @@ export function createInitialGameState(params: {
     mutedWhatsAppGroups: false,
     activeAffairs: [],
     harassmentReportedCount: 0,
+    earnedTrades: [],
+    activeTradeCourse: null,
+    hustleGigs: [],
+    hustleGigsDoneThisHalf: 0,
+    hustleRepeatClients: 0,
+    stress: 10,
+    businessOperations: {},
+    npcLoanReceivables: [],
+    lenderDefaultHistory: {},
+    betrayedSpouseGrudges: {},
+    activeLawyerTier: 'none',
+    forceCareer: null,
   };
   const seededCampaign = ensureWardCampaignState(
     { ...state, activeCampaignTier: 'vdc' },
@@ -3464,6 +3487,7 @@ export function resolveNoConfidenceMotion(
         ministry: null,
         isPartyLeader: false,
         playerPartyRole: null,
+        partyStructures: clearPlayerFromPartySlots(state, rng),
         activeModal: { type: 'none' },
         stats: {
           ...state.stats,
@@ -3551,6 +3575,7 @@ export function resolveNoConfidenceMotion(
       ministry: null,
       isPartyLeader: false,
       playerPartyRole: null,
+      partyStructures: clearPlayerFromPartySlots(state, rng),
       activeModal: { type: 'none' },
       stats: {
         ...state.stats,
@@ -4691,6 +4716,7 @@ export function resolveCrackdown(
       playerPartyId: state.stateMetrics.rulingPartyId,
       isPartyLeader: false,
       playerPartyRole: null,
+      partyStructures: clearPlayerFromPartySlots(state, rng),
       office: Math.max(state.office, 4) as OfficeId,
       highestOffice: Math.max(state.highestOffice, 4) as OfficeId,
       ministry: state.ministry ?? 'mines',
@@ -4986,6 +5012,7 @@ export function resolveCoup(
       ministry: null,
       isPartyLeader: false,
       playerPartyRole: null,
+      partyStructures: clearPlayerFromPartySlots(state, rng),
       bankBalance: keptFunds,
       activeModal: { type: 'none' },
       stats: { ...state.stats, approval: clamp(state.stats.approval - 25) },
@@ -5267,6 +5294,27 @@ export function resolveDilemma(
   };
 }
 
+function clearPlayerFromPartySlots(
+  state: GameState,
+  rng: Rng
+): GameState['partyStructures'] {
+  const nextPartyStructures = { ...state.partyStructures };
+  if (state.playerPartyId !== 'IND' && nextPartyStructures[state.playerPartyId]) {
+    nextPartyStructures[state.playerPartyId] = nextPartyStructures[
+      state.playerPartyId
+    ].map((slot) =>
+      slot.isPlayer
+        ? {
+            ...slot,
+            isPlayer: false,
+            holderName: `${pickRandom(FIRST_NAMES, rng)} ${pickRandom(LAST_NAMES, rng)}`,
+          }
+        : slot
+    );
+  }
+  return nextPartyStructures;
+}
+
 export function stepDownAndRetire(
   state: GameState,
   rng: Rng = Math.random
@@ -5282,6 +5330,7 @@ export function stepDownAndRetire(
     ministry: null,
     isPartyLeader: false,
     playerPartyRole: null,
+    partyStructures: clearPlayerFromPartySlots(state, rng),
     militaryEscortActive: false,
     logs: [
       makeLog(
@@ -5502,6 +5551,15 @@ export function continueAsHeir(
     mutedWhatsAppGroups: false,
     activeAffairs: [],
     harassmentReportedCount: 0,
+    earnedTrades: [],
+    activeTradeCourse: null,
+    hustleGigs: [],
+    hustleGigsDoneThisHalf: 0,
+    hustleRepeatClients: 0,
+    stress: 10,
+    businessOperations: {},
+    npcLoanReceivables: [],
+    forceCareer: null,
     rebel: {
       active: false,
       strength: 0,
@@ -5730,6 +5788,11 @@ export function ageUpYear(
   // Workplace progression, sector experience, contacts, economy retrenchments, and burnout
   const workplaceTurn = processAnnualWorkplaceTurn(state, nextAge, nextYear, rng);
 
+  // Technical College progression, Business Manager/Statement operations, and two-way NPC loans
+  const tradeTurn = advanceTradeCourseYear(state, nextAge, nextYear);
+  const bizOpsTurn = processAnnualBusinessOperations(state, nextAge, nextYear, rng);
+  const npcRecvTurn = processAnnualNpcReceivables(state, nextYear, rng);
+
   const activePol = isActiveInPolitics(state);
   const partyDues = activePol ? getAnnualPartyDues(state) : 0;
 
@@ -5776,6 +5839,16 @@ export function ageUpYear(
       }
       curState = logBankTransaction(curState, deficit, 'outflow', 'business', 'Business Empire Net Deficit');
     }
+  }
+  if (bizOpsTurn.extraCashDelta < 0) {
+    const stolen = Math.abs(bizOpsTurn.extraCashDelta);
+    if (curState.bankBalance < stolen) {
+      newOverdraftAdded += (stolen - curState.bankBalance);
+    }
+    curState = logBankTransaction(curState, stolen, 'outflow', 'business', `Manager Embezzlement Shortfall (-${formatMoney(stolen)})`);
+  }
+  if (npcRecvTurn.repaidTotal > 0) {
+    curState = logBankTransaction(curState, npcRecvTurn.repaidTotal, 'inflow', 'ally_loan', `Personal Loans Repaid by Contacts (+${formatMoney(npcRecvTurn.repaidTotal)})`);
   }
   if (workplaceTurn.cashDelta !== 0) {
     if (workplaceTurn.cashDelta > 0) {
@@ -5894,7 +5967,7 @@ export function ageUpYear(
   const nextStats = {
     ...state.stats,
     approval: clamp(state.stats.approval + mediaApproval + debtCheck.approvalDelta),
-    smarts: clamp(state.stats.smarts + studyTurn.smartsDelta + multiStudyTurn.smartsDelta),
+    smarts: clamp(state.stats.smarts + studyTurn.smartsDelta + multiStudyTurn.smartsDelta + tradeTurn.smartsDelta),
     integrity: clamp(
       state.stats.integrity + studyTurn.integrityDelta + multiStudyTurn.integrityDelta + debtCheck.integrityDelta
     ),
@@ -5907,6 +5980,9 @@ export function ageUpYear(
   const extraLogs: LifeLogEntry[] = [
     ...studyTurn.extraLogs,
     ...multiStudyTurn.extraLogs,
+    ...tradeTurn.extraLogs,
+    ...bizOpsTurn.extraLogs,
+    ...npcRecvTurn.extraLogs,
     ...rebelTurn.extraLogs,
     ...debtCheck.extraLogs,
     ...empireTurn.extraLogs,
@@ -6641,6 +6717,16 @@ export function ageUpYear(
     activeCourse: multiStudyTurn.activeCourse,
     earnedQualifications: multiStudyTurn.earnedQualifications,
     hasDoctorate: multiStudyTurn.hasDoctorate,
+    earnedTrades: tradeTurn.earnedTrades,
+    activeTradeCourse: tradeTurn.activeTradeCourse,
+    hustleGigs: generateTradeHustleGigs(
+      { ...state, earnedTrades: tradeTurn.earnedTrades, year: nextYear },
+      rng
+    ),
+    hustleGigsDoneThisHalf: 0,
+    stress: Math.max(0, (state.stress ?? 10) - 18),
+    businessOperations: bizOpsTurn.businessOperations,
+    npcLoanReceivables: npcRecvTurn.npcLoanReceivables,
     totalWorkExperienceYears:
       (state.totalWorkExperienceYears ?? 0) +
       (state.job && state.inPrisonYears === 0 ? 1 : 0),
@@ -6652,6 +6738,8 @@ export function ageUpYear(
     rentArrears: nextRentArrears,
     jobVacancies: generateJobVacancies(nextYear, rng, {
       ...state,
+      degree: multiStudyTurn.degree ?? studyTurn.degree,
+      earnedQualifications: multiStudyTurn.earnedQualifications,
       sectorExperienceYears: workplaceTurn.sectorExperienceYears,
       job: workplaceTurn.job,
     }),
@@ -6797,6 +6885,8 @@ export function ageUpYear(
         leagueSponsorship: soccerTurn.leagueSponsorship,
         spokenDialogueHistory: socialAge.spokenDialogueHistory,
         activeAffairs: socialAge.activeAffairs,
+        betrayedSpouseGrudges: socialAge.betrayedSpouseGrudges,
+        lenderDefaultHistory: debtCheck.lenderDefaultHistory ?? state.lenderDefaultHistory,
         facebookPosts: [
           ...socialAge.extraFacebookPosts,
           ...(state.facebookPosts ?? []),
@@ -6933,6 +7023,14 @@ export function ageUpYear(
     ].slice(0, 80),
   };
   nextState = syncOfficialResidence(state, nextState);
+  const forceTurn = processAnnualForceTurn(nextState, nextAge, nextYear, rng);
+  nextState = forceTurn.state;
+  if (forceTurn.extraLogs.length > 0) {
+    nextState = {
+      ...nextState,
+      logs: [...forceTurn.extraLogs, ...nextState.logs].slice(0, 80),
+    };
+  }
   if (soccerTurn.chronicleStory) {
     nextState = publishTitleStoryIfNotable(nextState, soccerTurn.chronicleStory);
   }
@@ -7273,7 +7371,19 @@ export function ageUpYear(
     }
   }
 
-  return syncOfficialResidence(state, syncPoliticalRolesAndTitles(nextState, rng));
+  let finalizedState = syncOfficialResidence(state, syncPoliticalRolesAndTitles(nextState, rng));
+  if (
+    finalizedState.activeModal.type === 'none' &&
+    finalizedState.inPrisonYears === 0 &&
+    finalizedState.bankBalance >= 2000 &&
+    rng() < 0.22
+  ) {
+    const borrowCall = createNpcBorrowRequestCall(finalizedState, rng);
+    if (borrowCall) {
+      finalizedState = borrowCall;
+    }
+  }
+  return finalizedState;
 }
 
 // --- LIVE PRESS CONFERENCE / AMBUSH INTERVIEW (10s TIMER) ---
@@ -8740,6 +8850,12 @@ export function advanceHalfYear(
           people: rotated.people,
         };
       })(),
+      hustleGigs: generateTradeHustleGigs(tickedRivalsState, rng),
+      hustleGigsDoneThisHalf: 0,
+      stress: Math.max(0, (state.stress ?? 10) - 10),
+      forceCareer: state.forceCareer
+        ? { ...state.forceCareer, operationsDoneThisHalf: [] }
+        : null,
       unreadChronicle: (state.unreadChronicle ?? 0) + 1,
       logs: [
         makeLog(state.age, state.year, activePol ? 'career' : 'news', headline, detail),
@@ -8779,7 +8895,12 @@ export function maybeTriggerElectionCycleReminders(
         ? 'Register your Independent ballot in Party HQ before Election Day and grow your followers and funds.'
         : 'You do not hold a party nomination yet. Win a primary inside Party HQ to appear on next year’s General Election ballot.';
 
-    if (contestedTier !== null) {
+    if (state.office === 6) {
+      const partyShort = getPartyShort(state.playerPartyId, state.customParty);
+      statusLabel = `Defending Presidency (${partyShort} Majority)`;
+      detailText =
+        `As sitting President of Botswana, defend ${partyShort}’s national parliamentary majority (${state.stateMetrics.rulingSeats}/${TOTAL_PARLIAMENT_SEATS} seats) next year to retain State House.`;
+    } else if (contestedTier !== null) {
       const targetOffice = contestedTierToOfficeId(contestedTier);
       const officeTitle = getOfficeTitle(targetOffice, state.route);
       areaName = computePopulationElectionThresholds(state, targetOffice).areaName;
@@ -8813,9 +8934,10 @@ export function maybeTriggerElectionCycleReminders(
     };
   }
 
-  // 2. Primary Election reminder (party members only; Independents bypass primaries)
+  // 2. Primary Election reminder (party members only; Independents and sitting President bypass seat primaries)
   if (
     state.playerPartyId !== 'IND' &&
+    state.office < 6 &&
     ((yearsUntil <= PRIMARY_CYCLE_YEARS && yearsUntil > 1) || challengeTriggered) &&
     state.lastPrimaryAlertYear !== nextGeneral
   ) {
@@ -8946,16 +9068,27 @@ export {
   resolveCourtSummonsChoice,
   takeTenderBackedLoan,
   takeUnderwrittenLoan,
+  triggerSheriffWarning,
 } from './loanUnderwriting';
 
 export {
   borrowFromAlly,
   computeAllyBorrowOffer,
+  createNpcBorrowRequestCall,
+  demandNpcLoanPayment,
   getAllyWealthTier,
+  getNpcGrudge,
+  hasDefaultHistoryWithLender,
+  isPlayerSpouse,
   processAnnualAllyLoans,
+  processAnnualNpcReceivables,
+  recordLenderDefault,
   repayAllyLoan,
   resolveIncomingCallChoice,
+  resolveNpcDebtorCourtChoice,
   resolvePhoneTextChoice,
+  respondToNpcBorrowRequest,
+  sueNpcDebtorInCourt,
 } from './allyLoans';
 
 export {
@@ -9040,6 +9173,7 @@ export {
   getPrimaryWindowStatus,
   isDefendingIncumbentSeat,
   isPlayerLeaderOfOpposition,
+  isPlayerLeaderOfParty,
   isPlayerPartyTreasurer,
   launchPartyRolePrimary,
   evaluateCongressRoleOdds,
@@ -9193,6 +9327,7 @@ export {
   PARTY_VENUES,
   WEDDING_TIERS,
   ageSocialPeopleYear,
+  breakUpSocialNpc,
   computePopularityScore,
   dateSocialNpc,
   evaluateSocialAttraction,
@@ -9268,6 +9403,7 @@ export {
 } from './chronicleSystem';
 
 export {
+  assaultPerson,
   boostFacebookPost,
   generateBotswanaPhone,
   initiateOutgoingCall,
@@ -9287,3 +9423,91 @@ export type {
   UnifiedCallActionId,
   WhatsAppQuickActionId,
 } from './smartphoneSystem';
+
+export {
+  TRADE_CATALOG,
+  advanceTradeCourseYear,
+  enrollInTradeCourse,
+  generateTradeHustleGigs,
+  hasTradeQualification,
+  resolveClientScamCourtChoice,
+  runTuckshopHustle,
+  workTradeHustleGig,
+} from './tradesAndHustles';
+
+export {
+  confrontBusinessManager,
+  fireBusinessManager,
+  getManagerCandidates,
+  getOrCreateBusinessOpRecord,
+  getPartyHQStatsSnapshot,
+  hireBusinessManager,
+  processAnnualBusinessOperations,
+  resolveManagerEmbezzlementCourtChoice,
+  sueManagerInCourt,
+} from './businessOperations';
+export type { PartyHQStatsSnapshot } from './businessOperations';
+
+export { getPlayerRankDialogueTier } from '../data/characterDialogues';
+export type { PlayerRankDialogueTier } from '../data/characterDialogues';
+
+export { recordBetrayedSpouseGrudge } from './peopleSystem';
+
+export {
+  LAWYER_TIERS,
+  getLawyerSpec,
+  hireLawyerForCourtCase,
+  resolveAssaultArrestCall,
+  resolveAssaultCourtChoice,
+  resolveCourtPerjuryChoice,
+} from './legalSystem';
+export type { LawyerTierSpec } from './legalSystem';
+
+export {
+  FORCE_BADGE_SPECS,
+  FORCE_SPECIALIST_COURSES,
+  MILITARY_COMMISSIONED_START_INDEX,
+  MILITARY_OPERATIONS,
+  MILITARY_RANKS,
+  POLICE_COMMISSIONED_START_INDEX,
+  POLICE_RANKS,
+  attemptForcePromotionReview,
+  buildForceJobState,
+  buildForceVacancies,
+  completeForceSpecialistCourse,
+  computeForceBoardScore,
+  enlistInForce,
+  getBadgePrestigeSummary,
+  getCoursePayBonus,
+  getCoursesForBranch,
+  getEnlistmentEntrySpec,
+  getForceBadgeSpec,
+  getForcePromotionProgress,
+  getForceRankSpec,
+  getRankPromotionRequirements,
+  getRanksForBranch,
+  getUniformInsigniaSpec,
+  hasBlockingCriminalRecord,
+  hasForceBadge,
+  hasUniversityDegree,
+  inspectTargetForPolice,
+  isServingInForce,
+  isTopForceCommander,
+  performMilitaryOperation,
+  policeAbusePower,
+  policeArrestCitizen,
+  policeStopAndSearch,
+  processAnnualForceTurn,
+  promoteForceCareerRank,
+  retireForceWithHonour,
+} from './forceCareers';
+export type {
+  ForceBadgeSpec,
+  ForcePromotionCheckItem,
+  ForcePromotionRequirements,
+  ForceRankSpec,
+  ForceSpecialistCourseSpec,
+  MilitaryOperationSpec,
+  PoliceTargetInput,
+  UniformInsigniaSpec,
+} from './forceCareers';

@@ -1,5 +1,6 @@
 import { pickDialogueForState } from '../data/characterDialogues';
 import { maybePublishPlayerStory } from './chronicleSystem';
+import { getBadgePrestigeSummary } from './forceCareers';
 import { getPrimaryOwnedHousingSpec } from './housingSystems';
 import type {
   ActiveAffairRecord,
@@ -941,12 +942,16 @@ export function evaluateSocialAttraction(
   reason: string;
 } {
   const status = getDisplayedWealthAndStatus(state);
+  const badgePrestige = getBadgePrestigeSummary(state);
+  const badgeBonus = Math.round(badgePrestige.prestigeBonus * 0.7);
   const gap = status.score - npc.wealthStandards;
   const affectionBoost = (npc.affection - 35) * 0.45;
   const highStandard = npc.wealthStandards >= 70;
 
   let meetsStandards = true;
-  let reason = 'Good match — your standing meets their expectations.';
+  let reason = badgePrestige.headlineLabel
+    ? `Good match — your ${badgePrestige.headlineLabel} prestige stands out.`
+    : 'Good match — your standing meets their expectations.';
   if (highStandard && !status.hasCar && state.bankBalance < 35000) {
     meetsStandards = false;
     reason = 'No car & tight cash — high-status circles will likely turn you down.';
@@ -958,7 +963,8 @@ export function evaluateSocialAttraction(
     reason = 'Lifestyle gap is steep — build cash, assets, or popularity first.';
   }
 
-  const rawChance = 46 + gap * 0.9 + affectionBoost + (meetsStandards ? 8 : -24);
+  const rawChance =
+    46 + gap * 0.9 + affectionBoost + badgeBonus + (meetsStandards ? 8 : -24);
   const chancePct = Math.round(clamp(rawChance, 6, 94));
   return { status, chancePct, meetsStandards, reason };
 }
@@ -1392,6 +1398,15 @@ export function dateSocialNpc(
   };
 
   if (caughtExposed) {
+    if (npc.spouseName) {
+      const grudgePatch = recordBetrayedSpouseGrudge(
+        nextState,
+        npc.spouseName,
+        'flirted',
+        npc.name
+      );
+      nextState = { ...nextState, ...grudgePatch };
+    }
     const leak = maybePublishPlayerStory(nextState, {
       section: 'scandal',
       kicker: 'DM Leak Scandal',
@@ -1402,6 +1417,15 @@ export function dateSocialNpc(
     });
     nextState = leak.state;
   } else if (accepted && (state.spouse && state.spouse.name !== npc.name || isTargetMarried) && action === 'ask_out') {
+    if (isTargetMarried && npc.spouseName) {
+      const grudgePatch = recordBetrayedSpouseGrudge(
+        nextState,
+        npc.spouseName,
+        'affair',
+        npc.name
+      );
+      nextState = { ...nextState, ...grudgePatch };
+    }
     const leak = maybePublishPlayerStory(nextState, {
       section: 'scandal',
       kicker: 'Exclusive Gossip',
@@ -1414,6 +1438,55 @@ export function dateSocialNpc(
   }
 
   return { state: nextState, ok: true, accepted, message: msg };
+}
+
+export function breakUpSocialNpc(
+  state: GameState,
+  npcId: string
+): { state: GameState; ok: boolean; message: string } {
+  const curCitizens = getCitizensPool(state);
+  const curPoliticians = getPoliticiansPool(state);
+  const npc = curCitizens.find((p) => p.id === npcId);
+  if (!npc || (npc.relationshipType !== 'dating' && npc.relationshipType !== 'partner')) {
+    return { state, ok: false, message: 'You are not currently dating this citizen.' };
+  }
+  const nextCitizens = curCitizens.map((p) => {
+    if (p.id !== npcId) return p;
+    const updated: SocialNpc = {
+      ...p,
+      relationshipType: 'acquaintance',
+      affection: clamp(p.affection - 28),
+      trust: clamp(p.trust - 14),
+    };
+    return { ...updated, isAlly: shouldPromoteToAlly(updated) };
+  });
+  const pools = syncPeoplePools(nextCitizens, curPoliticians);
+  const syncedContacts = (state.phoneContacts ?? []).map((c) =>
+    c.id === npcId
+      ? { ...c, relationshipType: 'acquaintance' as const, affection: clamp(c.affection - 28), trust: clamp(c.trust - 14) }
+      : c
+  );
+  return {
+    state: {
+      ...state,
+      citizens: pools.citizens,
+      politicians: pools.politicians,
+      people: pools.people,
+      phoneContacts: syncedContacts,
+      logs: [
+        mkLog(
+          state.age,
+          state.year,
+          'family',
+          `Broke Up With ${npc.name}`,
+          'Ended casual dating relationship peacefully and moved on.'
+        ),
+        ...state.logs,
+      ].slice(0, 80),
+    },
+    ok: true,
+    message: `Ended your relationship with ${npc.name}.`,
+  };
 }
 
 export function spendTimeWithSpouse(
@@ -1694,6 +1767,7 @@ export function ageSocialPeopleYear(
   extraFacebookPosts: FacebookPost[];
   extraPhoneCalls: PhoneCallLogEntry[];
   activeAffairs: ActiveAffairRecord[];
+  betrayedSpouseGrudges: GameState['betrayedSpouseGrudges'];
   spokenDialogueHistory: Record<string, string[]>;
   divorced: boolean;
 } {
@@ -1811,6 +1885,9 @@ export function ageSocialPeopleYear(
 
   // Active secret affairs with married targets: annual homewrecking & divorce exposure risk
   const nextAffairs: ActiveAffairRecord[] = [];
+  const nextGrudges: Record<string, NonNullable<SocialNpc['grudges']>> = {
+    ...(state.betrayedSpouseGrudges ?? {}),
+  };
   const nextYear = state.year + 1;
   for (const affair of state.activeAffairs ?? []) {
     if (affair.marriageWrecked) {
@@ -1837,9 +1914,44 @@ export function ageSocialPeopleYear(
               activeSecretAffair: false,
               trust: clamp(p.trust - 12),
             }
+          : p.name.trim().toLowerCase() === (affair.spouseName ?? '').trim().toLowerCase()
+          ? {
+              ...p,
+              trust: clamp(p.trust - 45),
+              affection: clamp(p.affection - 45),
+              grudges: {
+                betrayedByPlayer: true,
+                incidentType: 'affair' as const,
+                year: nextYear,
+                targetSpouseName: affair.partnerName,
+              },
+            }
+          : p
+      );
+      nextPoliticians = nextPoliticians.map((p) =>
+        p.name.trim().toLowerCase() === (affair.spouseName ?? '').trim().toLowerCase()
+          ? {
+              ...p,
+              trust: clamp(p.trust - 45),
+              affection: clamp(p.affection - 45),
+              grudges: {
+                betrayedByPlayer: true,
+                incidentType: 'affair' as const,
+                year: nextYear,
+                targetSpouseName: affair.partnerName,
+              },
+            }
           : p
       );
       nextAffairs.push({ ...affair, exposed: true, marriageWrecked: true });
+      if (affair.spouseName) {
+        nextGrudges[affair.spouseName.trim().toLowerCase()] = {
+          betrayedByPlayer: true,
+          incidentType: 'affair',
+          year: nextYear,
+          targetSpouseName: affair.partnerName,
+        };
+      }
       extraPhoneCalls.push({
         id: `call_wreck_${nextYear}_${affair.contactId}`,
         contactId: affair.contactId,
@@ -1998,7 +2110,61 @@ export function ageSocialPeopleYear(
     extraFacebookPosts,
     extraPhoneCalls,
     activeAffairs: nextAffairs,
+    betrayedSpouseGrudges: nextGrudges,
     spokenDialogueHistory: spokenHistory,
     divorced,
+  };
+}
+
+/**
+ * Pure helper to record a permanent betrayed-spouse grudge against the player
+ * on the state map AND any matching NPC / PhoneContact matching the spouse's name.
+ */
+export function recordBetrayedSpouseGrudge(
+  state: GameState,
+  spouseName: string | null | undefined,
+  incidentType: 'flirted' | 'affair',
+  targetSpouseName?: string
+): Partial<GameState> {
+  const clean = spouseName?.trim();
+  if (!clean) return {};
+  const key = clean.toLowerCase();
+  const grudge = {
+    betrayedByPlayer: true,
+    incidentType,
+    year: state.year,
+    ...(targetSpouseName ? { targetSpouseName } : {}),
+  };
+  const nextMap = {
+    ...(state.betrayedSpouseGrudges ?? {}),
+    [key]: grudge,
+  };
+  const patchList = (list?: SocialNpc[]) =>
+    list?.map((p) =>
+      p.name.trim().toLowerCase() === key
+        ? {
+            ...p,
+            trust: clamp(p.trust - 40),
+            affection: clamp(p.affection - 40),
+            grudges: grudge,
+          }
+        : p
+    );
+  const patchContacts = state.phoneContacts?.map((c) =>
+    c.name.trim().toLowerCase() === key
+      ? {
+          ...c,
+          trust: clamp(c.trust - 40),
+          affection: clamp(c.affection - 40),
+          grudges: grudge,
+        }
+      : c
+  );
+  return {
+    betrayedSpouseGrudges: nextMap,
+    citizens: patchList(state.citizens),
+    politicians: patchList(state.politicians),
+    people: patchList(state.people),
+    ...(patchContacts ? { phoneContacts: patchContacts } : {}),
   };
 }

@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import {
   formatMoney,
+  getNpcGrudge,
+  hasDefaultHistoryWithLender,
+  isPlayerSpouse,
   resolveActivePhoneCallAction,
   resolvePhoneTextChoice,
 } from '../game/engine';
@@ -79,9 +82,15 @@ export const SmartphoneCallModal: React.FC<SmartphoneCallModalProps> = ({
   const canPayFull = call.amountOwed > 0 && state.bankBalance >= call.amountOwed;
   const canAffordPartBank =
     subject === 'bank_collections' && call.amountOwed > 0 && state.bankBalance > 0;
-  const canBorrowAlly = subject === 'contact' && trustValue >= 25;
+  const isSpouseCall = isPlayerSpouse(state, contact ?? { id: call.contactId, name: call.callerName });
+  const hasGrudge = Boolean(getNpcGrudge(state, contact ?? { id: call.contactId, name: call.callerName }));
+  const hasDefaulted = hasDefaultHistoryWithLender(state, call.contactId, call.callerName);
+  const canBorrowAlly = subject === 'contact' && trustValue >= 25 && !isSpouseCall && !hasGrudge && !hasDefaulted;
 
-  const isPolice = subject === 'police_warning' || call.callerKind === 'police';
+  const isPolice =
+    subject === 'police_warning' ||
+    subject === 'assault_arrest' ||
+    call.callerKind === 'police';
   const isBank = subject === 'bank_collections' || call.callerKind === 'bank';
 
   const statusPillText = isConnected
@@ -452,18 +461,35 @@ export const SmartphoneCallModal: React.FC<SmartphoneCallModalProps> = ({
                 <MessageCircle className="h-4 w-4" />
                 <span>Chat / Catch Up</span>
               </button>
-              <button
-                type="button"
-                data-testid="call-ask-loan-btn"
-                disabled={!canBorrowAlly}
-                onClick={() =>
-                  onUpdateState(resolveActivePhoneCallAction(state, 'ask_loan'))
-                }
-                className="btn-civic flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-[#1E293B] bg-[#FACC15] py-2 text-xs font-extrabold text-[#1E293B] hover:brightness-105 disabled:border-white/15 disabled:bg-white/10 disabled:text-emerald-100/70 disabled:opacity-100"
-              >
-                <Wallet className="h-4 w-4" />
-                <span>{canBorrowAlly ? 'Ask for Loan' : 'Loan (Need 25+ Trust)'}</span>
-              </button>
+              {isSpouseCall ? (
+                <div
+                  data-testid="call-spouse-loan-disabled"
+                  className="flex min-h-[44px] items-center justify-center rounded-2xl border border-white/15 bg-white/10 px-2 py-2 text-center text-[10px] font-bold text-emerald-100/80"
+                >
+                  Spouse — Loans Unavailable
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="call-ask-loan-btn"
+                  disabled={!canBorrowAlly && !hasGrudge && !hasDefaulted}
+                  onClick={() =>
+                    onUpdateState(resolveActivePhoneCallAction(state, 'ask_loan'))
+                  }
+                  className="btn-civic flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-[#1E293B] bg-[#FACC15] py-2 text-xs font-extrabold text-[#1E293B] hover:brightness-105 disabled:border-white/15 disabled:bg-white/10 disabled:text-emerald-100/70 disabled:opacity-100"
+                >
+                  <Wallet className="h-4 w-4" />
+                  <span>
+                    {hasGrudge
+                      ? 'Refused (Grudge)'
+                      : hasDefaulted
+                      ? 'Refused (Default)'
+                      : canBorrowAlly
+                      ? 'Ask for Loan'
+                      : 'Loan (Need 25+ Trust)'}
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 data-testid="call-flirt-btn"
@@ -513,6 +539,185 @@ export const SmartphoneCallModal: React.FC<SmartphoneCallModalProps> = ({
               <PhoneOff className="h-5 w-5" />
               <span>Hang Up</span>
             </button>
+          </div>
+        )}
+
+        {isConnected && subject === 'assault_arrest' && (
+          <div className="space-y-2">
+            <button
+              type="button"
+              data-testid="call-assault-bail-btn"
+              disabled={state.bankBalance < call.amountOwed}
+              onClick={() =>
+                onUpdateState(resolveActivePhoneCallAction(state, 'pay_now'))
+              }
+              className="btn-civic flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-[#15803D] py-2 text-xs font-extrabold text-white hover:bg-emerald-600 disabled:opacity-40"
+            >
+              <Wallet className="h-4 w-4" />
+              <span>Pay Police Bail ({formatMoney(call.amountOwed)})</span>
+            </button>
+            <button
+              type="button"
+              data-testid="call-assault-court-btn"
+              onClick={() =>
+                onUpdateState(resolveActivePhoneCallAction(state, 'police_accept_summons'))
+              }
+              className="btn-civic flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl border border-[#1E293B] bg-[#FACC15] py-2 text-xs font-extrabold text-[#1E293B] hover:brightness-105"
+            >
+              <Scale className="h-4 w-4" />
+              <span>Appear in Magistrate Court</span>
+            </button>
+          </div>
+        )}
+
+        {isConnected && subject === 'sheriff_warning' && (
+          <div className="space-y-2">
+            {call.amountOwed > 0 && (
+              <button
+                type="button"
+                data-testid="call-sheriff-pay-btn"
+                disabled={state.bankBalance <= 0}
+                onClick={() =>
+                  onUpdateState(resolveActivePhoneCallAction(state, 'pay_now'))
+                }
+                className="btn-civic flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-[#15803D] py-2 text-xs font-extrabold text-white hover:bg-emerald-600 disabled:opacity-40"
+              >
+                <Wallet className="h-4 w-4" />
+                <span>Pay Toward Judgment ({formatMoney(Math.min(state.bankBalance, call.amountOwed))})</span>
+              </button>
+            )}
+            <button
+              type="button"
+              data-testid="call-hangup-btn"
+              onClick={() =>
+                onUpdateState(resolveActivePhoneCallAction(state, 'hang_up'))
+              }
+              className="btn-civic flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl bg-rose-600 py-2 text-xs font-extrabold text-white hover:bg-rose-500"
+            >
+              <PhoneOff className="h-4 w-4" />
+              <span>Acknowledge &amp; Hang Up</span>
+            </button>
+          </div>
+        )}
+
+        {isConnected && subject === 'npc_borrow_request' && (
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              data-testid="call-lend-npc-btn"
+              disabled={state.bankBalance < (call.borrowAmount ?? call.amountOwed)}
+              onClick={() =>
+                onUpdateState(resolveActivePhoneCallAction(state, 'pay_now'))
+              }
+              className="btn-civic flex min-h-[48px] items-center justify-center gap-1.5 rounded-2xl bg-[#15803D] py-2 text-xs font-extrabold text-white hover:bg-emerald-600 disabled:opacity-40"
+            >
+              <Wallet className="h-4 w-4" />
+              <span>Lend {formatMoney(call.borrowAmount ?? call.amountOwed)}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="call-decline-npc-btn"
+              onClick={() =>
+                onUpdateState(resolveActivePhoneCallAction(state, 'decline'))
+              }
+              className="btn-civic flex min-h-[48px] items-center justify-center gap-1.5 rounded-2xl bg-rose-600 py-2 text-xs font-extrabold text-white hover:bg-rose-500"
+            >
+              <PhoneOff className="h-4 w-4" />
+              <span>Decline</span>
+            </button>
+          </div>
+        )}
+
+        {isConnected && subject === 'npc_owed_demand' && (
+          <div className="space-y-2">
+            <button
+              type="button"
+              data-testid="call-sue-npc-btn"
+              onClick={() =>
+                onUpdateState(resolveActivePhoneCallAction(state, 'police_accept_summons'))
+              }
+              className="btn-civic flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border border-[#1E293B] bg-[#FACC15] py-2 text-xs font-extrabold text-[#1E293B] hover:brightness-105"
+            >
+              <Scale className="h-4 w-4" />
+              <span>Sue {call.callerName} in Court</span>
+            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateState(resolveActivePhoneCallAction(state, 'promise_later'))
+                }
+                className="btn-civic flex min-h-[42px] items-center justify-center gap-1 rounded-2xl bg-[#15803D] py-2 text-xs font-extrabold text-white"
+              >
+                <Wallet className="h-3.5 w-3.5" />
+                <span>Demand Again</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateState(resolveActivePhoneCallAction(state, 'hang_up'))
+                }
+                className="btn-civic flex min-h-[42px] items-center justify-center gap-1 rounded-2xl bg-rose-600 py-2 text-xs font-extrabold text-white"
+              >
+                <PhoneOff className="h-3.5 w-3.5" />
+                <span>Hang Up</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {isConnected && subject === 'scammed_client' && (
+          <div className="space-y-2">
+            <button
+              type="button"
+              data-testid="call-scammed-court-btn"
+              onClick={() =>
+                onUpdateState(resolveActivePhoneCallAction(state, 'police_accept_summons'))
+              }
+              className="btn-civic flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl border border-[#1E293B] bg-[#FACC15] py-2.5 text-xs font-extrabold text-[#1E293B] hover:brightness-105"
+            >
+              <Scale className="h-4 w-4" />
+              <span>Appear Before Judge (Small Claims)</span>
+            </button>
+          </div>
+        )}
+
+        {isConnected && subject === 'manager_confrontation' && (
+          <div className="space-y-2">
+            <button
+              type="button"
+              data-testid="call-sue-manager-btn"
+              onClick={() =>
+                onUpdateState(resolveActivePhoneCallAction(state, 'police_accept_summons'))
+              }
+              className="btn-civic flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border border-[#1E293B] bg-[#FACC15] py-2 text-xs font-extrabold text-[#1E293B] hover:brightness-105"
+            >
+              <Scale className="h-4 w-4" />
+              <span>Send Manager to Court</span>
+            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-testid="call-fire-manager-btn"
+                onClick={() =>
+                  onUpdateState(resolveActivePhoneCallAction(state, 'decline'))
+                }
+                className="btn-civic flex min-h-[42px] items-center justify-center gap-1 rounded-2xl bg-rose-600 py-2 text-xs font-extrabold text-white"
+              >
+                <Flame className="h-3.5 w-3.5" />
+                <span>Fire Manager</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateState(resolveActivePhoneCallAction(state, 'hang_up'))
+                }
+                className="btn-civic flex min-h-[42px] items-center justify-center gap-1 rounded-2xl border border-white/25 bg-white/10 py-2 text-xs font-extrabold text-white"
+              >
+                <PhoneOff className="h-3.5 w-3.5" />
+                <span>Hang Up</span>
+              </button>
+            </div>
           </div>
         )}
         </div>

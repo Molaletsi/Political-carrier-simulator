@@ -10,6 +10,11 @@ import type {
   WorkplaceEventState,
 } from '../types/game';
 import { ANNUAL_HOUSE_RENT } from './constants';
+import {
+  attemptForcePromotionReview,
+  buildForceJobState,
+  promoteForceCareerRank,
+} from './forceCareers';
 
 export type WorkRng = () => number;
 
@@ -299,6 +304,15 @@ export function performWorkAction(
       burnoutNote = ` Exhaustion forced an urgent clinic visit (-${fmt(doctorBill)}).`;
     }
 
+    const nextForce =
+      job.forceBranch && state.forceCareer?.active
+        ? {
+            ...state.forceCareer,
+            discipline: clamp(state.forceCareer.discipline + 3),
+            readiness: clamp(state.forceCareer.readiness + 3),
+          }
+        : state.forceCareer;
+
     const msg = `Put in overtime at ${job.title} (+${fmt(overtimePay - doctorBill)} net). Perf ${nextPerf}%, Stress ${nextStress}%.${burnoutNote}`;
     return {
       state: {
@@ -306,6 +320,7 @@ export function performWorkAction(
         actionPoints: state.actionPoints - 1,
         bankBalance: state.bankBalance + overtimePay - doctorBill,
         health: nextHealth,
+        forceCareer: nextForce,
         stats: { ...state.stats, smarts: clamp(state.stats.smarts + 1) },
         job: {
           ...job,
@@ -402,12 +417,21 @@ export function performWorkAction(
     const nextPerf = clamp(perf + 10);
     const nextStress = clamp(stress + 6);
     const prevSecExp = state.sectorExperienceYears?.[sector] ?? 0;
+    const nextForceUpskill =
+      job.forceBranch && state.forceCareer?.active
+        ? {
+            ...state.forceCareer,
+            discipline: clamp(state.forceCareer.discipline + 4),
+            readiness: clamp(state.forceCareer.readiness + 5),
+          }
+        : state.forceCareer;
     const msg = `Completed ${sector} professional workshop (-${fmt(workshopFee)}): +10% Performance (${nextPerf}%), +2 Smarts, and +1 yr experience credit in ${sector}!`;
     return {
       state: {
         ...state,
         actionPoints: state.actionPoints - 1,
         bankBalance: state.bankBalance - workshopFee,
+        forceCareer: nextForceUpskill,
         totalWorkExperienceYears: (state.totalWorkExperienceYears ?? 0) + 1,
         sectorExperienceYears: {
           ...(state.sectorExperienceYears ?? {}),
@@ -448,6 +472,9 @@ export function performWorkAction(
           nameRecognition: clamp(state.nameRecognition + 6),
           unreadChronicle: (state.unreadChronicle ?? 0) + 1,
           stats: { ...state.stats, integrity: nextIntegrity, approval: nextApproval },
+          forceCareer: state.forceCareer?.active
+            ? { ...state.forceCareer, active: false, dismissed: true }
+            : state.forceCareer,
           job: null,
           logs: [
             mkLog(state.age, state.year, 'news', `Whistleblower Exposed ${sector} Corruption (Fired)`, msg),
@@ -505,6 +532,9 @@ export function performWorkAction(
             integrity: clamp(state.stats.integrity - 16),
             approval: clamp(state.stats.approval - 10),
           },
+          forceCareer: state.forceCareer?.active
+            ? { ...state.forceCareer, active: false, dismissed: true }
+            : state.forceCareer,
           job: null,
           logs: [
             mkLog(state.age, state.year, 'scandal', `CAUGHT SKIMMING: Fired & Banned from Gov Jobs`, msg),
@@ -540,6 +570,17 @@ export function performWorkAction(
   }
 
   // action === 'ask_raise' (Salary Negotiation OR Rank Promotion)
+  if (job.forceBranch && state.forceCareer?.active) {
+    const review = attemptForcePromotionReview(
+      {
+        ...state,
+        actionPoints: state.actionPoints - 1,
+      },
+      rng
+    );
+    return { state: review.state, message: review.message };
+  }
+
   if (job.salaryFrozen) {
     const nextBoss = clamp(boss - 5);
     const msg = `Management rejected raises due to the economic freeze (-5% Boss Relationship).`;
@@ -1072,7 +1113,7 @@ export function processAnnualWorkplaceTurn(
   // Economy & Retrenchment checks (bad GDP or high unemployment hits private sector)
   const badEconomy =
     state.stateMetrics.gdpGrowthRate < 1.0 || state.stateMetrics.unemploymentRate > 21;
-  const isPrivate = sector !== 'Government/Civil Service';
+  const isPrivate = sector !== 'Government/Civil Service' && !job.forceBranch;
 
   if (badEconomy && isPrivate) {
     if (perf < 52 || boss < 45) {
@@ -1133,6 +1174,23 @@ export function processAnnualWorkplaceTurn(
   } else {
     job.stress = clamp(stress - 10);
     if (stress < 50) health = clamp(health + 4);
+  }
+
+  if (job.forceBranch && state.forceCareer?.active) {
+    const synced = buildForceJobState(
+      state.forceCareer.branch,
+      state.forceCareer.rankIndex,
+      job,
+      state.forceCareer
+    );
+    return {
+      job: synced,
+      sectorExperienceYears,
+      jobContacts,
+      health,
+      cashDelta,
+      extraLogs,
+    };
   }
 
   return {

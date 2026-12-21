@@ -27,6 +27,7 @@ export interface CustomPartyConfig {
   color: CustomPartyColor;
   ideology: NpcIdeology;
   foundedYear: number;
+  founderName?: string;
 }
 
 export interface BudgetAllocations {
@@ -164,6 +165,9 @@ export interface JobVacancy {
   maxLevel: number;
   promotionRaise: number;
   description: string;
+  forceBranch?: ForceBranch;
+  commissioned?: boolean;
+  forceRankIndex?: number;
 }
 
 export type CommunityDevKind = 'music_show' | 'food_medicine' | 'borehole_solar';
@@ -249,6 +253,9 @@ export interface CivilianJobState {
   salaryFrozen?: boolean;
   skimmedCount?: number;
   whistleblown?: boolean;
+  forceBranch?: ForceBranch;
+  commissioned?: boolean;
+  forceRankIndex?: number;
 }
 
 export type CrimeType = 'fraud' | 'smuggling' | 'tender_rigging' | 'heist' | 'blackmail';
@@ -273,7 +280,7 @@ export interface ForeignLeakState {
   penaltySummary: string;
 }
 
-export type TabId = 'politics' | 'actions' | 'network' | 'state' | 'phone';
+export type TabId = 'politics' | 'actions' | 'military' | 'network' | 'state' | 'phone';
 
 export type FeedOverlay = 'none' | 'chronicle' | 'whatsapp';
 
@@ -967,13 +974,101 @@ export interface BusinessLawsuit {
   id: string;
   companyId: string;
   companyName: string;
-  kind: 'injured_worker' | 'supplier_breach' | 'shoddy_work' | 'tax_penalty';
+  kind: 'injured_worker' | 'supplier_breach' | 'shoddy_work' | 'tax_penalty' | 'defective_goods' | 'customer_slip';
   title: string;
   description: string;
   claimAmount: number;
   settlementAmount: number;
   lawyerFee: number;
   spawnedYear: number;
+}
+
+export type TradeId =
+  | 'mechanic'
+  | 'bricklayer'
+  | 'electrician'
+  | 'plumber'
+  | 'welder'
+  | 'carpenter'
+  | 'hvac_tech';
+
+export interface EarnedTradeQualification {
+  id: string;
+  tradeId: TradeId;
+  title: string;
+  completedYear: number;
+}
+
+export interface ActiveTradeCourse {
+  tradeId: TradeId;
+  title: string;
+  yearsRemaining: number;
+  totalYears: number;
+  tuitionTotal: number;
+  paidViaLoan: boolean;
+}
+
+export interface TradeHustleGig {
+  id: string;
+  tradeId: TradeId | 'handyman';
+  tradeLabel: string;
+  clientName: string;
+  clientPhone: string;
+  title: string;
+  description: string;
+  fee: number;
+  scamDeposit: number;
+  stressCost: number;
+  location: string;
+}
+
+export interface BusinessManagerProfile {
+  id: string;
+  name: string;
+  trust: number; // 0-100
+  competence: number; // 0-100
+  annualSalary: number;
+  hiredYear: number;
+  trait: string;
+  suspectFlag?: boolean;
+}
+
+export interface CompanyAccountStatementEntry {
+  id: string;
+  year: number;
+  halfYear: 0 | 1;
+  kind: 'revenue' | 'expense' | 'suspicious' | 'embezzlement_recovery' | 'lawsuit' | 'net_profit';
+  label: string;
+  amount: number;
+  suspicious?: boolean;
+  resolved?: boolean;
+  managerName?: string;
+}
+
+export interface BusinessOperationRecord {
+  entityId: string;
+  entityName: string;
+  entityKind: 'company' | 'tuckshop' | 'supermarket';
+  manager: BusinessManagerProfile | null;
+  statements: CompanyAccountStatementEntry[];
+  monthlyRevenue: number;
+  supplierExpenses: number;
+  payrollExpenses: number;
+  lastNetProfit: number;
+}
+
+export interface NpcLoanReceivable {
+  id: string;
+  borrowerId: string;
+  borrowerName: string;
+  borrowerPhone: string;
+  borrowerRole: string;
+  principal: number;
+  balance: number;
+  lentYear: number;
+  dueYear: number;
+  status: 'active' | 'defaulted' | 'repaid' | 'seized';
+  demandsSent: number;
 }
 
 export type TenderTier = 'Small' | 'Medium' | 'Emergency' | 'Mega';
@@ -1186,7 +1281,29 @@ export interface SocialNpc {
   hiredCompanyId?: string;
   hiredAsAide?: boolean;
   lastInteractionYear?: number;
+  grudges?: NpcGrudge;
+  defaultedToMeCount?: number;
+  hasDefaultedToPlayer?: boolean;
+  isSpouse?: boolean;
+  role?: string;
+  exposedPlayerOnFacebook?: boolean;
+  criminalActivityTag?: string | null;
+  hasContraband?: boolean;
+  contrabandNote?: string | null;
+  hasActiveWarrant?: boolean;
+  searchedYear?: number;
+  arrestedYear?: number;
+  policeClearedYear?: number;
 }
+
+export interface NpcGrudge {
+  betrayedByPlayer: boolean;
+  incidentType: 'flirted' | 'affair';
+  year: number;
+  targetSpouseName?: string;
+}
+
+export type LawyerTier = 'none' | 'junior' | 'senior';
 
 export interface PhoneContact {
   id: string;
@@ -1214,6 +1331,19 @@ export interface PhoneContact {
   popularity?: number;
   insultCount?: number;
   sourceTag?: 'Facebook Commenter' | 'People Directory' | 'Bank' | 'Police';
+  grudges?: NpcGrudge;
+  defaultedToMeCount?: number;
+  hasDefaultedToPlayer?: boolean;
+  isSpouse?: boolean;
+  role?: string;
+  exposedPlayerOnFacebook?: boolean;
+  criminalActivityTag?: string | null;
+  hasContraband?: boolean;
+  contrabandNote?: string | null;
+  hasActiveWarrant?: boolean;
+  searchedYear?: number;
+  arrestedYear?: number;
+  policeClearedYear?: number;
 }
 
 export interface WhatsAppMessage {
@@ -1767,10 +1897,17 @@ export type ActiveModal =
       legalFees: number;
       extensionDeadlineYear: number;
       seizureRiskText: string;
-      summonsKind?: 'debt' | 'cyber_harassment';
+      summonsKind?: 'debt' | 'cyber_harassment' | 'client_scam' | 'manager_embezzlement' | 'npc_debtor_suit' | 'assault';
       chargeTitle?: string;
       complainantName?: string;
       contactId?: string;
+      entityId?: string;
+      statementEntryId?: string;
+      receivableId?: string;
+      gigId?: string;
+      lawyerTier?: LawyerTier;
+      evidenceStrength?: number;
+      basePrisonYears?: number;
     }
   | {
       type: 'sheriff_seizure';
@@ -1796,7 +1933,13 @@ export type CallSubject =
   | 'bank_collections'
   | 'contact'
   | 'police_warning'
-  | 'spouse_affair';
+  | 'spouse_affair'
+  | 'sheriff_warning'
+  | 'npc_borrow_request'
+  | 'npc_owed_demand'
+  | 'scammed_client'
+  | 'manager_confrontation'
+  | 'assault_arrest';
 
 export interface IncomingCallState {
   loanId: string;
@@ -1818,6 +1961,12 @@ export interface IncomingCallState {
   pendingPoliceReport?: boolean;
   insultCountThisCall?: number;
   extensionAllowed?: boolean;
+  receivableId?: string;
+  entityId?: string;
+  statementEntryId?: string;
+  borrowAmount?: number;
+  gigId?: string;
+  complainantName?: string;
 }
 
 export interface PhoneTextState {
@@ -1891,6 +2040,8 @@ export interface BankLoanRecord {
   dueYear?: number;
   warningStage?: number;
   extensionUsed?: boolean;
+  sheriffWarningsSent?: number;
+  lastSheriffWarningYear?: number;
   contractId?: string;
   propertyId?: HousingPropertyId;
 }
@@ -1906,6 +2057,7 @@ export type BankStatementCategory =
   | 'tax'
   | 'crime'
   | 'political'
+  | 'legal_fees'
   | 'misc';
 
 export interface BankStatementEntry {
@@ -1943,6 +2095,9 @@ export interface GameState {
   bankDebt: number;
   bankStatement?: BankStatementEntry[];
   loans?: BankLoanRecord[];
+  lenderDefaultHistory?: Record<string, number>;
+  betrayedSpouseGrudges?: Record<string, NpcGrudge>;
+  activeLawyerTier?: LawyerTier;
   frozenFunds: number;
   crimeHeat: number; // 0-100
   personalSecurityTier: SecurityTier;
@@ -2103,6 +2258,110 @@ export interface GameState {
   mutedWhatsAppGroups?: boolean;
   activeAffairs?: ActiveAffairRecord[];
   harassmentReportedCount?: number;
+  earnedTrades?: EarnedTradeQualification[];
+  activeTradeCourse?: ActiveTradeCourse | null;
+  hustleGigs?: TradeHustleGig[];
+  hustleGigsDoneThisHalf?: number;
+  hustleRepeatClients?: number;
+  stress?: number;
+  businessOperations?: Record<string, BusinessOperationRecord>;
+  npcLoanReceivables?: NpcLoanReceivable[];
+  forceCareer?: ForceCareerState | null;
+}
+
+export type ForceBranch = 'police' | 'military';
+export type ForceTrack = 'non_commissioned' | 'commissioned';
+
+export type ForceMedalId =
+  | 'border_shield'
+  | 'peacekeeper_star'
+  | 'disaster_relief'
+  | 'long_service'
+  | 'police_commendation'
+  | 'anti_corruption_cross'
+  | 'commando_cross';
+
+export interface ForceMedalRecord {
+  id: ForceMedalId;
+  name: string;
+  awardedYear: number;
+  description: string;
+}
+
+export type ForceSpecialistCourseId =
+  | 'mil_pilot'
+  | 'mil_paratrooper'
+  | 'mil_commando'
+  | 'mil_technical_corps'
+  | 'mil_staff_college'
+  | 'pol_cid'
+  | 'pol_ssg'
+  | 'pol_traffic'
+  | 'pol_cyber_forensics'
+  | 'pol_command_college';
+
+export type ForceBadgeId =
+  | 'pilot_wings'
+  | 'jump_wings'
+  | 'commando_beret'
+  | 'technical_corps'
+  | 'psc_star'
+  | 'detective_shield'
+  | 'tactical_unit'
+  | 'traffic_wings'
+  | 'cyber_pin'
+  | 'command_ribbon';
+
+export type ForceOperationId =
+  | 'border_anti_poaching'
+  | 'base_security'
+  | 'disaster_relief'
+  | 'peacekeeping'
+  | 'tactical_exercises'
+  | 'air_support_sortie'
+  | 'commando_raid'
+  | 'defence_budget'
+  | 'national_security_briefing';
+
+export interface ForceServiceEntry {
+  id: string;
+  year: number;
+  headline: string;
+  detail: string;
+  tone: 'commendation' | 'op' | 'discipline' | 'promotion' | 'honor';
+}
+
+export interface ForceCareerState {
+  active: boolean;
+  branch: ForceBranch;
+  track: ForceTrack;
+  rankIndex: number;
+  rankTitle: string;
+  yearsServed: number;
+  yearsInRank: number;
+  discipline: number; // 0-100
+  readiness: number; // 0-100
+  commendations: number;
+  internalAffairsInvestigations: number;
+  arrestsMade: number;
+  validArrests: number;
+  wrongfulArrests: number;
+  bribesTaken: number;
+  operationsCompleted: number;
+  operationsDoneThisHalf: string[];
+  medals: ForceMedalRecord[];
+  serviceLog: ForceServiceEntry[];
+  completedCourses?: ForceSpecialistCourseId[];
+  earnedBadges?: ForceBadgeId[];
+  lastPromotionBoardNote?: string | null;
+  promotionPassedOverCount?: number;
+  lastScandalYear?: number | null;
+  retiredWithHonor: boolean;
+  honorBranch?: ForceBranch;
+  honorRankTitle?: string;
+  retiredYear?: number;
+  courtMartialed?: boolean;
+  dismissed?: boolean;
 }
 
 export type OfficialResidenceTier =

@@ -2949,6 +2949,18 @@ export function runAnnualBusinessEmpireTurn(
         description: `Tax auditors flagged irregular expense receipts at ${target.name} and demanded immediate penalty payment.`,
         baseClaim: 40000,
       },
+      {
+        kind: 'defective_goods',
+        title: 'Defective Goods & Recall Claim',
+        description: `Angry shoppers filed a group claim accusing ${target.name} of selling expired or defective stock.`,
+        baseClaim: 36000,
+      },
+      {
+        kind: 'customer_slip',
+        title: 'Customer Slip & Injury Claim',
+        description: `A customer slipped on a wet aisle at ${target.name} and is suing for hospital bills and damages.`,
+        baseClaim: 28000,
+      },
     ];
     const tpl = templates[Math.floor(rng() * templates.length)] ?? templates[0];
     const claim = Math.round(tpl.baseClaim * (1 + Math.min(2, target.branches - 1) * 0.35));
@@ -3012,11 +3024,57 @@ export function runAnnualBusinessEmpireTurn(
 
 export function resolveBusinessLawsuit(
   state: GameState,
-  action: 'settle' | 'lawyer' | 'ignore',
+  action: 'settle' | 'lawyer' | 'ignore' | 'blame_manager',
   rng: EmpireRng = Math.random
 ): GameState {
   const suit = state.businessLawsuit;
   if (!suit || state.inPrisonYears > 0) return state;
+
+  if (action === 'blame_manager') {
+    const opRec = state.businessOperations?.[suit.companyId];
+    if (!opRec?.manager) return state;
+    const mgrName = opRec.manager.name;
+    const reducedSettlement = Math.round(suit.settlementAmount * 0.35);
+    if (state.bankBalance < reducedSettlement) return state;
+    const nextOps = {
+      ...(state.businessOperations ?? {}),
+      [suit.companyId]: {
+        ...opRec,
+        manager: null,
+        statements: [
+          {
+            id: `bstmt_law_${state.year}_${Math.random().toString(36).slice(2, 6)}`,
+            year: state.year,
+            halfYear: state.halfYear ?? 0,
+            kind: 'lawsuit' as const,
+            label: `Lawsuit Blamed on ${mgrName} (Reduced Settlement)`,
+            amount: -reducedSettlement,
+          },
+          ...opRec.statements,
+        ].slice(0, 60),
+      },
+    };
+    return {
+      ...state,
+      bankBalance: Math.max(0, state.bankBalance - reducedSettlement),
+      businessOperations: nextOps,
+      businessLawsuit: null,
+      stats: { ...state.stats, integrity: clamp(state.stats.integrity - 4) },
+      companies: state.companies.map((c) =>
+        c.id === suit.companyId ? { ...c, reputation: clamp(c.reputation - 5) } : c
+      ),
+      logs: [
+        mkLog(
+          state.age,
+          state.year,
+          'scandal',
+          `Blamed & Fired Manager ${mgrName} Over Lawsuit (-${fmt(reducedSettlement)})`,
+          `Shifted blame for "${suit.title}" onto ${mgrName}, slashing payout to ${fmt(reducedSettlement)} (-5 Rep, -4 Integrity).`
+        ),
+        ...state.logs,
+      ].slice(0, 80),
+    };
+  }
 
   if (action === 'settle') {
     if (state.bankBalance < suit.settlementAmount) return state;

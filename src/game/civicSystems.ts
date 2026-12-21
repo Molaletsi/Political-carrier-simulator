@@ -15,6 +15,7 @@ import type {
   PartyMembershipStatus,
   RumorItem,
 } from '../types/game';
+import { buildForceVacancies, enlistInForce } from './forceCareers';
 
 export type CivicRng = () => number;
 
@@ -875,7 +876,7 @@ export function generateJobVacancies(
   take((t) => t.requiredLevel === 'degree', 3);
   take((t) => t.requiredLevel === 'phd', 1);
 
-  return chosen.map((t, idx) => {
+  const regularVacancies: JobVacancy[] = chosen.map((t, idx) => {
     const jitter = 0.94 + rng() * 0.14;
     const rawSalary = Math.round((t.baseSalary * jitter) / 100) * 100;
     const annualSalary =
@@ -899,6 +900,10 @@ export function generateJobVacancies(
       description: t.description,
     };
   });
+
+  // Always include Police Service & Military / Defence Force career tracks (reflecting degree vs NCO entry)
+  const forceVacancies = buildForceVacancies(state, year);
+  return [...forceVacancies, ...regularVacancies];
 }
 
 export function evaluateVacancyEligibility(
@@ -994,6 +999,15 @@ export function applyForVacancy(
       },
       hired: false,
       message: msg,
+    };
+  }
+
+  if (vacancy.forceBranch) {
+    const enlistRes = enlistInForce(state, vacancy.forceBranch, vacancy.id);
+    return {
+      state: enlistRes.state,
+      hired: enlistRes.ok,
+      message: enlistRes.message,
     };
   }
 

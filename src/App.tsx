@@ -4,6 +4,7 @@ import { BudgetModal } from './components/BudgetModal';
 import { GameModals } from './components/GameModals';
 import { HeaderHUD } from './components/HeaderHUD';
 import { LifeLogFeed } from './components/LifeLogFeed';
+import { MilitaryTab } from './components/MilitaryTab';
 import { NetworkTab } from './components/NetworkTab';
 import { PersonnelModal } from './components/PersonnelModal';
 import { PhoneTab } from './components/PhoneTab';
@@ -141,6 +142,7 @@ import {
   Globe2,
   HeartHandshake,
   Landmark,
+  Shield,
   Smartphone,
 } from 'lucide-react';
 
@@ -474,6 +476,36 @@ function loadSavedState(): GameState | null {
         activeAffairs: Array.isArray(parsed.activeAffairs) ? parsed.activeAffairs : [],
         harassmentReportedCount:
           typeof parsed.harassmentReportedCount === 'number' ? parsed.harassmentReportedCount : 0,
+        earnedTrades: Array.isArray(parsed.earnedTrades) ? parsed.earnedTrades : [],
+        activeTradeCourse: parsed.activeTradeCourse ?? null,
+        hustleGigs: Array.isArray(parsed.hustleGigs) ? parsed.hustleGigs : [],
+        hustleGigsDoneThisHalf:
+          typeof parsed.hustleGigsDoneThisHalf === 'number' ? parsed.hustleGigsDoneThisHalf : 0,
+        hustleRepeatClients:
+          typeof parsed.hustleRepeatClients === 'number' ? parsed.hustleRepeatClients : 0,
+        stress: typeof parsed.stress === 'number' ? parsed.stress : 10,
+        businessOperations: parsed.businessOperations ?? {},
+        npcLoanReceivables: Array.isArray(parsed.npcLoanReceivables) ? parsed.npcLoanReceivables : [],
+        forceCareer: parsed.forceCareer
+          ? {
+              ...parsed.forceCareer,
+              completedCourses: Array.isArray(parsed.forceCareer.completedCourses)
+                ? parsed.forceCareer.completedCourses
+                : [],
+              earnedBadges: Array.isArray(parsed.forceCareer.earnedBadges)
+                ? parsed.forceCareer.earnedBadges
+                : [],
+              lastPromotionBoardNote: parsed.forceCareer.lastPromotionBoardNote ?? null,
+              promotionPassedOverCount:
+                typeof parsed.forceCareer.promotionPassedOverCount === 'number'
+                  ? parsed.forceCareer.promotionPassedOverCount
+                  : 0,
+              lastScandalYear:
+                typeof parsed.forceCareer.lastScandalYear === 'number'
+                  ? parsed.forceCareer.lastScandalYear
+                  : null,
+            }
+          : null,
       };
       const syncedHydrated = syncPoliticalRolesAndTitles(hydratedWithCampaign);
       const ensured = {
@@ -521,6 +553,10 @@ export default function App() {
     subTab: 'settlements' | 'districts' | 'economy';
     nonce: number;
   } | null>(null);
+  const [lifeNavRequest, setLifeNavRequest] = useState<{
+    tab?: 'status' | 'school' | 'vacancies';
+    nonce: number;
+  } | null>(null);
   const [blockedRunAlert, setBlockedRunAlert] = useState<{
     title: string;
     message: string;
@@ -546,6 +582,58 @@ export default function App() {
       // Ignore quota errors
     }
   }, [gameState]);
+
+  // Retroactive reconciler: guarantees winning/ruling party leader is immediately President
+  // on any active or loaded mid-game state (majority OR governing plurality, MP seat not required).
+  useEffect(() => {
+    if (!gameState || gameState.screen === 'gameover') return;
+    if (gameState.playerPartyId === 'IND') return;
+    if (gameState.playerPartyId !== gameState.stateMetrics.rulingPartyId) return;
+    const rulingSeats =
+      gameState.stateMetrics.partySeats?.[gameState.stateMetrics.rulingPartyId] ??
+      gameState.stateMetrics.rulingSeats ??
+      0;
+    if (rulingSeats <= 0) return;
+    const leaderSlot = gameState.partyStructures?.[gameState.playerPartyId]?.find(
+      (s) => s.role === 'leader'
+    );
+    const leadsParty =
+      gameState.isPartyLeader ||
+      gameState.playerPartyRole === 'leader' ||
+      Boolean(leaderSlot?.isPlayer) ||
+      (gameState.playerPartyId === 'CUSTOM' &&
+        Boolean(gameState.customParty) &&
+        (!gameState.customParty?.founderName ||
+          gameState.customParty.founderName === gameState.playerName) &&
+        !(
+          leaderSlot !== undefined &&
+          !leaderSlot.isPlayer &&
+          leaderSlot.holderName.trim().length > 0 &&
+          leaderSlot.holderName !== gameState.playerName
+        ));
+    if (
+      leadsParty &&
+      (gameState.office !== 6 ||
+        !gameState.isPartyLeader ||
+        gameState.playerPartyRole !== 'leader' ||
+        gameState.route !== 'ruling' ||
+        leaderSlot?.holderName !== gameState.playerName ||
+        !leaderSlot?.isPlayer)
+    ) {
+      setGameState((prev) =>
+        prev ? syncOfficialResidence(prev, syncPoliticalRolesAndTitles(prev)) : prev
+      );
+    }
+  }, [
+    gameState?.screen,
+    gameState?.office,
+    gameState?.route,
+    gameState?.playerPartyId,
+    gameState?.isPartyLeader,
+    gameState?.playerPartyRole,
+    gameState?.stateMetrics.rulingPartyId,
+    gameState?.stateMetrics.rulingSeats,
+  ]);
 
   const handleStartGame = (params: {
     playerName: string;
@@ -797,6 +885,7 @@ export default function App() {
   const leftTabs: { id: TabId; label: string; icon: typeof Landmark }[] = [
     { id: 'politics', label: 'Politics', icon: Landmark },
     { id: 'actions', label: 'Life', icon: Activity },
+    { id: 'military', label: 'Military', icon: Shield },
   ];
 
   const rightTabs: { id: TabId; label: string; icon: typeof Landmark }[] = [
@@ -847,14 +936,14 @@ export default function App() {
           setActiveTab(tab.id);
           setFeedOverlay('none');
         }}
-        className={`btn-civic flex flex-col items-center justify-center py-1.5 text-[10px] font-extrabold transition-colors min-h-[54px] ${
+        className={`btn-civic flex min-w-0 flex-col items-center justify-center px-0.5 py-1.5 text-[9px] sm:text-[10px] font-extrabold transition-colors min-h-[54px] ${
           isActive
             ? 'text-[#15803D] bg-emerald-50/90 border-t-2 border-[#15803D]'
             : 'text-slate-500 hover:text-[#1E293B]'
         }`}
       >
-        <Icon className="h-4 w-4 mb-0.5" />
-        <span className="whitespace-nowrap">{tab.label}</span>
+        <Icon className="h-4 w-4 mb-0.5 shrink-0" />
+        <span className="truncate max-w-full">{tab.label}</span>
       </button>
     );
   };
@@ -1067,6 +1156,27 @@ export default function App() {
                     onJoinPolitics={handleJoinPolitics}
                     onResignPolitics={handleResignPolitics}
                     onUpdateState={(next) => setGameState(next)}
+                    navRequest={lifeNavRequest}
+                    onOpenMilitaryTab={() => {
+                      setActiveTab('military');
+                      setFeedOverlay('none');
+                    }}
+                  />
+                )}
+
+                {activeTab === 'military' && (
+                  <MilitaryTab
+                    state={gameState}
+                    onUpdateState={(next) => setGameState(next)}
+                    onGoToVacancies={() => {
+                      setActiveTab('actions');
+                      setFeedOverlay('none');
+                      setLifeNavRequest({ tab: 'vacancies', nonce: Date.now() });
+                    }}
+                    onGoToPolitics={() => {
+                      setActiveTab('politics');
+                      setFeedOverlay('none');
+                    }}
                   />
                 )}
 
@@ -1191,7 +1301,7 @@ export default function App() {
             {/* Bottom Navigation Bar with Centered Glowing Gold "+ Age Up" FAB */}
             <nav
               aria-label="Primary Tabs and Age Up"
-              className="relative grid shrink-0 grid-cols-6 items-end border-t border-slate-200 bg-white shadow-[0_-4px_16px_rgba(15,23,42,0.06)]"
+              className="relative grid shrink-0 grid-cols-7 items-end border-t border-slate-200 bg-white shadow-[0_-4px_16px_rgba(15,23,42,0.06)]"
             >
               {leftTabs.map(renderNavButton)}
 

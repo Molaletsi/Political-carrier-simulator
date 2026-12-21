@@ -515,7 +515,13 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
           )}
 
           {/* Party Leader Controls (Office 5+) */}
-          {state.isPartyLeader && (
+          {(state.isPartyLeader ||
+            state.playerPartyRole === 'leader' ||
+            Boolean(
+              state.partyStructures?.[state.playerPartyId]?.some(
+                (s) => s.role === 'leader' && s.isPlayer
+              )
+            )) && (
             <section className="rounded-2xl border-2 border-[#EAB308] bg-amber-50/70 p-3 shadow-sm space-y-2">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
@@ -958,6 +964,11 @@ export const PoliticsTab: React.FC<PoliticsTabProps> = ({
                     </div>
                     <div className="text-slate-600">
                       Pres: <strong>{leadership.presidentName}</strong>
+                      {leadership.presidentName === state.playerName && (
+                        <span className="ml-1 rounded bg-[#FACC15] px-1 py-0 text-[9px] font-extrabold text-[#1E293B]">
+                          You
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="rounded-xl border border-blue-200 bg-blue-50/75 px-2.5 py-2 text-[10.5px]">

@@ -1,12 +1,77 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import type { GameState } from '../types/game';
+import { CHARACTER_DIALOGUE_POOLS } from '../data/characterDialogues';
 import {
+  TRADE_CATALOG,
   actOnWard,
   advanceHalfYear,
+  advanceTradeCourseYear,
   ageUpYear,
+  assaultPerson,
   boostFacebookPost,
+  borrowFromAlly,
+  breakUpSocialNpc,
   bribeChronicleEditor,
+  computeAllyBorrowOffer,
+  getNpcGrudge,
+  hasDefaultHistoryWithLender,
+  hireLawyerForCourtCase,
+  isPlayerSpouse,
+  recordBetrayedSpouseGrudge,
+  recordLenderDefault,
+  resolveAssaultArrestCall,
+  resolveAssaultCourtChoice,
+  resolveCourtPerjuryChoice,
+  FORCE_BADGE_SPECS,
+  FORCE_SPECIALIST_COURSES,
+  MILITARY_RANKS,
+  POLICE_RANKS,
+  attemptForcePromotionReview,
+  buildForceVacancies,
+  completeForceSpecialistCourse,
+  computeForceBoardScore,
+  enlistInForce,
+  getBadgePrestigeSummary,
+  getCoursePayBonus,
+  getCoursesForBranch,
+  getEnlistmentEntrySpec,
+  getForcePromotionProgress,
+  getRankPromotionRequirements,
+  getUniformInsigniaSpec,
+  hasForceBadge,
+  isServingInForce,
+  isTopForceCommander,
+  performMilitaryOperation,
+  policeAbusePower,
+  policeArrestCitizen,
+  policeStopAndSearch,
+  promoteForceCareerRank,
+  retireForceWithHonour,
   computeTenderBidPricingPreview,
+  confrontBusinessManager,
+  createNpcBorrowRequestCall,
+  demandNpcLoanPayment,
+  enrollInTradeCourse,
+  fireBusinessManager,
+  generateTradeHustleGigs,
+  getManagerCandidates,
+  getPartyHQStatsSnapshot,
+  getPlayerRankDialogueTier,
+  hireBusinessManager,
+  isPlayerLeaderOfParty,
+  maybeTriggerElectionCycleReminders,
+  processAnnualBusinessOperations,
+  processAnnualNpcReceivables,
+  resolveClientScamCourtChoice,
+  resolveManagerEmbezzlementCourtChoice,
+  resolveNpcDebtorCourtChoice,
+  respondToNpcBorrowRequest,
+  runTuckshopHustle,
+  sueManagerInCourt,
+  sueNpcDebtorInCourt,
+  triggerSheriffWarning,
+  workTradeHustleGig,
   dateSocialNpc,
   evaluateSocialAttraction,
   fireNamedEmployee,
@@ -1828,13 +1893,15 @@ test('multi-course education + Dr. prefix, rotating job vacancies, party members
   assert.equal(phd.playerName.startsWith('Dr. Dr. '), false);
   assert.equal(phd.earnedQualifications.length, 2);
 
-  // 2. Job Vacancy Board (10 rotating openings: 3 none, 3 diploma, 3 degree, 1 phd)
+  // 2. Job Vacancy Board (10 rotating civilian openings: 3 none, 3 diploma, 3 degree, 1 phd + 2 Force tracks)
   const vacs = generateJobVacancies(2026, fixedRng(0.3));
-  assert.equal(vacs.length, 10);
-  assert.equal(vacs.filter((v) => v.requiredLevel === 'none').length, 3);
-  assert.equal(vacs.filter((v) => v.requiredLevel === 'diploma').length, 3);
-  assert.equal(vacs.filter((v) => v.requiredLevel === 'degree').length, 3);
-  assert.equal(vacs.filter((v) => v.requiredLevel === 'phd').length, 1);
+  const civilianVacs = vacs.filter((v) => !v.forceBranch);
+  assert.equal(civilianVacs.length, 10);
+  assert.equal(vacs.filter((v) => !!v.forceBranch).length, 2);
+  assert.equal(civilianVacs.filter((v) => v.requiredLevel === 'none').length, 3);
+  assert.equal(civilianVacs.filter((v) => v.requiredLevel === 'diploma').length, 3);
+  assert.equal(civilianVacs.filter((v) => v.requiredLevel === 'degree').length, 3);
+  assert.equal(civilianVacs.filter((v) => v.requiredLevel === 'phd').length, 1);
 
   const phdVac = vacs.find((v) => v.requiredLevel === 'phd')!;
   const noQualState = { ...s, jobVacancies: vacs, actionPoints: 5 };
@@ -2027,9 +2094,9 @@ test('position-based rivals, floor crossing stripping party role with media reac
 });
 
 test('salary cap <= P5k, zero-work company resale, lost tender removal, lawsuits, 9-role Congress, MP gate, duties/toppling, opposition leader, and inbox bribes', () => {
-  // 1. Unqualified vacancies strictly P1,800 - P5,000; qualified >= P8,000
+  // 1. Unqualified civilian vacancies strictly P1,800 - P5,000; qualified >= P8,000
   const vacs = generateJobVacancies(2026, fixedRng(0.99));
-  for (const v of vacs.filter((x) => x.requiredLevel === 'none')) {
+  for (const v of vacs.filter((x) => x.requiredLevel === 'none' && !x.forceBranch)) {
     assert.ok(v.annualSalary >= 1800 && v.annualSalary <= 5000);
   }
   for (const v of vacs.filter((x) => x.requiredLevel !== 'none')) {
@@ -6637,6 +6704,1076 @@ test('63. Facebook Get Number on comments, repeated Talk Rubbish -> Police Warni
   assert.ok(convicted.criminalRecord.includes('Cyber-Harassment & Defamation Conviction'));
   assert.equal(convicted.activeModal.type, 'none');
 });
+
+test('64. Sheriff Threats, 7 Trades & 0 AP Hustles, Tuckshop/Supermarket, Managers & Embezzlement, Two-Way Lawsuits, Party HQ Stats, Casual Dating & Rank Trash-Talk', () => {
+  const fixedRng = (v: number) => () => v;
+  let s = createInitialGameState({
+    playerName: 'Boitumelo Test',
+    countryId: 'botswana',
+    homeVillageId: 'gaborone',
+    startingPath: 'education',
+    partyId: 'BDP',
+    rng: fixedRng(0.4),
+  });
+  s = { ...s, bankBalance: 600000 };
+
+  // 1. Deputy Sheriff threatening warning (respects Student Loan exemption)
+  s = {
+    ...s,
+    bankDebt: 43000,
+    loans: [
+      {
+        id: 'loan_stu_1',
+        type: 'student',
+        label: 'Tertiary Student Loan',
+        principal: 18000,
+        balance: 18000,
+        interestRate: 0,
+        issuedYear: 2026,
+        termYears: 8,
+        dueYear: 2034,
+        missedYears: 4,
+        yearsMissedPayment: 4,
+        collectionStage: 'none',
+        annualInstallment: 2250,
+        status: 'active',
+        delinquencyStage: 'current',
+        hasCollateral: false,
+      } as any,
+      {
+        id: 'loan_bank_warn',
+        type: 'personal',
+        label: 'Personal Bank Loan',
+        principal: 25000,
+        balance: 25000,
+        interestRate: 0.14,
+        issuedYear: 2026,
+        termYears: 5,
+        dueYear: 2031,
+        missedYears: 3,
+        yearsMissedPayment: 3,
+        collectionStage: 'summons_issued',
+        annualInstallment: 5000,
+        status: 'active',
+        delinquencyStage: 'summons',
+        hasCollateral: false,
+      } as any,
+    ],
+  };
+  const stuWarn = triggerSheriffWarning(s, 'loan_stu_1', 'call', fixedRng(0.1));
+  assert.equal(stuWarn.activeModal.type, 'none', 'Student loan must be exempt from Sheriff warnings');
+
+  const bankWarn = triggerSheriffWarning(s, 'loan_bank_warn', 'call', fixedRng(0.01));
+  assert.equal(bankWarn.activeModal.type, 'incoming_call');
+  if (bankWarn.activeModal.type === 'incoming_call') {
+    assert.equal(bankWarn.activeModal.call.callSubject, 'sheriff_warning');
+    assert.ok(bankWarn.activeModal.call.lineText.length > 10);
+  }
+  const waWarn = triggerSheriffWarning(s, 'loan_bank_warn', 'whatsapp', fixedRng(0.2));
+  assert.ok(Boolean(waWarn.whatsappThreads?.['sheriff_loan_bank_warn']));
+
+  // 2. Technical College (all 7 trades) + 0 AP side-hustle gigs (honest vs scam)
+  assert.equal(TRADE_CATALOG.length, 7);
+  const tradeRes = enrollInTradeCourse(s, 'electrician', 'cash');
+  assert.equal(tradeRes.ok, true);
+  const grad = advanceTradeCourseYear(tradeRes.state, s.age + 1, s.year + 1);
+  assert.equal(grad.earnedTrades.some((t) => t.tradeId === 'electrician'), true);
+  const withTrade = { ...tradeRes.state, earnedTrades: grad.earnedTrades, activeTradeCourse: null };
+  const gigs = generateTradeHustleGigs(withTrade, fixedRng(0.5));
+  assert.ok(gigs.length >= 2);
+  const withGigs = { ...withTrade, hustleGigs: gigs, actionPoints: 2 };
+  const honest = workTradeHustleGig(withGigs, gigs[0].id, 'honest', fixedRng(0.9));
+  assert.equal(honest.state.actionPoints, 2, 'Hustle gigs cost 0 AP');
+  assert.ok((honest.state.stress ?? 0) > (withGigs.stress ?? 0), 'Hustle gigs increase stress');
+  const scammed = workTradeHustleGig({ ...withTrade, hustleGigs: gigs }, gigs[0].id, 'scam', fixedRng(0.01));
+  assert.equal(scammed.state.activeModal.type, 'incoming_call');
+  const toCourt = resolveActivePhoneCallAction(scammed.state, 'police_accept_summons', undefined, fixedRng(0.5));
+  assert.equal(toCourt.activeModal.type, 'court_summons');
+  const scamDefault = resolveClientScamCourtChoice(toCourt, 'contest_default');
+  assert.ok(scamDefault.criminalRecord.length > 0);
+
+  // 3. Tuckshop safe vs contraband bust & Supermarket purchase
+  const withShops = buyOrUpgradeBusiness(buyOrUpgradeBusiness(s, 'biz_tuckshop'), 'biz_supermarket');
+  assert.ok(withShops.businesses.some((b) => b.id === 'biz_tuckshop'));
+  assert.ok(withShops.businesses.some((b) => b.id === 'biz_supermarket'));
+  const tuckSafe = runTuckshopHustle(withShops, 'safe', fixedRng(0.5));
+  assert.equal(tuckSafe.busted, false);
+  const tuckBust = runTuckshopHustle(withShops, 'contraband', fixedRng(0.01));
+  assert.equal(tuckBust.busted, true);
+  assert.ok(tuckBust.state.criminalRecord.some((r) => r.includes('Contraband')));
+
+  // 4. Manager hire, statement embezzlement, confront phone call & sue in court
+  const cands = getManagerCandidates('supermarket', s.year, fixedRng(0.5));
+  assert.equal(cands.length, 3);
+  const lowTrustMgr = cands[2];
+  const hired = hireBusinessManager(withShops, 'biz_supermarket', 'Supermarket & Retail Chain', 'supermarket', lowTrustMgr);
+  assert.equal(hired.ok, true);
+  const opsTurn = processAnnualBusinessOperations(hired.state, s.age + 1, s.year + 1, fixedRng(0.05));
+  assert.ok(opsTurn.extraCashDelta < 0, 'Low-trust manager should trigger embezzlement');
+  const supOp = opsTurn.businessOperations['biz_supermarket'];
+  const sus = supOp.statements.find((st) => st.suspicious);
+  assert.ok(Boolean(sus));
+  const afterOps = { ...hired.state, businessOperations: opsTurn.businessOperations };
+  const confrontState = confrontBusinessManager(afterOps, 'biz_supermarket', sus!.id, fixedRng(0.5));
+  assert.equal(confrontState.activeModal.type, 'incoming_call');
+  const mgrCourt = sueManagerInCourt(afterOps, 'biz_supermarket', sus!.id);
+  assert.equal(mgrCourt.activeModal.type, 'court_summons');
+  const mgrWon = resolveManagerEmbezzlementCourtChoice(mgrCourt, 'recover_and_jail');
+  assert.equal(mgrWon.businessOperations?.['biz_supermarket']?.manager, null);
+  const mgrRehire = hireBusinessManager(afterOps, 'biz_supermarket', 'Supermarket & Retail Chain', 'supermarket', cands[0]);
+  assert.equal(fireBusinessManager(mgrRehire.state, 'biz_supermarket').ok, true);
+
+  // 5. Two-way NPC lending + default + sue & Company lawsuit blame_manager
+  const borrowCall = createNpcBorrowRequestCall(s, fixedRng(0.2));
+  assert.ok(borrowCall && borrowCall.activeModal.type === 'incoming_call');
+  const lent = respondToNpcBorrowRequest(
+    borrowCall!,
+    { id: 'npc_test_borrower', name: 'Thabo Test', phone: '72 300 400', role: 'Citizen' },
+    3000,
+    true
+  );
+  assert.equal(lent.ok, true);
+  const recvTurn = processAnnualNpcReceivables(lent.state, s.year + 2, fixedRng(0.95));
+  assert.equal(recvTurn.npcLoanReceivables[0].status, 'defaulted');
+  const demanded = demandNpcLoanPayment({ ...lent.state, npcLoanReceivables: recvTurn.npcLoanReceivables }, recvTurn.npcLoanReceivables[0].id, fixedRng(0.9));
+  assert.equal(demanded.paid, false);
+  const npcSuit = sueNpcDebtorInCourt(demanded.state, recvTurn.npcLoanReceivables[0].id);
+  assert.equal(npcSuit.activeModal.type, 'court_summons');
+  const npcWon = resolveNpcDebtorCourtChoice(npcSuit, 'enforce_seizure');
+  assert.equal(npcWon.npcLoanReceivables?.[0].status, 'seized');
+
+  const suited = {
+    ...afterOps,
+    businessLawsuit: {
+      id: 'law_mgr_test',
+      companyId: 'biz_supermarket',
+      companyName: 'Supermarket & Retail Chain',
+      kind: 'defective_goods' as const,
+      title: 'Defective Goods Claim',
+      description: 'Spoiled stock claim.',
+      claimAmount: 20000,
+      settlementAmount: 10000,
+      lawyerFee: 4000,
+      spawnedYear: s.year,
+    },
+  };
+  const blamed = resolveBusinessLawsuit(suited, 'blame_manager');
+  assert.equal(blamed.businessLawsuit, null);
+  assert.equal(blamed.businessOperations?.['biz_supermarket']?.manager, null);
+
+  // 6. Party HQ full stats snapshot completeness & casual dating breakup (citizens only)
+  const snap = getPartyHQStatsSnapshot(s);
+  assert.equal(Object.keys(snap).length, 25);
+  const cit = s.citizens![0];
+  const dating = {
+    ...s,
+    citizens: s.citizens!.map((c) => (c.id === cit.id ? { ...c, relationshipType: 'dating' as const } : c)),
+  };
+  const broke = breakUpSocialNpc(dating, cit.id);
+  assert.equal(broke.ok, true);
+  assert.equal(broke.state.citizens!.find((c) => c.id === cit.id)?.relationshipType, 'acquaintance');
+
+  // 7. Rank-aware trash-talk tiers
+  assert.equal(getPlayerRankDialogueTier({ ...s, office: 0, companies: [], businesses: [] }), 'citizen');
+  assert.equal(getPlayerRankDialogueTier({ ...s, office: 0, businesses: [{ id: 'biz_tuckshop', level: 1 }] }), 'business');
+  assert.equal(getPlayerRankDialogueTier({ ...s, office: 2 }), 'councillor_mp');
+  assert.equal(getPlayerRankDialogueTier({ ...s, office: 5 }), 'minister_president');
+});
+
+test('65. Party leader winning parliamentary majority becomes President (never stays MP)', () => {
+  const base = createInitialGameState({
+    playerName: 'Boitumelo Khama',
+    countryId: 'kalahari',
+    partyId: 'BNF',
+    route: 'opposition',
+    rng: fixedRng(0.42),
+  });
+
+  // Case A: Stale flags (isPartyLeader=false, playerPartyRole=null) BUT player holds leader slot in partyStructures
+  const staleSlotLeader: typeof base = {
+    ...base,
+    office: 3,
+    highestOffice: 3,
+    isPartyLeader: false,
+    playerPartyRole: null,
+    activeContestedOffice: 'mp',
+    primaryWonForOffice: 3,
+    primaryNominationSeat: {
+      office: 3,
+      partyId: 'BNF',
+      areaName: 'Gaborone North',
+      levelLabel: 'Constituency (Parliamentary)',
+      wonYear: base.year - 1,
+    },
+    partyStructures: {
+      ...base.partyStructures,
+      BNF: (base.partyStructures?.BNF ?? []).map((slot) =>
+        slot.role === 'leader'
+          ? { ...slot, isPlayer: true, npcId: null, holderName: base.playerName }
+          : { ...slot, isPlayer: false }
+      ),
+    },
+  };
+  assert.equal(isPlayerLeaderOfParty(staleSlotLeader, 'BNF'), true);
+
+  // Even when local MP race is won, majority victory promotes player to President (6), NOT MP (3)
+  const majoritySeats = { BNF: 38, BDP: 19, BCP: 6, AP: 4, IND: 0, CUSTOM: 0 };
+  const wonBothTally = {
+    ...createGeneralElectionTally(staleSlotLeader, fixedRng(0.2)),
+    finalized: true,
+    hungParliament: false,
+    finalSeats: majoritySeats,
+    rulingPartyId: 'BNF' as const,
+    officialOppositionPartyId: 'BDP' as const,
+    presidentName: staleSlotLeader.playerName,
+    playerBecamePresident: true,
+    playerPerformance: {
+      year: staleSlotLeader.year,
+      targetOffice: 3 as const,
+      officeTitle: 'Opposition MP',
+      areaName: 'Gaborone North',
+      areaPopulation: 42000,
+      turnoutPct: 68,
+      totalVotesCast: 28560,
+      playerVotes: 15200,
+      playerVoteSharePct: 53.2,
+      playerRank: 1,
+      rankLabel: '1st',
+      won: true,
+      winnerName: staleSlotLeader.playerName,
+      winnerPartyId: 'BNF' as const,
+      marginPct: 12.4,
+      marginVotes: 3541,
+      feeNote: 'Covered by BNF',
+      rows: [],
+    },
+  };
+  const afterPresWin = finalizeGeneralElectionTally(staleSlotLeader, wonBothTally, fixedRng(0.2));
+  assert.equal(afterPresWin.office, 6);
+  assert.equal(afterPresWin.highestOffice, 6);
+  assert.equal(afterPresWin.route, 'ruling');
+  assert.equal(afterPresWin.isPartyLeader, true);
+  assert.equal(afterPresWin.playerPartyRole, 'leader');
+  assert.equal(afterPresWin.activeContestedOffice, null);
+  assert.equal(afterPresWin.primaryNominationSeat, null);
+  assert.equal(resolvePlayerOfficeTitle(afterPresWin), 'President');
+  assert.equal(getPlayerRankDialogueTier(afterPresWin), 'minister_president');
+  assert.ok(
+    (afterPresWin.chronicleArticles ?? []).some(
+      (a) =>
+        a.section === 'milestone' &&
+        a.headline.includes('President of Botswana') &&
+        a.body.includes('38/67') &&
+        a.body.includes(String(afterPresWin.year))
+    ),
+    'Expected permanent Chronicle milestone recording Presidential inauguration, year, and seat count'
+  );
+
+  // Case B: Party leader wins national majority even if local MP race is LOST
+  const lostLocalTally = {
+    ...wonBothTally,
+    playerPerformance: {
+      ...wonBothTally.playerPerformance,
+      playerRank: 2,
+      rankLabel: '2nd',
+      won: false,
+      winnerName: 'Rival Candidate',
+      winnerPartyId: 'BDP' as const,
+      marginPct: -3.2,
+      marginVotes: -914,
+    },
+  };
+  const afterLostLocal = finalizeGeneralElectionTally(staleSlotLeader, lostLocalTally, fixedRng(0.2));
+  assert.equal(afterLostLocal.office, 6);
+  assert.equal(resolvePlayerOfficeTitle(afterLostLocal), 'President');
+
+  // Case C: syncPoliticalRolesAndTitles preserves President and never demotes to MP
+  const resynced = syncPoliticalRolesAndTitles(afterPresWin, fixedRng(0.2));
+  assert.equal(resynced.office, 6);
+  assert.equal(resolvePlayerOfficeTitle(resynced), 'President');
+  assert.equal(resynced.isPartyLeader, true);
+
+  // Case D: Sitting President reminders defend Presidency (no primary nag)
+  const oneYearOut = {
+    ...afterPresWin,
+    year: (afterPresWin.nextGeneralElectionYear ?? 2042) - 1,
+    lastGeneralNextYearAlertYear: null,
+    lastPrimaryAlertYear: null,
+  };
+  const genReminder = maybeTriggerElectionCycleReminders(oneYearOut);
+  assert.equal(genReminder.activeModal.type, 'general_election_next_year_reminder');
+  if (genReminder.activeModal.type === 'general_election_next_year_reminder') {
+    assert.ok(genReminder.activeModal.statusLabel.includes('Defending Presidency'));
+  }
+  const primaryWindow = {
+    ...afterPresWin,
+    year: (afterPresWin.nextGeneralElectionYear ?? 2042) - 3,
+    lastPrimaryAlertYear: null,
+  };
+  const noPrimaryNag = maybeTriggerElectionCycleReminders(primaryWindow);
+  assert.equal(noPrimaryNag.activeModal.type, afterPresWin.activeModal.type);
+
+  // Case E: Losing majority demotes sitting President to Parliament bench
+  const lostMajorityTally = {
+    ...wonBothTally,
+    finalSeats: { BDP: 39, BNF: 18, BCP: 6, AP: 4, IND: 0, CUSTOM: 0 },
+    rulingPartyId: 'BDP' as const,
+    officialOppositionPartyId: 'BNF' as const,
+    playerBecamePresident: false,
+    playerPerformance: undefined,
+  };
+  const afterLoss = finalizeGeneralElectionTally(afterPresWin, lostMajorityTally, fixedRng(0.2));
+  assert.notEqual(afterLoss.office, 6);
+  assert.equal(afterLoss.route, 'opposition');
+
+  // Case F: Exact live bug reproduction — CUSTOM breakaway party "NCA" leads Parliament with 21 seats (governing plurality, < 34)
+  const ncaMidGameSave: typeof base = {
+    ...base,
+    playerName: 'Kgosi Modise',
+    playerPartyId: 'CUSTOM',
+    office: 3,
+    highestOffice: 3,
+    route: 'ruling',
+    isPartyLeader: true,
+    playerPartyRole: 'leader',
+    customParty: {
+      name: 'National Civic Alliance',
+      shortCode: 'NCA',
+      color: 'emerald',
+      ideology: 'Reformist',
+      foundedYear: base.year - 2,
+      founderName: 'Kgosi Modise',
+    },
+    activeContestedOffice: null,
+    primaryNominationSeat: null,
+    partyStructures: {
+      ...base.partyStructures,
+      CUSTOM: (base.partyStructures?.CUSTOM ?? []).map((slot) =>
+        slot.role === 'leader'
+          ? { ...slot, isPlayer: true, npcId: null, holderName: 'Kgosi Modise' }
+          : { ...slot, isPlayer: false }
+      ),
+    },
+    stateMetrics: {
+      ...base.stateMetrics,
+      rulingPartyId: 'CUSTOM',
+      ...syncSeatTotals(
+        { CUSTOM: 21, BDP: 19, BNF: 14, BCP: 8, AP: 5, IND: 0 },
+        'CUSTOM'
+      ),
+    },
+  };
+
+  // Retroactive save-load reconciliation immediately promotes MP -> President
+  const reconciledNca = syncPoliticalRolesAndTitles(ncaMidGameSave, fixedRng(0.2));
+  assert.equal(reconciledNca.office, 6);
+  assert.equal(resolvePlayerOfficeTitle(reconciledNca), 'President');
+  assert.equal(reconciledNca.route, 'ruling');
+  assert.equal(reconciledNca.isPartyLeader, true);
+  assert.equal(reconciledNca.playerPartyRole, 'leader');
+
+  // Parliament UI leadership info NEVER displays 'Sitting President'
+  const ncaInfo = getParliamentLeadershipInfo(ncaMidGameSave);
+  assert.equal(ncaInfo.presidentName, 'Kgosi Modise');
+  assert.notEqual(ncaInfo.presidentName, 'Sitting President');
+
+  // General Election ending with 21-seat governing plurality STILL promotes party leader to President
+  const ncaPluralityTally = {
+    ...createGeneralElectionTally(ncaMidGameSave, fixedRng(0.2)),
+    finalized: true,
+    hungParliament: true,
+    finalSeats: { CUSTOM: 21, BDP: 19, BNF: 14, BCP: 8, AP: 5, IND: 0 },
+    rulingPartyId: 'CUSTOM' as const,
+    officialOppositionPartyId: 'BDP' as const,
+    presidentName: 'Kgosi Modise',
+    playerBecamePresident: true,
+    playerPerformance: undefined,
+  };
+  const afterNcaElection = finalizeGeneralElectionTally(
+    ncaMidGameSave,
+    ncaPluralityTally,
+    fixedRng(0.2)
+  );
+  assert.equal(afterNcaElection.office, 6);
+  assert.equal(resolvePlayerOfficeTitle(afterNcaElection), 'President');
+  assert.equal(getParliamentLeadershipInfo(afterNcaElection).presidentName, 'Kgosi Modise');
+
+  // Case G: Legacy CUSTOM save missing isPartyLeader / playerPartyRole / founderName still reconciles
+  const legacyFounderSave: typeof base = {
+    ...ncaMidGameSave,
+    isPartyLeader: false,
+    playerPartyRole: null,
+    customParty: {
+      name: 'National Civic Alliance',
+      shortCode: 'NCA',
+      color: 'emerald',
+      ideology: 'Reformist',
+      foundedYear: base.year - 2,
+    },
+    partyStructures: {
+      ...ncaMidGameSave.partyStructures,
+      CUSTOM: (ncaMidGameSave.partyStructures?.CUSTOM ?? []).map((slot) =>
+        slot.role === 'leader'
+          ? { ...slot, isPlayer: false, npcId: null, holderName: '' }
+          : slot
+      ),
+    },
+  };
+  const reconciledLegacy = syncPoliticalRolesAndTitles(legacyFounderSave, fixedRng(0.2));
+  assert.equal(reconciledLegacy.office, 6);
+  assert.equal(resolvePlayerOfficeTitle(reconciledLegacy), 'President');
+  assert.equal(getParliamentLeadershipInfo(reconciledLegacy).presidentName, 'Kgosi Modise');
+});
+
+test('Slice A & B: spouse loan block, betrayed-spouse grudge memory, default loan refusal, assault -> police -> court, lawyer tiers, and perjury', () => {
+  const base = createInitialGameState({
+    playerName: 'Thabo Kgosi',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    startingPath: 'business',
+    rng: fixedRng(0.31),
+  });
+
+  // 0. All 7 new dialogue pools have 10+ unique lines
+  const poolChecks: Array<[keyof typeof CHARACTER_DIALOGUE_POOLS, string]> = [
+    ['judge', 'perjury_caught'],
+    ['judge', 'perjury_escape'],
+    ['judge', 'lawyer_win'],
+    ['ally', 'spouse_loan_blocked'],
+    ['ally', 'betrayed_grudge'],
+    ['ally', 'default_refusal'],
+    ['police', 'assault_arrest'],
+  ];
+  for (const [char, sit] of poolChecks) {
+    const lines = CHARACTER_DIALOGUE_POOLS[char][sit] ?? [];
+    assert.ok(lines.length >= 10, `${String(char)}.${sit} should have >= 10 lines`);
+    assert.equal(new Set(lines.map((l: { text: string }) => l.text)).size, lines.length, `${String(char)}.${sit} lines must be unique`);
+  }
+
+  // Pick two distinct citizen NPCs
+  const spouseNpc = base.citizens![0];
+  const allyNpc = base.citizens![1];
+  const betrayedNpc = base.citizens![2];
+
+  let s: typeof base = {
+    ...base,
+    bankBalance: 80000,
+    stress: 55,
+    crimeHeat: 0,
+    criminalRecord: [],
+    bankStatement: [],
+    loans: [],
+    spouse: {
+      name: spouseNpc.name,
+      occupation: spouseNpc.roleTitle,
+      loyalty: 85,
+      marriedYear: base.year - 1,
+      happiness: 80,
+      spouseNpcId: spouseNpc.id,
+    },
+    citizens: base.citizens!.map((p) => {
+      if (p.id === spouseNpc.id) {
+        return { ...p, isAlly: true, relationshipType: 'spouse' as const, trust: 90, affection: 90 };
+      }
+      if (p.id === allyNpc.id) {
+        return { ...p, isAlly: true, relationshipType: 'friend' as const, trust: 85, expectedSalary: 95000, wealthStandards: 80 };
+      }
+      if (p.id === betrayedNpc.id) {
+        return { ...p, isAlly: true, relationshipType: 'friend' as const, trust: 75, affection: 60 };
+      }
+      return p;
+    }),
+  };
+
+  // 1. Spouse loan blocking: UI eligibility check + backend hard guardrail
+  assert.equal(isPlayerSpouse(s, { id: spouseNpc.id, name: spouseNpc.name }), true);
+  const spouseOffer = computeAllyBorrowOffer(s, spouseNpc.id);
+  assert.equal(spouseOffer.eligible, false);
+  assert.equal(spouseOffer.isSpouseBlocked, true);
+
+  const spouseTry = borrowFromAlly(s, spouseNpc.id, 5000, fixedRng(0.1));
+  assert.equal(spouseTry.ok, false);
+  assert.equal((spouseTry.state.loans ?? []).length, 0);
+  assert.equal((spouseTry.state.bankStatement ?? []).length, 0);
+  assert.equal(spouseTry.state.bankBalance, 80000);
+  assert.ok(spouseTry.message.includes(spouseNpc.name));
+
+  // Non-spouse ally loans still work cleanly
+  const allyTry = borrowFromAlly(s, allyNpc.id, 5000, fixedRng(0.1));
+  assert.equal(allyTry.ok, true);
+  assert.equal((allyTry.state.loans ?? []).length, 1);
+
+  // 2. Betrayed-spouse grudge memory: hostile response + blocks loans & casual chat
+  const grudgePatch = recordBetrayedSpouseGrudge(s, betrayedNpc.name, 'flirted', 'Mpho Test');
+  s = { ...s, ...grudgePatch };
+  assert.ok(getNpcGrudge(s, { id: betrayedNpc.id, name: betrayedNpc.name }));
+  const grudgeOffer = computeAllyBorrowOffer(s, betrayedNpc.id);
+  assert.equal(grudgeOffer.eligible, false);
+  assert.equal(grudgeOffer.grudgeBlocked, true);
+  const grudgeLoan = borrowFromAlly(s, betrayedNpc.id, 2000, fixedRng(0.2));
+  assert.equal(grudgeLoan.ok, false);
+  assert.equal((grudgeLoan.state.loans ?? []).length, 0);
+  const grudgeWa = sendWhatsAppMessage(s, betrayedNpc.id, 'greeting', undefined, fixedRng(0.3));
+  assert.equal(grudgeWa.ok, false);
+
+  // 3. Default history permanently blocks future loans from that lender even after debts are cleared
+  const defaultPatch = recordLenderDefault(s, allyNpc.id, allyNpc.name);
+  const afterDefault = { ...s, ...defaultPatch, loans: [] };
+  assert.equal(hasDefaultHistoryWithLender(afterDefault, allyNpc.id, allyNpc.name), true);
+  const defaultOffer = computeAllyBorrowOffer(afterDefault, allyNpc.id);
+  assert.equal(defaultOffer.eligible, false);
+  assert.equal(defaultOffer.defaultRefused, true);
+  const defaultTry = borrowFromAlly(afterDefault, allyNpc.id, 2000, fixedRng(0.4));
+  assert.equal(defaultTry.ok, false);
+  assert.equal((defaultTry.state.loans ?? []).length, 0);
+
+  // 4. Assault action -> stress relief + crimeHeat + Police Arrest call -> bail OR Magistrate Court
+  const assaulted = assaultPerson(s, allyNpc.id, allyNpc.name, fixedRng(0.1));
+  assert.equal(assaulted.ok, true);
+  assert.equal(assaulted.reportedToPolice, true);
+  assert.equal(assaulted.state.stress, 37);
+  assert.equal(assaulted.state.crimeHeat, 18);
+  assert.equal(assaulted.state.activeModal.type, 'incoming_call');
+  if (assaulted.state.activeModal.type === 'incoming_call') {
+    assert.equal(assaulted.state.activeModal.call.callSubject, 'assault_arrest');
+  }
+
+  // Bail path logs to Bank Statement under 'legal_fees'
+  const bailed = resolveAssaultArrestCall(assaulted.state, 'pay_bail', fixedRng(0.5));
+  assert.equal(bailed.activeModal.type, 'none');
+  assert.ok(bailed.bankBalance < s.bankBalance);
+  assert.ok((bailed.bankStatement ?? []).some((e) => e.category === 'legal_fees' && e.type === 'outflow'));
+
+  // Court path opens court_summons with summonsKind === 'assault'
+  const inCourt = resolveAssaultArrestCall(assaulted.state, 'go_to_court', fixedRng(0.5));
+  assert.equal(inCourt.activeModal.type, 'court_summons');
+  if (inCourt.activeModal.type === 'court_summons') {
+    assert.equal(inCourt.activeModal.summonsKind, 'assault');
+  }
+
+  // 5. Hire Lawyer tiers (Junior P4,500 -> upgrade to Senior +P17,500 = P22,000 total)
+  const withJunior = hireLawyerForCourtCase(inCourt, 'junior');
+  assert.equal(withJunior.ok, true);
+  assert.equal(withJunior.state.bankBalance, inCourt.bankBalance - 4500);
+  assert.equal(withJunior.state.activeLawyerTier, 'junior');
+  assert.equal(
+    (withJunior.state.bankStatement ?? []).find((e) => e.category === 'legal_fees')?.amount,
+    4500
+  );
+
+  const withSenior = hireLawyerForCourtCase(withJunior.state, 'senior');
+  assert.equal(withSenior.ok, true);
+  assert.equal(withSenior.state.bankBalance, inCourt.bankBalance - 22000);
+  assert.equal(withSenior.state.activeLawyerTier, 'senior');
+
+  // Honest assault court settlement applies lawyer discount
+  const settledAssault = resolveAssaultCourtChoice(withSenior.state, 'plead_guilty_pay', fixedRng(0.5));
+  assert.equal(settledAssault.activeModal.type, 'none');
+  assert.equal(settledAssault.activeLawyerTier, 'none');
+
+  // 6. Perjury / Lie in Court: both Escape & Caught outcomes
+  const perjuryEscape = resolveCourtPerjuryChoice(withSenior.state, fixedRng(0.99));
+  assert.equal(perjuryEscape.caught, false);
+  assert.ok(perjuryEscape.judgeLine.length > 0);
+  assert.equal(perjuryEscape.state.inPrisonYears, 0);
+
+  const perjuryCaught = resolveCourtPerjuryChoice(inCourt, fixedRng(0.01));
+  assert.equal(perjuryCaught.caught, true);
+  assert.ok(perjuryCaught.judgeLine.length > 0);
+  assert.ok(perjuryCaught.state.inPrisonYears >= 2);
+  assert.ok(perjuryCaught.state.criminalRecord.includes('Perjury & Contempt of Court'));
+  assert.ok(
+    (perjuryCaught.state.bankStatement ?? []).some(
+      (e) => e.category === 'legal_fees' && e.note.includes('Perjury')
+    )
+  );
+});
+
+test('Force & Military Careers: NCO vs Degree entry, clean record gate, full ladder to Commissioner/Commander, Police powers, Military ops, top-rank deference & heir reset', () => {
+  const base = createInitialGameState({
+    playerName: 'Kagiso Seretse',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    startingPath: 'education',
+    rng: fixedRng(0.42),
+  });
+
+  // 1. NCO vs Commissioned entry based on University Degree
+  assert.equal(POLICE_RANKS.length, 13);
+  assert.equal(MILITARY_RANKS.length, 17);
+  assert.equal(POLICE_RANKS[12].title, 'Police Commissioner');
+  assert.equal(MILITARY_RANKS[16].title, 'Defence Force Commander');
+
+  assert.equal(getEnlistmentEntrySpec('police', false).title, 'Special Constable');
+  assert.equal(getEnlistmentEntrySpec('police', true).title, 'Inspector');
+  assert.equal(getEnlistmentEntrySpec('military', false).title, 'Private');
+  assert.equal(getEnlistmentEntrySpec('military', true).title, 'Second Lieutenant');
+
+  // Clean record gate blocks enlistment
+  const felon = { ...base, actionPoints: 3, criminalRecord: ['Theft'] };
+  const felonPolice = enlistInForce(felon, 'police');
+  assert.equal(felonPolice.ok, false);
+  assert.ok(felonPolice.message.toLowerCase().includes('criminal record'));
+
+  // Non-degree enlistment starts NCO
+  const ncoVacs = buildForceVacancies(base, base.year);
+  assert.equal(ncoVacs.length, 2);
+  assert.equal(ncoVacs[0].commissioned, false);
+  assert.equal(ncoVacs[0].title, 'Police Recruit (Special Constable)');
+  assert.equal(ncoVacs[1].title, 'BDF Enlisted Recruit (Private)');
+
+  const ncoEnlist = enlistInForce({ ...base, actionPoints: 3 }, 'police');
+  assert.equal(ncoEnlist.ok, true);
+  assert.equal(ncoEnlist.state.forceCareer?.rankTitle, 'Special Constable');
+  assert.equal(ncoEnlist.state.forceCareer?.track, 'non_commissioned');
+  assert.equal(isServingInForce(ncoEnlist.state, 'police'), true);
+
+  // Degree holder skips enlisted ranks -> Commissioned Officer entry
+  const gradBase: import('../types/game').GameState = {
+    ...base,
+    actionPoints: 5,
+    degree: 'law',
+    earnedQualifications: [
+      {
+        id: 'deg_law_1',
+        fieldId: 'law',
+        fieldLabel: 'Law & Governance',
+        level: 'degree',
+        title: 'LL.B. Law',
+        completedYear: base.year,
+      },
+    ],
+  };
+  const gradVacs = buildForceVacancies(gradBase, gradBase.year);
+  assert.equal(gradVacs[0].commissioned, true);
+  assert.equal(gradVacs[0].title, 'Police Officer Cadet (Inspector)');
+  assert.equal(gradVacs[1].title, 'BDF Officer Cadet (Second Lieutenant)');
+
+  const policeInspector = enlistInForce(gradBase, 'police').state;
+  assert.equal(policeInspector.forceCareer?.rankTitle, 'Inspector');
+  assert.equal(policeInspector.forceCareer?.rankIndex, 5);
+  assert.equal(policeInspector.forceCareer?.track, 'commissioned');
+  assert.equal(getUniformInsigniaSpec('police', 5).pips, 2);
+
+  // 2. Police Powers: Stop & Search, Valid Arrest, Wrongful Arrest, Bribe/Plant Evidence
+  // Deterministic unlawful suspect (hasActiveWarrant: true) & clean suspect (policeClearedYear === year)
+  const suspectNpc = policeInspector.citizens![0];
+  const cleanNpc = policeInspector.citizens![1];
+
+  const policeRun: import('../types/game').GameState = {
+    ...policeInspector,
+    citizens: policeInspector.citizens!.map((c) => {
+      if (c.id === suspectNpc.id) {
+        return { ...c, hasActiveWarrant: true, criminalActivityTag: 'Stolen Vehicle Ring' };
+      }
+      if (c.id === cleanNpc.id) {
+        return { ...c, policeClearedYear: policeInspector.year };
+      }
+      return c;
+    }),
+    people: policeInspector.people!.map((c) => {
+      if (c.id === suspectNpc.id) {
+        return { ...c, hasActiveWarrant: true, criminalActivityTag: 'Stolen Vehicle Ring' };
+      }
+      if (c.id === cleanNpc.id) {
+        return { ...c, policeClearedYear: policeInspector.year };
+      }
+      return c;
+    }),
+  };
+
+  const searchHit = policeStopAndSearch(policeRun, { id: suspectNpc.id, name: suspectNpc.name });
+  assert.equal(searchHit.ok, true);
+  assert.equal(searchHit.foundContraband, true);
+  assert.ok((searchHit.state.forceCareer?.commendations ?? 0) >= 1);
+
+  const arrestValid = policeArrestCitizen(searchHit.state, { id: suspectNpc.id, name: suspectNpc.name });
+  assert.equal(arrestValid.ok, true);
+  assert.equal(arrestValid.validArrest, true);
+  assert.equal(arrestValid.state.forceCareer?.validArrests, 1);
+  assert.ok((arrestValid.state.bankStatement ?? []).some((e) => e.note.includes('Police Case Clearance Bonus')));
+
+  // Wrongful arrest against clean citizen triggers Internal Affairs
+  const arrestWrong = policeArrestCitizen(arrestValid.state, { id: cleanNpc.id, name: cleanNpc.name });
+  assert.equal(arrestWrong.ok, true);
+  assert.equal(arrestWrong.validArrest, false);
+  assert.equal(arrestWrong.state.forceCareer?.wrongfulArrests, 1);
+  assert.equal(arrestWrong.state.forceCareer?.internalAffairsInvestigations, 1);
+  assert.ok((arrestWrong.state.forceCareer?.discipline ?? 100) < (arrestValid.state.forceCareer?.discipline ?? 100));
+
+  // Dirty shortcut bribe (avoid IA catch with high rng) logs to Bank Statement
+  const bribeSuccess = policeAbusePower(
+    arrestValid.state,
+    'take_bribe',
+    { id: cleanNpc.id, name: cleanNpc.name },
+    fixedRng(0.99)
+  );
+  assert.equal(bribeSuccess.ok, true);
+  assert.equal(bribeSuccess.caughtByIA, false);
+  assert.ok(bribeSuccess.state.bankBalance > arrestValid.state.bankBalance);
+  assert.ok((bribeSuccess.state.bankStatement ?? []).some((e) => e.category === 'crime'));
+
+  // 3. Advance Police up to Police Commissioner + verify top-rank NPC dialogue deference
+  let commState: GameState = {
+    ...arrestValid.state,
+    forceCareer: {
+      ...arrestValid.state.forceCareer!,
+      discipline: 99,
+      readiness: 99,
+      yearsInRank: 6,
+    },
+  };
+  for (let i = commState.forceCareer!.rankIndex; i < POLICE_RANKS.length - 1; i++) {
+    const res = promoteForceCareerRank(
+      { ...commState, forceCareer: { ...commState.forceCareer!, discipline: 99, readiness: 99 } },
+      'Command promotion'
+    );
+    assert.equal(res.promoted, true);
+    commState = res.state;
+  }
+  assert.equal(commState.forceCareer?.rankTitle, 'Police Commissioner');
+  assert.equal(isTopForceCommander(commState), 'police');
+  assert.equal(getPlayerRankDialogueTier(commState), 'police_commissioner');
+  assert.equal(getUniformInsigniaSpec('police', 12).tier, 'top_commander');
+
+  const contactRes = savePhoneContact(commState, suspectNpc.id);
+  const waComm = sendWhatsAppMessage(contactRes.state, suspectNpc.id, 'greeting', undefined, fixedRng(0.2));
+  assert.equal(waComm.ok, true);
+  const lastWaReply = waComm.state.whatsappThreads?.[suspectNpc.id]?.messages?.slice(-1)[0]?.text ?? '';
+  assert.ok(
+    lastWaReply.includes('Commissioner') || lastWaReply.includes('Police'),
+    `Expected deferential Police Commissioner reply, got: ${lastWaReply}`
+  );
+
+  // 4. Annual age-up pays Force salary & prevents promotions if criminal record exists
+  const agedPolice = ageUpYear(commState, fixedRng(0.95));
+  assert.ok((agedPolice.bankStatement ?? []).some((e) => e.category === 'salary' && e.type === 'inflow'));
+  assert.equal(agedPolice.forceCareer?.yearsServed, commState.forceCareer!.yearsServed + 1);
+
+  // 5. Military Career: Degree Commissioned entry (2Lt), Operations, Court Martial & Honourable Retirement
+  const milEnlist = enlistInForce(gradBase, 'military').state;
+  assert.equal(milEnlist.forceCareer?.rankTitle, 'Second Lieutenant');
+  assert.equal(milEnlist.forceCareer?.rankIndex, 7);
+  assert.equal(isServingInForce(milEnlist, 'military'), true);
+
+  // Tactical Exercises unlocked for 2Lt; National Security Briefing locked until Brigadier (rank 12)
+  const tacOp = performMilitaryOperation(milEnlist, 'tactical_exercises', 'clean_audit', fixedRng(0.5));
+  assert.equal(tacOp.ok, true);
+  const lockedBrief = performMilitaryOperation(tacOp.state, 'national_security_briefing', 'clean_audit', fixedRng(0.5));
+  assert.equal(lockedBrief.ok, false);
+  assert.ok(lockedBrief.message.includes('Locked'));
+
+  // Advance half-year resets operationsDoneThisHalf
+  const halfAged = advanceHalfYear(tacOp.state, fixedRng(0.95));
+  assert.deepEqual(halfAged.forceCareer?.operationsDoneThisHalf, []);
+
+  // Promote up to Defence Force Commander (rank 16)
+  let cmdState = tacOp.state;
+  for (let i = cmdState.forceCareer!.rankIndex; i < MILITARY_RANKS.length - 1; i++) {
+    const res = promoteForceCareerRank(
+      { ...cmdState, forceCareer: { ...cmdState.forceCareer!, discipline: 99, readiness: 99 } },
+      'BDF promotion'
+    );
+    assert.equal(res.promoted, true);
+    cmdState = res.state;
+  }
+  assert.equal(cmdState.forceCareer?.rankTitle, 'Defence Force Commander');
+  assert.equal(isTopForceCommander(cmdState), 'military');
+  assert.equal(getPlayerRankDialogueTier(cmdState), 'defence_commander');
+  assert.equal(getForcePromotionProgress(cmdState)?.isTopRank, true);
+
+  // Brigadier+ National Security Briefing & Clean Defence Budget Audit work
+  const secBrief = performMilitaryOperation(cmdState, 'national_security_briefing', 'clean_audit', fixedRng(0.5));
+  assert.equal(secBrief.ok, true);
+  const cleanAudit = performMilitaryOperation(secBrief.state, 'defence_budget', 'clean_audit', fixedRng(0.5));
+  assert.equal(cleanAudit.ok, true);
+
+  // Skim procurement caught -> Court Martial discharge
+  const courtMartialed = performMilitaryOperation(secBrief.state, 'defence_budget', 'skim_funds', fixedRng(0.01));
+  assert.equal(courtMartialed.ok, true);
+  assert.equal(courtMartialed.courtMartialed, true);
+  assert.equal(courtMartialed.state.forceCareer?.active, false);
+  assert.equal(courtMartialed.state.forceCareer?.courtMartialed, true);
+  assert.equal(courtMartialed.state.job, null);
+  assert.ok(courtMartialed.state.criminalRecord.includes('Military Procurement Fraud (Court Martial)'));
+
+  // Honourable Retirement from Commander gives gratuity & political clout + heir resets forceCareer
+  const retired = retireForceWithHonour(cleanAudit.state);
+  assert.equal(retired.ok, true);
+  assert.equal(retired.state.forceCareer?.active, false);
+  assert.equal(retired.state.forceCareer?.retiredWithHonor, true);
+  assert.equal(retired.state.enteredPolitics, true);
+  assert.ok(retired.state.bankBalance > cleanAudit.state.bankBalance);
+  assert.ok(retired.state.influence > cleanAudit.state.influence);
+
+  const withHeir: GameState = {
+    ...retired.state,
+    children: [
+      {
+        id: 'heir_force_1',
+        name: 'Tshepo Seretse',
+        age: 22,
+        gender: 'Son',
+        smarts: 72,
+        isHeir: true,
+      },
+    ],
+  };
+  const heirState = continueAsHeir(withHeir, fixedRng(0.5));
+  assert.equal(heirState.forceCareer, null);
+});
+
+test('68. Steep Force promotions, competitive selection boards, specialist courses/badges & NPC reactions', () => {
+  const base = createInitialGameState({
+    playerName: 'Boitumelo Kgosi',
+    countryId: 'kalahari',
+    homeVillageId: 's_maun',
+    partyId: 'BDP',
+  });
+
+  // Catalog sanity: 5 Military + 5 Police specialist courses
+  assert.equal(getCoursesForBranch('military').length, 5);
+  assert.equal(getCoursesForBranch('police').length, 5);
+  assert.equal(FORCE_SPECIALIST_COURSES.length, 10);
+  assert.equal(Object.keys(FORCE_BADGE_SPECS).length, 10);
+
+  // 1. Military enlistment (non-commissioned Private -> junior promo is accessible)
+  const milStart = enlistInForce(
+    { ...base, bankBalance: 120000, stats: { ...base.stats, smarts: 80 }, influence: 65 },
+    'military'
+  );
+  assert.equal(milStart.ok, true);
+  assert.equal(milStart.state.forceCareer?.rankIndex, 0);
+
+  // Air Support Sortie & Commando Raid locked before earning badges
+  const lockedAir = performMilitaryOperation(milStart.state, 'air_support_sortie', 'clean_audit', fixedRng(0.5));
+  assert.equal(lockedAir.ok, false);
+  assert.ok(lockedAir.message.includes('Pilot Wings'));
+
+  // Junior promotion Private -> Lance Corporal requires only 1 yr & moderate discipline
+  const juniorReq = getRankPromotionRequirements('military', 1, []);
+  assert.equal(juniorReq.tierLabel, 'Junior Enlisted');
+  assert.equal(juniorReq.minCourses, 0);
+  assert.equal(juniorReq.boardCompetitive, false);
+
+  const juniorReady: GameState = {
+    ...milStart.state,
+    forceCareer: { ...milStart.state.forceCareer!, yearsInRank: 1, discipline: 68, readiness: 65 },
+  };
+  const juniorReview = attemptForcePromotionReview(juniorReady, fixedRng(0.5));
+  assert.equal(juniorReview.promoted, true);
+  assert.equal(juniorReview.state.forceCareer?.rankTitle, 'Lance Corporal');
+
+  // 2. Pilot Course unlocks Pilot Wings, +P18,000/yr flight pay & Air Support Sortie
+  const pilotRes = completeForceSpecialistCourse(
+    { ...juniorReview.state, actionPoints: 5 },
+    'mil_pilot',
+    fixedRng(0.1)
+  );
+  assert.equal(pilotRes.ok, true);
+  assert.equal(pilotRes.passed, true);
+  assert.equal(hasForceBadge(pilotRes.state, 'pilot_wings'), true);
+  assert.equal(getCoursePayBonus(pilotRes.state.forceCareer), 18000);
+  assert.equal(
+    pilotRes.state.job?.salary,
+    MILITARY_RANKS[1].salary + 18000
+  );
+
+  const airOp = performMilitaryOperation(pilotRes.state, 'air_support_sortie', 'clean_audit', fixedRng(0.5));
+  assert.equal(airOp.ok, true);
+  assert.ok(airOp.state.bankBalance > pilotRes.state.bankBalance);
+
+  // Annual age-up keeps flight pay bonus on job salary
+  const agedMil = ageUpYear(airOp.state, fixedRng(0.95));
+  assert.ok((agedMil.job?.salary ?? 0) >= MILITARY_RANKS[agedMil.forceCareer!.rankIndex].salary + 18000);
+
+  // 3. Technical Corps badge cuts mid-rank yearsInRank requirement by 1 yr & Commando unlocks Commando Raid
+  const baseMidReq = getRankPromotionRequirements('military', 9, []);
+  const techMidReq = getRankPromotionRequirements('military', 9, ['technical_corps']);
+  assert.equal(techMidReq.minYearsInRank, baseMidReq.minYearsInRank - 1);
+
+  const techRes = completeForceSpecialistCourse({ ...airOp.state, actionPoints: 5 }, 'mil_technical_corps', fixedRng(0.1));
+  assert.equal(hasForceBadge(techRes.state, 'technical_corps'), true);
+
+  // Promote up to Corporal (rank 2) to qualify for Special Forces Commando Selection
+  const cplState: GameState = {
+    ...techRes.state,
+    actionPoints: 5,
+    forceCareer: {
+      ...techRes.state.forceCareer!,
+      rankIndex: 2,
+      rankTitle: MILITARY_RANKS[2].title,
+      discipline: 82,
+      readiness: 82,
+    },
+  };
+  const commandoRes = completeForceSpecialistCourse(cplState, 'mil_commando', fixedRng(0.1));
+  assert.equal(commandoRes.passed, true);
+  assert.equal(hasForceBadge(commandoRes.state, 'commando_beret'), true);
+
+  const raidOp = performMilitaryOperation(commandoRes.state, 'commando_raid', 'clean_audit', fixedRng(0.5));
+  assert.equal(raidOp.ok, true);
+  assert.ok(raidOp.state.forceCareer!.medals.some((m) => m.id === 'commando_cross'));
+
+  // 4. Steep Senior Gate: Colonel (rank 12) requires PSC Star & clean scandal history
+  const ltColWithoutPsc: GameState = {
+    ...raidOp.state,
+    influence: 55,
+    forceCareer: {
+      ...raidOp.state.forceCareer!,
+      rankIndex: 11,
+      rankTitle: MILITARY_RANKS[11].title,
+      track: 'commissioned',
+      yearsServed: 10,
+      yearsInRank: 4,
+      discipline: 94,
+      readiness: 90,
+      commendations: 12,
+    },
+  };
+  const blockedColProg = getForcePromotionProgress(ltColWithoutPsc);
+  assert.equal(blockedColProg.canPromoteNow, false);
+  assert.ok((blockedColProg.blockedReason ?? '').includes('PSC Star'));
+
+  // Complete Staff College -> earns psc_star
+  const staffRes = completeForceSpecialistCourse(
+    { ...ltColWithoutPsc, actionPoints: 5 },
+    'mil_staff_college',
+    fixedRng(0.1)
+  );
+  assert.equal(staffRes.passed, true);
+  assert.equal(hasForceBadge(staffRes.state, 'psc_star'), true);
+
+  // Recent scandal blocks senior promotion even with PSC Star
+  const scandalState: GameState = {
+    ...staffRes.state,
+    forceCareer: {
+      ...staffRes.state.forceCareer!,
+      lastScandalYear: staffRes.state.year - 1,
+    },
+  };
+  const scandalProg = getForcePromotionProgress(scandalState);
+  assert.equal(scandalProg.canPromoteNow, false);
+  assert.ok((scandalProg.blockedReason ?? '').includes('Recent IA/scandal'));
+
+  // 5. Competitive Selection Board: Passed Over vs Selected for Top Commander
+  const ltGenWeakBoard: GameState = {
+    ...staffRes.state,
+    influence: 60,
+    stats: { ...staffRes.state.stats, approval: 35 },
+    forceCareer: {
+      ...staffRes.state.forceCareer!,
+      rankIndex: 15,
+      rankTitle: MILITARY_RANKS[15].title,
+      yearsServed: 15,
+      yearsInRank: 4,
+      discipline: 92,
+      readiness: 85,
+      commendations: 14,
+      internalAffairsInvestigations: 2,
+      medals: [
+        ...staffRes.state.forceCareer!.medals,
+        { id: 'border_shield', name: 'Border Shield', awardedYear: 2027, description: 'Border' },
+        { id: 'peacekeeper_star', name: 'Peacekeeper Star', awardedYear: 2028, description: 'SADC' },
+      ],
+    },
+  };
+  const weakBoardInfo = computeForceBoardScore(ltGenWeakBoard, 16);
+  assert.ok(weakBoardInfo.playerScore < 84);
+  const passedOverRes = attemptForcePromotionReview(ltGenWeakBoard, fixedRng(0.95));
+  assert.equal(passedOverRes.promoted, false);
+  assert.equal(passedOverRes.passedOver, true);
+  assert.ok(passedOverRes.message.includes('PASSED OVER'));
+  assert.equal(passedOverRes.state.forceCareer?.promotionPassedOverCount, 1);
+  assert.ok(passedOverRes.state.forceCareer?.lastPromotionBoardNote?.includes('PASSED OVER'));
+
+  // Strong board passes & promotes to Defence Force Commander
+  const ltGenStrongBoard: GameState = {
+    ...ltGenWeakBoard,
+    influence: 88,
+    stats: { ...ltGenWeakBoard.stats, approval: 90 },
+    forceCareer: {
+      ...ltGenWeakBoard.forceCareer!,
+      discipline: 99,
+      readiness: 98,
+      yearsInRank: 6,
+      internalAffairsInvestigations: 0,
+      commendations: 20,
+    },
+  };
+  const selectedRes = attemptForcePromotionReview(ltGenStrongBoard, fixedRng(0.1));
+  assert.equal(selectedRes.promoted, true);
+  assert.equal(selectedRes.passedOver, false);
+  assert.equal(selectedRes.state.forceCareer?.rankTitle, 'Defence Force Commander');
+
+  // 6. Badge-aware NPC Attraction & WhatsApp Greeting Bonus
+  const testNpc = (selectedRes.state.people ?? selectedRes.state.citizens)![0];
+  const noBadgeState: GameState = { ...selectedRes.state, forceCareer: null };
+  const attrNoBadge = evaluateSocialAttraction(noBadgeState, testNpc);
+  const attrWithBadges = evaluateSocialAttraction(selectedRes.state, testNpc);
+  assert.ok(attrWithBadges.chancePct >= attrNoBadge.chancePct);
+  const prestigeSummary = getBadgePrestigeSummary(selectedRes.state);
+  assert.ok(prestigeSummary.prestigeBonus >= 10);
+  assert.ok(Boolean(prestigeSummary.reactionLine));
+
+  // 7. Police Specialist Courses (CID, SSG, Traffic, Cyber, Command College) & ACP+ gating
+  const polStart = enlistInForce(
+    {
+      ...base,
+      degree: 'law',
+      bankBalance: 100000,
+      stats: { ...base.stats, smarts: 82 },
+      influence: 60,
+    },
+    'police'
+  );
+  assert.equal(polStart.state.forceCareer?.rankIndex, 5); // Inspector
+
+  const cidRes = completeForceSpecialistCourse({ ...polStart.state, actionPoints: 6 }, 'pol_cid', fixedRng(0.1));
+  const ssgRes = completeForceSpecialistCourse({ ...cidRes.state, actionPoints: 6 }, 'pol_ssg', fixedRng(0.1));
+  const trafficRes = completeForceSpecialistCourse({ ...ssgRes.state, actionPoints: 6 }, 'pol_traffic', fixedRng(0.1));
+  const cyberRes = completeForceSpecialistCourse({ ...trafficRes.state, actionPoints: 6 }, 'pol_cyber_forensics', fixedRng(0.1));
+  assert.equal(hasForceBadge(cyberRes.state, 'detective_shield'), true);
+  assert.equal(hasForceBadge(cyberRes.state, 'tactical_unit'), true);
+  assert.equal(hasForceBadge(cyberRes.state, 'traffic_wings'), true);
+  assert.equal(hasForceBadge(cyberRes.state, 'cyber_pin'), true);
+
+  // WhatsApp badge reaction for mid-rank decorated officer
+  const savedPol = savePhoneContact(cyberRes.state, testNpc.id);
+  const waPol = sendWhatsAppMessage(savedPol.state, testNpc.id, 'greeting', undefined, fixedRng(0.1));
+  assert.equal(waPol.ok, true);
+  const polReply = waPol.state.whatsappThreads?.[testNpc.id]?.messages?.slice(-1)[0]?.text ?? '';
+  assert.ok(polReply.includes('CID') || polReply.includes('Detective Shield') || polReply.includes('SSG') || polReply.includes('Cybercrime') || polReply.includes('Patrol'));
+
+  // Senior Police ACP (rank 10) blocked without Command Ribbon, unlocked after Command College
+  const snrSuptNoCmd: GameState = {
+    ...cyberRes.state,
+    forceCareer: {
+      ...cyberRes.state.forceCareer!,
+      rankIndex: 9,
+      rankTitle: POLICE_RANKS[9].title,
+      yearsServed: 9,
+      yearsInRank: 3,
+      discipline: 88,
+      readiness: 84,
+      commendations: 8,
+      medals: [
+        { id: 'police_commendation', name: 'Police Commendation', awardedYear: 2027, description: 'Arrests' },
+      ],
+    },
+  };
+  const acpBlocked = getForcePromotionProgress(snrSuptNoCmd);
+  assert.equal(acpBlocked.canPromoteNow, false);
+  assert.ok((acpBlocked.blockedReason ?? '').includes('Command Ribbon'));
+
+  const cmdCollegeRes = completeForceSpecialistCourse({ ...snrSuptNoCmd, actionPoints: 5 }, 'pol_command_college', fixedRng(0.1));
+  assert.equal(hasForceBadge(cmdCollegeRes.state, 'command_ribbon'), true);
+  const acpReady = getForcePromotionProgress(cmdCollegeRes.state);
+  assert.equal(acpReady.canPromoteNow, true);
+});
+
+
+
 
 
 

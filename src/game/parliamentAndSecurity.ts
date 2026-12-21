@@ -39,11 +39,15 @@ import { syncOfficialResidence } from './housingSystems';
 import {
   deriveRoute,
   getParliamentLeadershipInfo,
+  getPartyName,
   getPartyShort,
   normalizePartySeats,
   syncSeatTotals,
 } from './hardcoreSystems';
-import { syncPoliticalRolesAndTitles } from './partyStructures';
+import {
+  isPlayerLeaderOfParty,
+  syncPoliticalRolesAndTitles,
+} from './partyStructures';
 import { publishChronicleArticle } from './chronicleSystem';
 import { syncRivalsForTier } from './rebalanceSystems';
 
@@ -124,7 +128,7 @@ export function createGeneralElectionTally(
     }
 
     // Player charisma / scandals / endorsements shift player's party
-    if (state.office >= 1 || state.isPartyLeader) {
+    if (state.office >= 1 || isPlayerLeaderOfParty(state, state.playerPartyId)) {
       const playerShift =
         approvalSwing +
         (dist.endorsedNpcId ? 4 : 0) +
@@ -223,17 +227,13 @@ export function createGeneralElectionTally(
     (s) => s.role === 'leader'
   );
 
-  const playerIsRulingLeader =
-    state.playerPartyId === nextRulingPartyId &&
-    (state.isPartyLeader || state.playerPartyRole === 'leader');
+  const playerIsRulingLeader = isPlayerLeaderOfParty(state, nextRulingPartyId);
   const playerIsRulingVp =
     state.playerPartyId === nextRulingPartyId &&
     state.playerPartyRole === 'vice_president' &&
     !playerIsRulingLeader;
   const playerIsOppLeader =
-    state.office >= 3 &&
-    state.playerPartyId === nextOfficialOppPartyId &&
-    (state.isPartyLeader || state.playerPartyRole === 'leader');
+    state.office >= 3 && isPlayerLeaderOfParty(state, nextOfficialOppPartyId);
 
   const presidentName = playerIsRulingLeader
     ? state.playerName
@@ -249,10 +249,13 @@ export function createGeneralElectionTally(
       `${pickRandom(FIRST_NAMES, rng)} ${pickRandom(LAST_NAMES, rng)}`;
 
   const rulingShort = getPartyShort(nextRulingPartyId, state.customParty);
+  const rulingFullName = getPartyName(nextRulingPartyId, state.customParty);
   const oppShort = getPartyShort(nextOfficialOppPartyId, state.customParty);
   const rulingSeatCount = finalSeats[nextRulingPartyId];
 
-  const summary = hungParliament
+  const summary = playerIsRulingLeader
+    ? `${hungParliament ? 'PLURALITY VICTORY' : 'MAJORITY VICTORY'} — As leader of ${rulingFullName} (${rulingSeatCount}/${TOTAL_PARLIAMENT_SEATS} seats${hungParliament ? ', governing plurality' : ''}), ${state.playerName} has been elected President of Botswana! ${oppShort} (${finalSeats[nextOfficialOppPartyId]}) leads the Official Opposition.`
+    : hungParliament
     ? `${rulingShort} led with ${rulingSeatCount}/${TOTAL_PARLIAMENT_SEATS} seats (short of ${PARLIAMENT_MAJORITY_SEATS} majority) — coalition talks ahead; ${oppShort} forms Official Opposition.`
     : `${rulingShort} won a Parliamentary majority with ${rulingSeatCount}/${TOTAL_PARLIAMENT_SEATS} seats! ${presidentName} claims the Presidency${playerIsRulingVp ? ` (with ${state.playerName} elevated as Vice President)` : ''}; ${oppShort} (${finalSeats[nextOfficialOppPartyId]}) leads the Official Opposition.`;
 
@@ -302,8 +305,8 @@ export function createGeneralElectionTally(
     presidentName,
     vicePresidentName,
     leaderOfOppositionName,
-    playerBecamePresident: playerIsRulingLeader && !hungParliament,
-    playerBecameVicePresident: playerIsRulingVp && !hungParliament,
+    playerBecamePresident: playerIsRulingLeader,
+    playerBecameVicePresident: playerIsRulingVp,
     playerBecameOppositionLeader: playerIsOppLeader,
     hungParliament,
     revealedDistrictCount: 1,
@@ -338,17 +341,17 @@ export function finalizeGeneralElectionTally(
   const synced = syncSeatTotals(tally.finalSeats, newRuling);
   const nextRoute = deriveRoute(state.playerPartyId, newRuling);
 
-  const playerIsRulingLeader =
-    state.playerPartyId === newRuling &&
-    (state.isPartyLeader || state.playerPartyRole === 'leader');
+  // Step B: Authoritative national parliamentary tally & leadership match
+  const playerIsRulingLeader = isPlayerLeaderOfParty(state, newRuling);
   const playerIsRulingVp =
     state.playerPartyId === newRuling &&
     state.playerPartyRole === 'vice_president' &&
     !playerIsRulingLeader;
   const partyWonMajority = synced.rulingSeats >= PARLIAMENT_MAJORITY_SEATS;
 
-  const playerWonPres = playerIsRulingLeader && partyWonMajority;
-  const playerWonVp = playerIsRulingVp && partyWonMajority;
+  // Unconditional Rule: Leader of the Ruling Party (majority OR governing plurality) IS President.
+  const playerWonPres = playerIsRulingLeader;
+  const playerWonVp = playerIsRulingVp;
 
   const lostPresidency = state.office === 6 && !playerWonPres;
   const lostVp =
@@ -356,7 +359,7 @@ export function finalizeGeneralElectionTally(
   let nextOffice: OfficeId = state.office;
   let nextMinistry = state.ministry;
 
-  // Apply deterministic local General Election race outcome first (highest % won!)
+  // Step A: Apply local General Election constituency/ward outcome first (highest % won!)
   const localPerf = tally.playerPerformance;
   if (localPerf) {
     if (localPerf.won) {
@@ -367,6 +370,7 @@ export function finalizeGeneralElectionTally(
     }
   }
 
+  // Step C: Authoritative Government Formation / Presidential Election check ALWAYS overrides MP
   if (playerWonPres) {
     nextOffice = 6;
     nextMinistry = null;
@@ -393,7 +397,7 @@ export function finalizeGeneralElectionTally(
     `${pickRandom(FIRST_NAMES, rng)} ${pickRandom(LAST_NAMES, rng)}`;
 
   const carriedDefenseTier =
-    localPerf && localPerf.won && nextOffice >= 1 && nextOffice <= 3
+    !playerWonPres && !playerWonVp && localPerf && localPerf.won && nextOffice >= 1 && nextOffice <= 3
       ? officeIdToContestedTier(nextOffice)
       : null;
   const carriedOfficeId =
@@ -416,8 +420,10 @@ export function finalizeGeneralElectionTally(
       ...state,
       office: nextOffice,
       highestOffice: Math.max(state.highestOffice, nextOffice) as GameState['highestOffice'],
-      route: nextRoute,
+      route: playerWonPres ? 'ruling' : nextRoute,
       ministry: nextMinistry,
+      isPartyLeader: playerWonPres ? true : state.isPartyLeader,
+      playerPartyRole: playerWonPres ? 'leader' : state.playerPartyRole,
       lastGeneralElectionYear: state.year,
       nextGeneralElectionYear: nextScheduleYear,
       lastPrimaryAlertYear: null,
@@ -476,12 +482,15 @@ export function finalizeGeneralElectionTally(
   );
 
   if (playerWonPres) {
+    const winPartyName = getPartyName(newRuling, nextState.customParty);
+    const winPartyShort = getPartyShort(newRuling, nextState.customParty);
+    const victoryTag = partyWonMajority ? 'MAJORITY VICTORY' : 'PLURALITY VICTORY';
     nextState = publishChronicleArticle(nextState, {
       year: nextState.year,
       section: 'milestone',
       kicker: 'State House Edition',
-      headline: `${nextState.playerName} Sworn In as President of the Republic`,
-      body: `${getPartyShort(newRuling, nextState.customParty)} captured ${synced.rulingSeats}/${TOTAL_PARLIAMENT_SEATS} seats in the General Election, elevating Party Leader ${nextState.playerName} to the Presidency.`,
+      headline: `${nextState.playerName} Sworn In as President of Botswana (${nextState.year})`,
+      body: `${victoryTag} (${nextState.year}): ${winPartyName} (${winPartyShort}) captured ${synced.rulingSeats}/${TOTAL_PARLIAMENT_SEATS} seats in the General Election, elevating Party Leader ${nextState.playerName} to the Presidency of Botswana.`,
       isPlayerStory: true,
       isLead: true,
     });

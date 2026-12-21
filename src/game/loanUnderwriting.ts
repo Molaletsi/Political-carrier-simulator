@@ -797,6 +797,11 @@ interface SheriffSeizureWorkingState {
   soccerLeague: GameState['soccerLeague'];
   bankStatement: BankStatementEntry[];
   chronicleArticles: ChronicleArticle[];
+  lenderDefaultHistory?: GameState['lenderDefaultHistory'];
+  citizens?: GameState['citizens'];
+  politicians?: GameState['politicians'];
+  people?: GameState['people'];
+  phoneContacts?: GameState['phoneContacts'];
 }
 
 function runSheriffSeizureOnLoan(
@@ -1215,6 +1220,11 @@ export function executeDeputySheriffSeizure(
       : undefined,
     bankStatement: [...(state.bankStatement ?? [])],
     chronicleArticles: [...(state.chronicleArticles ?? [])],
+    lenderDefaultHistory: state.lenderDefaultHistory ? { ...state.lenderDefaultHistory } : undefined,
+    citizens: state.citizens,
+    politicians: state.politicians,
+    people: state.people,
+    phoneContacts: state.phoneContacts,
   };
 
   const loanCopy: BankLoanRecord = { ...target };
@@ -1276,6 +1286,129 @@ export function executeDeputySheriffSeizure(
       seizedItems: result.seizedItems,
       scandalPenaltyText: result.scandalPenaltyText,
     },
+  };
+}
+
+/**
+ * Triggers a Deputy Sheriff threatening phone call & WhatsApp warning before asset seizure.
+ * Strictly exempts Student Loans. Respects P10,000+ dormant judgment rule.
+ */
+export function triggerSheriffWarning(
+  state: GameState,
+  loanId: string,
+  channel: 'call' | 'whatsapp' = 'call',
+  rng: Rng = Math.random
+): GameState {
+  const active = getActiveLoans(state);
+  const target = active.find((l) => l.id === loanId);
+  if (!target || target.type === 'student' || target.interestRate <= 0) {
+    return state;
+  }
+  const dlg = pickDialogueForState(state, 'sheriff', 'threatening_warning', rng);
+  const isDormantProtected =
+    target.delinquencyStage === 'dormant_judgment' &&
+    state.bankBalance < DORMANT_JUDGMENT_CASH_THRESHOLD &&
+    !hasSeizableAssets(state);
+  const warningText = isDormantProtected
+    ? `${dlg.text} (Dormant watch active — no seizure until balance passes ${formatMoney(DORMANT_JUDGMENT_CASH_THRESHOLD)} or you acquire assets.)`
+    : dlg.text;
+
+  const updatedLoans = active.map((l) =>
+    l.id === loanId
+      ? {
+          ...l,
+          sheriffWarningsSent: (l.sheriffWarningsSent ?? 0) + 1,
+          lastSheriffWarningYear: state.year,
+        }
+      : l
+  );
+
+  const sheriffThreadId = `sheriff_${loanId}`;
+  const prevThread = state.whatsappThreads?.[sheriffThreadId];
+  const nextThreads = {
+    ...(state.whatsappThreads ?? {}),
+    [sheriffThreadId]: {
+      contactId: sheriffThreadId,
+      contactName: 'Deputy Sheriff — High Court',
+      phoneNumber: '391 7740',
+      unreadCount: (prevThread?.unreadCount ?? 0) + 1,
+      messages: [
+        ...(prevThread?.messages ?? []),
+        {
+          id: `wa_shf_${state.year}_${Math.random().toString(36).slice(2, 6)}`,
+          sender: 'contact' as const,
+          text: warningText,
+          year: state.year,
+          timestamp: `Yr ${state.year} · Official Warning`,
+        },
+      ].slice(-20),
+    },
+  };
+
+  return {
+    ...state,
+    loans: updatedLoans,
+    spokenDialogueHistory: dlg.spokenDialogueHistory,
+    whatsappThreads: nextThreads,
+    unreadWhatsApp: (state.unreadWhatsApp ?? 0) + 1,
+    phoneCallLog: [
+      {
+        id: `call_shf_${state.year}_${Math.random().toString(36).slice(2, 7)}`,
+        callerName: 'Deputy Sheriff — High Court',
+        phoneNumber: '391 7740',
+        direction: 'incoming' as const,
+        summary: `Sheriff Warning (${formatMoney(target.balance)}): "${warningText}"`,
+        year: state.year,
+        timestamp: `Yr ${state.year}`,
+        isScandalOrDebt: true,
+      },
+      ...(state.phoneCallLog ?? []),
+    ].slice(0, 50),
+    logs: [
+      makeLog(
+        state.age,
+        state.year,
+        'scandal',
+        `DEPUTY SHERIFF WARNING: ${target.label}`,
+        warningText
+      ),
+      ...state.logs,
+    ].slice(0, 80),
+    activeModal:
+      channel === 'call'
+        ? {
+            type: 'incoming_call',
+            call: {
+              loanId: target.id,
+              callerKind: 'sheriff',
+              callerName: 'Deputy Sheriff',
+              callerBadge: 'High Court Execution Officer',
+              roleTitle: 'Deputy Sheriff',
+              phoneNumber: '391 7740',
+              direction: 'incoming',
+              callSubject: 'sheriff_warning',
+              amountOwed: Math.round(target.balance),
+              dueYear: state.year,
+              lineText: warningText,
+              situation: 'threatening_warning',
+              phase: 'ringing',
+              extensionAllowed: !target.extensionUsed,
+            },
+          }
+        : {
+            type: 'phone_text_message',
+            message: {
+              loanId: target.id,
+              senderKind: 'sheriff',
+              senderName: 'Deputy Sheriff',
+              senderBadge: 'High Court Writ Notice',
+              timestamp: `Yr ${state.year} · WhatsApp`,
+              amountOwed: Math.round(target.balance),
+              dueYear: state.year,
+              messageText: warningText,
+              extensionAllowed: !target.extensionUsed,
+            },
+          },
   };
 }
 
@@ -1616,6 +1749,11 @@ export function processAnnualLoansAndEnforcement(
   extraGrievances: GrievanceItem[];
   extraCallLogs: PhoneCallLogEntry[];
   pendingModal: ActiveModal | null;
+  lenderDefaultHistory?: GameState['lenderDefaultHistory'];
+  citizens?: GameState['citizens'];
+  politicians?: GameState['politicians'];
+  people?: GameState['people'];
+  phoneContacts?: GameState['phoneContacts'];
 } {
   const extraLogs: LifeLogEntry[] = [];
   const extraGrievances: GrievanceItem[] = [];
@@ -1776,6 +1914,58 @@ export function processAnnualLoansAndEnforcement(
           loan.judgmentOriginYear = loan.judgmentOriginYear ?? nextYear;
           loan.garnisheeActive = false;
         } else if (
+          effectiveStage === 'summons_issued' &&
+          !isDormant &&
+          !missedCourtPlan &&
+          !loan.courtOrderActive &&
+          loan.yearsMissedPayment === 3 &&
+          (loan.sheriffWarningsSent ?? 0) === 0
+        ) {
+          // Pre-seizure Deputy Sheriff Threatening Call & WhatsApp Warning!
+          loan.sheriffWarningsSent = 1;
+          loan.lastSheriffWarningYear = nextYear;
+          const warnDlg = pickDialogueForState(state, 'sheriff', 'threatening_warning', rng);
+          extraCallLogs.push({
+            id: `call_shf_${nextYear}_${loan.id}`,
+            callerName: 'Deputy Sheriff — High Court',
+            phoneNumber: '391 7740',
+            direction: 'incoming',
+            summary: `Sheriff Warning (${formatMoney(loan.balance)}): "${warnDlg.text}"`,
+            year: nextYear,
+            timestamp: `Yr ${nextYear}`,
+            isScandalOrDebt: true,
+          });
+          extraLogs.push(
+            makeLog(
+              nextAge,
+              nextYear,
+              'scandal',
+              `DEPUTY SHERIFF WARNING: ${loan.label}`,
+              warnDlg.text
+            )
+          );
+          if (!pendingModal) {
+            pendingModal = {
+              type: 'incoming_call',
+              call: {
+                loanId: loan.id,
+                callerKind: 'sheriff',
+                callerName: 'Deputy Sheriff',
+                callerBadge: 'High Court Execution Officer',
+                roleTitle: 'Deputy Sheriff',
+                phoneNumber: '391 7740',
+                direction: 'incoming',
+                callSubject: 'sheriff_warning',
+                amountOwed: Math.round(loan.balance),
+                dueYear: nextYear,
+                lineText: warnDlg.text,
+                situation: 'threatening_warning',
+                phase: 'ringing',
+                extensionAllowed: !loan.extensionUsed,
+              },
+            };
+          }
+        } else if (
           (isDormant && hasSeizableAssets(working)) ||
           missedCourtPlan ||
           (effectiveStage === 'summons_issued' &&
@@ -1822,6 +2012,49 @@ export function processAnnualLoansAndEnforcement(
                 : undefined
             );
             extraLogs.push(...seizure.extraLogs);
+            if (loan.creditorType === 'ally') {
+              const hist = { ...(working.lenderDefaultHistory ?? {}) };
+              if (loan.creditorId) hist[loan.creditorId] = (hist[loan.creditorId] ?? 0) + 1;
+              if (loan.creditorName) {
+                hist[`name:${loan.creditorName.trim().toLowerCase()}`] =
+                  (hist[`name:${loan.creditorName.trim().toLowerCase()}`] ?? 0) + 1;
+              }
+              working.lenderDefaultHistory = hist;
+              const matchCreditor = (e: { id: string; name: string }) =>
+                Boolean(
+                  (loan.creditorId && e.id === loan.creditorId) ||
+                    (loan.creditorName &&
+                      e.name.trim().toLowerCase() === loan.creditorName.trim().toLowerCase())
+                );
+              if (working.citizens) {
+                working.citizens = working.citizens.map((p) =>
+                  matchCreditor(p)
+                    ? { ...p, hasDefaultedToPlayer: true, defaultedToMeCount: (p.defaultedToMeCount ?? 0) + 1 }
+                    : p
+                );
+              }
+              if (working.politicians) {
+                working.politicians = working.politicians.map((p) =>
+                  matchCreditor(p)
+                    ? { ...p, hasDefaultedToPlayer: true, defaultedToMeCount: (p.defaultedToMeCount ?? 0) + 1 }
+                    : p
+                );
+              }
+              if (working.people) {
+                working.people = working.people.map((p) =>
+                  matchCreditor(p)
+                    ? { ...p, hasDefaultedToPlayer: true, defaultedToMeCount: (p.defaultedToMeCount ?? 0) + 1 }
+                    : p
+                );
+              }
+              if (working.phoneContacts) {
+                working.phoneContacts = working.phoneContacts.map((c) =>
+                  matchCreditor(c)
+                    ? { ...c, hasDefaultedToPlayer: true, defaultedToMeCount: (c.defaultedToMeCount ?? 0) + 1 }
+                    : c
+                );
+              }
+            }
             creditScore = clamp(creditScore - 45, 300, 850);
             approvalDelta -= 10;
             integrityDelta -= 5;
@@ -2136,6 +2369,11 @@ export function processAnnualLoansAndEnforcement(
     soccerLeague: working.soccerLeague,
     bankStatement: working.bankStatement,
     chronicleArticles: working.chronicleArticles,
+    lenderDefaultHistory: working.lenderDefaultHistory,
+    citizens: working.citizens,
+    politicians: working.politicians,
+    people: working.people,
+    phoneContacts: working.phoneContacts,
     creditScore,
     approvalDelta,
     integrityDelta,

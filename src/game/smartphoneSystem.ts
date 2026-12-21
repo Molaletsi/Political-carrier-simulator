@@ -1,4 +1,4 @@
-import { pickDialogueForState } from '../data/characterDialogues';
+import { getPlayerRankDialogueTier, pickDialogueForState } from '../data/characterDialogues';
 import type {
   ActiveAffairRecord,
   BankLoanRecord,
@@ -15,11 +15,19 @@ import type {
 import {
   borrowFromAlly,
   computeAllyBorrowOffer,
+  demandNpcLoanPayment,
   getAllyWealthTier,
+  getNpcGrudge,
+  isPlayerSpouse,
   repayAllyLoan,
   resolveIncomingCallChoice,
+  respondToNpcBorrowRequest,
+  sueNpcDebtorInCourt,
 } from './allyLoans';
+import { fireBusinessManager, sueManagerInCourt } from './businessOperations';
 import { maybePublishPlayerStory } from './chronicleSystem';
+import { getBadgePrestigeSummary } from './forceCareers';
+import { resolveAssaultArrestCall } from './legalSystem';
 import {
   getActiveLoans,
   getNonTenderDebtTotal,
@@ -29,6 +37,7 @@ import {
 import {
   isRestrictedFromRomance,
   normalizeNpcDemographics,
+  recordBetrayedSpouseGrudge,
   shouldPromoteToAlly,
   syncPeoplePools,
 } from './peopleSystem';
@@ -178,6 +187,8 @@ function applyContactAndPoolPatch(
     muted?: boolean;
     insultCount?: number;
     sourceTag?: PhoneContact['sourceTag'];
+    exposedPlayerOnFacebook?: boolean;
+    isAlly?: boolean;
   }
 ): Partial<GameState> {
   const patchNpc = (p: SocialNpc): SocialNpc => {
@@ -191,9 +202,16 @@ function applyContactAndPoolPatch(
       relationshipType: patch.relationshipType ?? p.relationshipType,
       activeSecretAffair:
         patch.activeAffair !== undefined ? patch.activeAffair : p.activeSecretAffair,
+      exposedPlayerOnFacebook:
+        patch.exposedPlayerOnFacebook !== undefined
+          ? patch.exposedPlayerOnFacebook
+          : p.exposedPlayerOnFacebook,
       lastInteractionYear: state.year,
     };
-    return { ...updated, isAlly: shouldPromoteToAlly(updated) };
+    return {
+      ...updated,
+      isAlly: patch.isAlly !== undefined ? patch.isAlly : shouldPromoteToAlly(updated),
+    };
   };
 
   const synced = syncPeoplePools(
@@ -215,6 +233,11 @@ function applyContactAndPoolPatch(
           insultCount:
             patch.insultCount !== undefined ? patch.insultCount : c.insultCount,
           sourceTag: patch.sourceTag ?? c.sourceTag,
+          exposedPlayerOnFacebook:
+            patch.exposedPlayerOnFacebook !== undefined
+              ? patch.exposedPlayerOnFacebook
+              : c.exposedPlayerOnFacebook,
+          ...(patch.isAlly !== undefined ? { isAlly: patch.isAlly } : {}),
         }
       : c
   );
@@ -557,10 +580,30 @@ function handlePhoneFlirtOutcome(
     };
   }
 
+  if (getNpcGrudge(state, contact)) {
+    const dlg = pickDialogueForState(state, 'ally', 'betrayed_grudge', rng);
+    const patch = applyContactAndPoolPatch(state, contact.id, {
+      trust: clamp(contact.trust - 10),
+      affection: clamp(contact.affection - 10),
+    });
+    return {
+      state: { ...state, ...patch, spokenDialogueHistory: dlg.spokenDialogueHistory },
+      ok: false,
+      accepted: false,
+      message: `${contact.name}: "${dlg.text}"`,
+      replyText: dlg.text,
+    };
+  }
+
   const isMarried =
     contact.relationshipStatus === 'married' && state.spouse?.spouseNpcId !== contact.id;
   const isInRel = contact.relationshipStatus === 'in_relationship';
-  const baseOdds = 45 + (contact.affection - 30) * 0.65 - (isMarried ? 24 : isInRel ? 10 : 0);
+  const badgePrestige = getBadgePrestigeSummary(state);
+  const baseOdds =
+    45 +
+    (contact.affection - 30) * 0.65 +
+    Math.round(badgePrestige.prestigeBonus * 0.6) -
+    (isMarried ? 24 : isInRel ? 10 : 0);
   const accepted = rng() * 100 < clamp(baseOdds, 12, 88);
 
   if (accepted) {
@@ -588,7 +631,7 @@ function handlePhoneFlirtOutcome(
     const replyText = isMarried
       ? `Haha... keep this between us. ${contact.spouseName ?? 'My spouse'} must NEVER see these texts.`
       : `Stop making me smile like this! Maybe we can meet up away from the cameras soon.`;
-    const nextState: GameState = {
+    let nextState: GameState = {
       ...state,
       ...patch,
       hasAffair: isMarried || Boolean(state.spouse && state.spouse.name !== contact.name) ? true : state.hasAffair,
@@ -610,6 +653,12 @@ function handlePhoneFlirtOutcome(
         ...state.logs,
       ].slice(0, 80),
     };
+    if (isMarried && contact.spouseName) {
+      nextState = {
+        ...nextState,
+        ...recordBetrayedSpouseGrudge(nextState, contact.spouseName, 'affair', contact.name),
+      };
+    }
     return {
       state: nextState,
       ok: true,
@@ -627,6 +676,7 @@ function handlePhoneFlirtOutcome(
     const patch = applyContactAndPoolPatch(state, contact.id, {
       trust: clamp(contact.trust - 22),
       affection: clamp(contact.affection - 18),
+      exposedPlayerOnFacebook: true,
     });
     const leakPost: FacebookPost = {
       id: `fb_married_flirt_${state.year}_${Math.random().toString(36).slice(2, 7)}`,
@@ -818,7 +868,9 @@ function handleTrashTalkOutcome(
   reportedToPolice: boolean;
   message: string;
 } {
-  const dlg = pickDialogueForState(state, 'ally', 'trash_talk_comeback', rng);
+  const rankTier = getPlayerRankDialogueTier(state);
+  const rankSituation = `trash_talk_${rankTier}`;
+  const dlg = pickDialogueForState(state, 'ally', rankSituation, rng);
   const nextTrust = clamp(contact.trust - 16);
   const nextAff = clamp(contact.affection - 14);
   const nextInsultCount = (contact.insultCount ?? 0) + 1;
@@ -900,6 +952,12 @@ function handleTrashTalkOutcome(
   };
 
   if (leaked) {
+    if (contact.spouseName) {
+      nextState = {
+        ...nextState,
+        ...recordBetrayedSpouseGrudge(nextState, contact.spouseName, 'flirted', contact.name),
+      };
+    }
     const pub = maybePublishPlayerStory(nextState, {
       section: 'scandal',
       kicker: 'Leaked Audio/Chat',
@@ -966,8 +1024,42 @@ export function performPhoneCall(
   });
 
   if (action === 'chat') {
-    const dlg = pickDialogueForState(state, 'ally', 'whatsapp_chat', rng);
-    const nextTrust = clamp(contact.trust + 4);
+    if (getNpcGrudge(state, contact)) {
+      const dlg = pickDialogueForState(state, 'ally', 'betrayed_grudge', rng);
+      const patch = applyContactAndPoolPatch(state, contact.id, {
+        trust: clamp(contact.trust - 6),
+      });
+      const nextState = addCallEntry(
+        {
+          ...state,
+          ...patch,
+          spokenDialogueHistory: dlg.spokenDialogueHistory,
+        },
+        `Hostile grudge call (${contact.phoneNumber}): "${dlg.text}"`,
+        true
+      );
+      return {
+        state: nextState,
+        ok: false,
+        quote: dlg.text,
+        message: `${contact.name}: "${dlg.text}" (-6 Trust)`,
+      };
+    }
+    const topBranch =
+      state.forceCareer?.active && state.forceCareer.branch === 'police' && state.forceCareer.rankIndex >= 12
+        ? 'force_top_rank_greeting_police'
+        : state.forceCareer?.active && state.forceCareer.branch === 'military' && state.forceCareer.rankIndex >= 16
+        ? 'force_top_rank_greeting_military'
+        : null;
+    const badgePrestige = getBadgePrestigeSummary(state);
+    const hasBadgeBoost = !topBranch && badgePrestige.prestigeBonus >= 4;
+    const badgeMention =
+      hasBadgeBoost && badgePrestige.reactionLine && rng() < 0.45
+        ? ` · ${badgePrestige.reactionLine}`
+        : '';
+    const dlg = pickDialogueForState(state, 'ally', topBranch ?? 'whatsapp_chat', rng);
+    const trustGain = topBranch ? 6 : hasBadgeBoost ? 5 : 4;
+    const nextTrust = clamp(contact.trust + trustGain);
     const nextAff = clamp(contact.affection + 4);
     const patch = applyContactAndPoolPatch(state, contact.id, {
       trust: nextTrust,
@@ -978,7 +1070,7 @@ export function performPhoneCall(
         ...state,
         ...patch,
         spokenDialogueHistory: dlg.spokenDialogueHistory,
-        popularityScore: clamp((state.popularityScore ?? 15) + ((contact.popularity ?? 40) >= 75 ? 1 : 0)),
+        popularityScore: clamp((state.popularityScore ?? 15) + ((contact.popularity ?? 40) >= 75 || topBranch ? 1 : 0)),
       },
       `Friendly call (${contact.phoneNumber}): "${dlg.text}"`
     );
@@ -986,14 +1078,14 @@ export function performPhoneCall(
       state: nextState,
       ok: true,
       quote: dlg.text,
-      message: `${contact.name}: "${dlg.text}" (+4 Trust, +4 Affection)`,
+      message: `${contact.name}: "${dlg.text}" (+${trustGain} Trust, +4 Affection)${badgeMention}`,
     };
   }
 
   if (action === 'borrow') {
     const offer = computeAllyBorrowOffer(state, contact.id);
     const targetAmt = borrowAmount ?? offer.suggestedAmounts[0] ?? 1000;
-    const res = borrowFromAlly(state, contact.id, targetAmt);
+    const res = borrowFromAlly(state, contact.id, targetAmt, rng);
     const nextState = addCallEntry(
       res.state,
       res.ok ? `Borrowed ${fmt(targetAmt)} on call.` : `Loan call declined: ${res.message}`,
@@ -1069,14 +1161,47 @@ export function sendWhatsAppMessage(
   });
 
   if (action === 'greeting') {
-    const dlg = pickDialogueForState(state, 'ally', 'whatsapp_chat', rng);
+    if (getNpcGrudge(state, contact)) {
+      const dlg = pickDialogueForState(state, 'ally', 'betrayed_grudge', rng);
+      const patch = applyContactAndPoolPatch(state, contact.id, {
+        trust: clamp(contact.trust - 6),
+      });
+      const nextThreads = appendWhatsAppMessages(state.whatsappThreads, contact.id, [
+        mkPlayerMsg(`Dumela ${contact.name.split(' ')[0]}! Checking in — how are things?`),
+        mkReplyMsg(dlg.text),
+      ]);
+      return {
+        state: {
+          ...state,
+          ...patch,
+          spokenDialogueHistory: dlg.spokenDialogueHistory,
+          whatsappThreads: nextThreads,
+        },
+        ok: false,
+        message: `${contact.name}: "${dlg.text}" (-6 Trust)`,
+      };
+    }
+    const topBranch =
+      state.forceCareer?.active && state.forceCareer.branch === 'police' && state.forceCareer.rankIndex >= 12
+        ? 'force_top_rank_greeting_police'
+        : state.forceCareer?.active && state.forceCareer.branch === 'military' && state.forceCareer.rankIndex >= 16
+        ? 'force_top_rank_greeting_military'
+        : null;
+    const badgePrestige = getBadgePrestigeSummary(state);
+    const hasBadgeBoost = !topBranch && badgePrestige.prestigeBonus >= 4;
+    const showBadgeReaction = hasBadgeBoost && Boolean(badgePrestige.reactionLine) && rng() < 0.5;
+    const dlg = pickDialogueForState(state, 'ally', topBranch ?? 'whatsapp_chat', rng);
+    const trustGain = topBranch ? 5 : hasBadgeBoost ? 4 : 3;
     const patch = applyContactAndPoolPatch(state, contact.id, {
-      trust: clamp(contact.trust + 3),
+      trust: clamp(contact.trust + trustGain),
       affection: clamp(contact.affection + 3),
     });
+    const replyText = showBadgeReaction
+      ? `${dlg.text} (${badgePrestige.reactionLine})`
+      : dlg.text;
     const nextThreads = appendWhatsAppMessages(state.whatsappThreads, contact.id, [
       mkPlayerMsg(`Dumela ${contact.name.split(' ')[0]}! Checking in — how are things in ${contact.town}?`),
-      mkReplyMsg(dlg.text),
+      mkReplyMsg(replyText),
     ]);
     return {
       state: {
@@ -1086,7 +1211,7 @@ export function sendWhatsAppMessage(
         whatsappThreads: nextThreads,
       },
       ok: true,
-      message: `${contact.name} replied on WhatsApp (+3 Trust, +3 Affection).`,
+      message: `${contact.name} replied on WhatsApp (+${trustGain} Trust, +3 Affection).`,
     };
   }
 
@@ -1116,14 +1241,17 @@ export function sendWhatsAppMessage(
   if (action === 'ask_loan') {
     const offer = computeAllyBorrowOffer(state, contact.id);
     const reqAmt = amount ?? offer.suggestedAmounts[0] ?? 1000;
-    const res = borrowFromAlly(state, contact.id, reqAmt);
+    const res = borrowFromAlly(state, contact.id, reqAmt, rng);
+    const replyLine = res.ok
+      ? `Sent ${fmt(reqAmt)} to your bank account. Just do not vanish by ${offer.dueYear}!`
+      : res.message;
     const nextThreads = appendWhatsAppMessages(res.state.whatsappThreads, contact.id, [
-      mkPlayerMsg(`Quick favor — could you spot me ${fmt(reqAmt)} until next cycle?`),
-      mkReplyMsg(
-        res.ok
-          ? `Sent ${fmt(reqAmt)} to your bank account. Just do not vanish by ${offer.dueYear}!`
-          : offer.reason
+      mkPlayerMsg(
+        offer.isSpouseBlocked
+          ? `Hey, could I sign a personal loan from you for ${fmt(reqAmt)}?`
+          : `Quick favor — could you spot me ${fmt(reqAmt)} until next cycle?`
       ),
+      mkReplyMsg(replyLine),
     ]);
     return {
       state: { ...res.state, whatsappThreads: nextThreads },
@@ -1281,8 +1409,14 @@ export function initiateOutgoingCall(
         dueYear: existingLoan?.dueYear ?? state.year + 1,
         lineText: contact.blocked
           ? `${contact.name} has blocked your number.`
+          : getNpcGrudge(state, contact)
+          ? pickDialogueForState(state, 'ally', 'betrayed_grudge', rng).text
+          : state.forceCareer?.active && state.forceCareer.branch === 'police' && state.forceCareer.rankIndex >= 12
+          ? pickDialogueForState(state, 'ally', 'force_top_rank_greeting_police', rng).text
+          : state.forceCareer?.active && state.forceCareer.branch === 'military' && state.forceCareer.rankIndex >= 16
+          ? pickDialogueForState(state, 'ally', 'force_top_rank_greeting_military', rng).text
           : `Connected with ${contact.name} (${contact.phoneNumber}). Choose how to open the conversation.`,
-        situation: 'outgoing_call',
+        situation: getNpcGrudge(state, contact) ? 'betrayed_grudge' : 'outgoing_call',
         phase: 'ringing',
         extensionAllowed: false,
         willReject,
@@ -1379,6 +1513,95 @@ export function resolveActivePhoneCallAction(
     return { ...state, activeModal: { type: 'none' } };
   }
 
+  // Extended call actions for Sheriff warning, NPC borrow/demand, Scammed client, Manager confrontation
+  if (subject === 'npc_borrow_request' && call.contactId) {
+    if (action === 'pay_now' || action === 'decline' || action === 'hang_up') {
+      const res = respondToNpcBorrowRequest(
+        state,
+        {
+          id: call.contactId,
+          name: call.callerName,
+          phone: call.phoneNumber ?? '72 301 914',
+          role: call.roleTitle ?? 'Contact',
+        },
+        call.borrowAmount ?? call.amountOwed,
+        action === 'pay_now'
+      );
+      return res.state;
+    }
+    return { ...state, activeModal: { type: 'none' } };
+  }
+
+  if (subject === 'npc_owed_demand' && call.receivableId) {
+    if (action === 'police_accept_summons') {
+      return sueNpcDebtorInCourt(state, call.receivableId);
+    }
+    if (action === 'promise_later') {
+      return demandNpcLoanPayment(state, call.receivableId, rng).state;
+    }
+    return { ...state, activeModal: { type: 'none' } };
+  }
+
+  if (subject === 'scammed_client') {
+    if (action === 'police_accept_summons' || action === 'hang_up') {
+      return {
+        ...state,
+        activeModal: {
+          type: 'court_summons',
+          summonsKind: 'client_scam',
+          chargeTitle: 'Contractor Deposit Fraud & Breach',
+          complainantName: call.callerName,
+          loanId: call.loanId,
+          loanLabel: `Small Claims Suit (${call.callerName})`,
+          amountDue: call.amountOwed,
+          legalFees: 650,
+          extensionDeadlineYear: state.year,
+          seizureRiskText: `${call.callerName} sued after you took the deposit without finishing the job. Repay plus fine, or risk a Clean Record breach!`,
+          gigId: call.gigId,
+        },
+      };
+    }
+    return { ...state, activeModal: { type: 'none' } };
+  }
+
+  if (subject === 'manager_confrontation' && call.entityId && call.statementEntryId) {
+    if (action === 'police_accept_summons') {
+      return sueManagerInCourt(state, call.entityId, call.statementEntryId);
+    }
+    if (action === 'decline') {
+      return {
+        ...fireBusinessManager(state, call.entityId).state,
+        activeModal: { type: 'none' },
+      };
+    }
+    return { ...state, activeModal: { type: 'none' } };
+  }
+
+  if (subject === 'sheriff_warning' && call.loanId) {
+    if (action === 'pay_now') {
+      const paid = paySpecificLoan(state, call.loanId, Math.min(state.bankBalance, call.amountOwed));
+      return { ...paid.state, activeModal: { type: 'none' } };
+    }
+    if (action === 'decline') {
+      return addCallEntry(
+        { ...state, activeModal: { type: 'none' } },
+        `Declined Deputy Sheriff warning call (${fmt(call.amountOwed)} owed).`,
+        true
+      );
+    }
+    return { ...state, activeModal: { type: 'none' } };
+  }
+
+  if (subject === 'assault_arrest') {
+    if (action === 'pay_now') {
+      return resolveAssaultArrestCall(state, 'pay_bail', rng);
+    }
+    if (action === 'police_accept_summons' || action === 'decline' || action === 'hang_up') {
+      return resolveAssaultArrestCall(state, 'go_to_court', rng);
+    }
+    return state;
+  }
+
   if (action === 'decline') {
     if (subject === 'police_warning') {
       return buildCyberHarassmentSummonsState(state, call, 1000);
@@ -1406,6 +1629,13 @@ export function resolveActivePhoneCallAction(
     }
     if (subject === 'ally_debt' && call.loanId) {
       return resolveIncomingCallChoice(state, call.loanId, 'decline', rng);
+    }
+    if (subject === 'sheriff_warning') {
+      return addCallEntry(
+        { ...state, activeModal: { type: 'none' } },
+        `Declined Deputy Sheriff warning call (${fmt(call.amountOwed)} owed).`,
+        true
+      );
     }
     return { ...state, activeModal: { type: 'none' } };
   }
@@ -1564,6 +1794,25 @@ export function resolveActivePhoneCallAction(
   if (!contact) return state;
 
   if (action === 'chat') {
+    if (getNpcGrudge(state, contact)) {
+      const dlg = pickDialogueForState(state, 'ally', 'betrayed_grudge', rng);
+      const patch = applyContactAndPoolPatch(state, contact.id, {
+        trust: clamp(contact.trust - 6),
+      });
+      return addCallEntry(
+        {
+          ...state,
+          ...patch,
+          spokenDialogueHistory: dlg.spokenDialogueHistory,
+          activeModal: {
+            type: 'incoming_call',
+            call: { ...call, lineText: dlg.text },
+          },
+        },
+        `Grudge confrontation call (${contact.phoneNumber}): "${dlg.text}"`,
+        true
+      );
+    }
     const dlg = pickDialogueForState(state, 'ally', 'whatsapp_chat', rng);
     const patch = applyContactAndPoolPatch(state, contact.id, {
       trust: clamp(contact.trust + 4),
@@ -1590,13 +1839,13 @@ export function resolveActivePhoneCallAction(
   if (action === 'ask_loan') {
     const offer = computeAllyBorrowOffer(state, contact.id);
     const reqAmt = payload?.amount ?? offer.suggestedAmounts[0] ?? 1000;
-    const res = borrowFromAlly(state, contact.id, reqAmt);
+    const res = borrowFromAlly(state, contact.id, reqAmt, rng);
     const nextLoan = getActiveLoans(res.state).find(
       (l) => l.creditorType === 'ally' && l.creditorId === contact.id
     );
     const replyLine = res.ok
       ? `Transferred ${fmt(reqAmt)} to your bank account. Do not miss our ${offer.dueYear} deadline!`
-      : offer.reason;
+      : res.message;
     return addCallEntry(
       {
         ...res.state,
@@ -2062,3 +2311,168 @@ export function boostFacebookPost(
     message: `Post went viral! +${gainedFollowers} followers, +${gainedInfluence} Influence (-${fmt(cost)}).`,
   };
 }
+
+/**
+ * High-risk "Confront / Assault" action usable on People, Saved Contacts, or Facebook trolls.
+ * - Immediately vents stress (-18) & shifts street-rep/following slightly
+ * - Hurts trust, affection, approval, integrity, and bumps crimeHeat (+18)
+ * - High chance (72% citizen / 85% politician) victim reports to Botswana Police Service,
+ *   opening the compact Police Arrest call UI (Pay Bail or Appear in Magistrate Court).
+ */
+export function assaultPerson(
+  state: GameState,
+  targetId: string,
+  targetNameHint?: string,
+  rng: SmartphoneRng = Math.random
+): { state: GameState; ok: boolean; reportedToPolice: boolean; message: string } {
+  if (state.inPrisonYears > 0) {
+    return {
+      state,
+      ok: false,
+      reportedToPolice: false,
+      message: 'You cannot confront people on the street while in prison.',
+    };
+  }
+  const { contact, poolNpc } = resolveContactOrNpc(state, targetId);
+  const targetName = contact?.name ?? poolNpc?.name ?? targetNameHint ?? 'Online Troll';
+  const targetRole = contact?.roleType ?? poolNpc?.roleType ?? 'citizen';
+  const phoneNumber = contact?.phoneNumber ?? poolNpc?.phoneNumber ?? generateBotswanaPhone(targetName);
+
+  if (contact && isPlayerSpouse(state, contact)) {
+    return {
+      state,
+      ok: false,
+      reportedToPolice: false,
+      message: 'Action unavailable on your spouse.',
+    };
+  }
+
+  const nextStress = clamp((state.stress ?? 15) - 18, 0, 100);
+  const nextCrimeHeat = clamp((state.crimeHeat ?? 0) + 18, 0, 100);
+  const nextPop = clamp((state.popularityScore ?? 15) + 2, 0, 100);
+  const nextApproval = clamp(state.stats.approval - (targetRole === 'politician' ? 8 : 5));
+  const nextIntegrity = clamp(state.stats.integrity - 8);
+  const nextTrust = contact ? clamp(contact.trust - 45) : 0;
+  const nextAff = contact ? clamp(contact.affection - 45) : 0;
+
+  const patch = contact
+    ? applyContactAndPoolPatch(state, contact.id, {
+        trust: nextTrust,
+        affection: nextAff,
+        isAlly: false,
+        relationshipType: 'acquaintance',
+      })
+    : {};
+
+  const reportChance = targetRole === 'politician' ? 0.85 : 0.72;
+  const reportedToPolice = rng() < reportChance;
+  const bailAmount = targetRole === 'politician' ? 6500 : 3500;
+
+  let nextState: GameState = {
+    ...state,
+    ...patch,
+    stress: nextStress,
+    crimeHeat: nextCrimeHeat,
+    popularityScore: nextPop,
+    stats: {
+      ...state.stats,
+      approval: nextApproval,
+      integrity: nextIntegrity,
+    },
+    facebookPosts: [
+      {
+        id: `fb_assault_${state.year}_${Math.random().toString(36).slice(2, 7)}`,
+        category: 'leak' as const,
+        authorName: '@GabsStreetNews',
+        text: `BREAKING: ${state.playerName} allegedly confronted and assaulted ${targetName} in public! Witnesses say tempers boiled over.`,
+        year: state.year,
+        timestamp: `Yr ${state.year} · Breaking`,
+        likes: 220 + Math.floor(rng() * 240),
+        shares: 95 + Math.floor(rng() * 120),
+        followerDelta: 0,
+        influenceDelta: -2,
+        backlash: true,
+        comments: [
+          {
+            id: `ca_${Date.now()}_1`,
+            authorName: 'Civic Watch BW',
+            authorRole: 'Citizen' as const,
+            text: 'Violence never solves a debate or comment thread. Arrest imminent?',
+            sentiment: 'hostile' as const,
+          },
+          {
+            id: `ca_${Date.now()}_2`,
+            authorName: '@MzansiStreet',
+            authorRole: 'Troll' as const,
+            text: 'Honestly the troll pushed too far, though the police are definitely coming.',
+            sentiment: 'snark' as const,
+          },
+        ],
+      },
+      ...(state.facebookPosts ?? []),
+    ].slice(0, 40),
+    logs: [
+      mkLog(
+        state.age,
+        state.year,
+        'scandal',
+        `Confronted & Assaulted ${targetName}!`,
+        `Vented anger (-18 Stress, +2 Street Buzz, +18 Crime Heat, -8 Integrity).${reportedToPolice ? ' Victim filed a Police assault report!' : ' Somehow no police report filed this time.'}`
+      ),
+      ...state.logs,
+    ].slice(0, 80),
+  };
+
+  if (reportedToPolice) {
+    const dlg = pickDialogueForState(nextState, 'police', 'assault_arrest', rng);
+    nextState = {
+      ...nextState,
+      spokenDialogueHistory: dlg.spokenDialogueHistory,
+      phoneCallLog: [
+        {
+          id: `call_polass_${state.year}_${Math.random().toString(36).slice(2, 7)}`,
+          contactId: contact?.id,
+          callerName: 'Botswana Police Service',
+          phoneNumber: '999',
+          direction: 'incoming' as const,
+          summary: `ARREST CALL: ${targetName} reported you for common assault (Bail ${fmt(bailAmount)}).`,
+          year: state.year,
+          timestamp: `Yr ${state.year} · Urgent`,
+          isScandalOrDebt: true,
+        },
+        ...(nextState.phoneCallLog ?? []),
+      ].slice(0, 50),
+      activeModal: {
+        type: 'incoming_call',
+        call: {
+          loanId: `assault_${targetId}_${state.year}`,
+          contactId: contact?.id,
+          callerKind: 'police',
+          callerName: 'Botswana Police Service',
+          callerBadge: 'Central Station · Assault Arrest',
+          roleTitle: 'Station Commander',
+          phoneNumber: '999',
+          direction: 'incoming',
+          callSubject: 'assault_arrest',
+          complainantName: targetName,
+          amountOwed: bailAmount,
+          dueYear: state.year,
+          lineText: dlg.text,
+          situation: 'assault_arrest',
+          phase: 'ringing',
+          extensionAllowed: false,
+        },
+      },
+    };
+  }
+
+  return {
+    state: nextState,
+    ok: true,
+    reportedToPolice,
+    message: reportedToPolice
+      ? `Confronted ${targetName} (-18 Stress). POLICE CALLED! Answer the arrest call (Bail ${fmt(bailAmount)} or Magistrate Court).`
+      : `Confronted ${targetName} (-18 Stress, +18 Crime Heat, -8 Integrity). ${phoneNumber} stayed quiet for now.`,
+  };
+}
+

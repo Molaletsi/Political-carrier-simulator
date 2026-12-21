@@ -1,9 +1,19 @@
 import React from 'react';
 import { OFFICES } from '../game/constants';
-import { formatMoney, getPartyShort, resolvePlayerOfficeTitle } from '../game/engine';
+import {
+  formatMoney,
+  getPartyShort,
+  isPlayerLeaderOfParty,
+  resolvePlayerOfficeTitle,
+} from '../game/engine';
 import type { GameState } from '../types/game';
 import { Flame, Lock, MapPin, Save } from 'lucide-react';
-import { CharacterPortrait, PartyEmblemIcon } from './GameArtwork';
+import {
+  CharacterPortrait,
+  ForceRankInsigniaBadge,
+  ForceSpecialistBadgeIcon,
+  PartyEmblemIcon,
+} from './GameArtwork';
 
 interface HeaderHUDProps {
   state: GameState;
@@ -57,6 +67,7 @@ export const HeaderHUD: React.FC<HeaderHUDProps> = ({ state, onOpenSaveMenu }) =
               age={state.age}
               playerPartyId={state.playerPartyId}
               customParty={state.customParty}
+              forceCareer={state.forceCareer}
               className="h-12 w-12"
             />
           </div>
@@ -73,7 +84,7 @@ export const HeaderHUD: React.FC<HeaderHUDProps> = ({ state, onOpenSaveMenu }) =
               <h1 className="truncate text-sm font-extrabold text-white leading-tight">
                 {state.playerName}
               </h1>
-              {state.isPartyLeader && (
+              {isPlayerLeaderOfParty(state, state.playerPartyId) && (
                 <span className="shrink-0 rounded bg-[#FACC15] px-1 py-0 text-[9px] font-extrabold text-[#1E293B] uppercase">
                   Leader
                 </span>
@@ -92,15 +103,51 @@ export const HeaderHUD: React.FC<HeaderHUDProps> = ({ state, onOpenSaveMenu }) =
                 <span>{partyShort}</span>
               </span>
               <span className="font-bold text-white whitespace-nowrap">{officeTitle}</span>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums whitespace-nowrap">Age {state.age}</span>
+              {state.forceCareer?.active && (
+                <span
+                  data-testid="hud-force-rank-pill"
+                  className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0 text-[9.5px] font-extrabold whitespace-nowrap ${
+                    state.forceCareer.branch === 'police'
+                      ? 'border-blue-300 bg-[#1E3A8A] text-[#FACC15]'
+                      : 'border-[#FACC15] bg-[#3F6212] text-[#FACC15]'
+                  }`}
+                >
+                  <ForceRankInsigniaBadge
+                    branch={state.forceCareer.branch}
+                    rankIndex={state.forceCareer.rankIndex}
+                    className="h-3.5 w-3.5 shrink-0"
+                  />
+                  <span>{state.forceCareer.rankTitle}</span>
+                </span>
+              )}
+              {state.forceCareer?.active &&
+                (state.forceCareer.earnedBadges?.length ?? 0) > 0 && (
+                  <span
+                    data-testid="hud-force-badges"
+                    className="inline-flex shrink-0 items-center gap-0.5 rounded border border-amber-300/60 bg-black/25 px-1 py-0"
+                    title="Earned Force Wings & Specialist Badges"
+                  >
+                    {(state.forceCareer.earnedBadges ?? []).slice(0, 4).map((bId) => (
+                      <ForceSpecialistBadgeIcon
+                        key={bId}
+                        badgeId={bId}
+                        className="h-3.5 w-3.5 shrink-0"
+                      />
+                    ))}
+                    {(state.forceCareer.earnedBadges?.length ?? 0) > 4 && (
+                      <span className="text-[8.5px] font-extrabold text-[#FACC15]">
+                        +{(state.forceCareer.earnedBadges?.length ?? 0) - 4}
+                      </span>
+                    )}
+                  </span>
+                )}
+              <span className="tabular-nums whitespace-nowrap">· Age {state.age}</span>
               {state.office >= 1 && state.office < 6 && (
                 <span className="tabular-nums whitespace-nowrap text-emerald-100">
                   · Term {state.yearsInCurrentOffice}/{minTerm}y
                 </span>
               )}
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums whitespace-nowrap">Gen {state.generation}</span>
+              <span className="tabular-nums whitespace-nowrap">· Gen {state.generation}</span>
               {state.inPrisonYears > 0 && (
                 <span className="inline-flex items-center gap-0.5 rounded bg-[#DC2626] px-1 text-[10px] font-bold text-white whitespace-nowrap">
                   <Lock className="h-2.5 w-2.5" />

@@ -14,7 +14,33 @@ export type SheriffSituation =
   | 'seizing_house'
   | 'seizing_car'
   | 'seizing_company_or_club'
-  | 'dormant_judgment_execution';
+  | 'dormant_judgment_execution'
+  | 'threatening_warning';
+
+export type PlayerRankDialogueTier =
+  | 'citizen'
+  | 'business'
+  | 'councillor_mp'
+  | 'minister_president'
+  | 'police_commissioner'
+  | 'defence_commander';
+
+export function getPlayerRankDialogueTier(
+  state: Pick<GameState, 'office' | 'companies' | 'businesses' | 'forceCareer'>
+): PlayerRankDialogueTier {
+  if (state.office >= 4) return 'minister_president';
+  if (state.forceCareer?.active) {
+    if (state.forceCareer.branch === 'police' && state.forceCareer.rankIndex >= 12) {
+      return 'police_commissioner';
+    }
+    if (state.forceCareer.branch === 'military' && state.forceCareer.rankIndex >= 16) {
+      return 'defence_commander';
+    }
+  }
+  if (state.office >= 1 && state.office <= 3) return 'councillor_mp';
+  if ((state.companies?.length ?? 0) > 0 || (state.businesses?.length ?? 0) > 0) return 'business';
+  return 'citizen';
+}
 
 export type RivalSituation =
   | 'leading_pct'
@@ -140,6 +166,42 @@ export const CHARACTER_DIALOGUE_POOLS: Record<
       'The prosecutor highlighted your worst emojis in yellow marker. How would you like to proceed?',
       'Magistrates enjoy sharp debate, not unsolicited late-night heckling on a taxpayer schedule.',
     ]),
+    perjury_caught: makeLines('jdg_prj', [
+      'Did you truly walk into my courtroom, look me in the eye, and swear a fairy tale under oath? Contempt AND Perjury added!',
+      'The prosecutor literally has timestamped receipts and you just told me your twin borrowed your hands? Doubled sentence!',
+      'Perjury is not a campaign promise, Counsel—you cannot blame the opposition for your own lies under oath!',
+      'I have sat on this bench for eighteen years and that is the boldest lie anyone has delivered before lunch. Perjury recorded!',
+      'Lying straight to a Magistrate turns a manageable fine into a cell key turning loudly. Guards, update the charge sheet!',
+      'My clerk nearly dropped the inkpot listening to that fabrication. Welcome to a Perjury conviction and extra prison time!',
+      'You denied the screenshots, denied the witnesses, and denied the clock on the wall. The bench finds you guilty of Perjury!',
+      'One honest plea would have saved your afternoon. That absurd story just added years to your sentence!',
+      'Perjury under oath is an insult to the Republic and to everyone’s intelligence in this room. Extra time, no debate!',
+      'Oh, so the WhatsApp messages typed themselves and the punch threw itself? Enjoy your Perjury record!',
+    ]),
+    perjury_escape: makeLines('jdg_pes', [
+      'I do not buy a single syllable of that story, yet the state’s docket is too thin to prove perjury today. Dismissed.',
+      'Somehow the prosecution forgot the decisive exhibit. You walk out lucky—do not test this bench twice.',
+      'My eyebrow is raised high enough to scrape the ceiling, Counsel, but the law demands proof beyond doubt. Case reduced.',
+      'That explanation had more holes than a gravel road after rain, yet the witness faltered. You dodge the charge—barely.',
+      'Consider yourself blessed by sloppy filing and sharp legal footwork. Leave my courtroom before I change my mind.',
+      'Your defense danced right along the cliff edge of perjury and survived. Next time, bring facts instead of luck.',
+      'The clerk is muttering, the prosecutor is sighing, and I am reluctantly striking the charge. Walk briskly.',
+      'That was either brilliant advocacy or spectacular bluffing. Either way, the state failed to rebut you today.',
+      'I will remember your face if you ever return to this docket. For today, the benefit of doubt saves you.',
+      'Somehow you spun gold out of thin air. Charge dropped—try keeping your hands and statements clean from now on.',
+    ]),
+    lawyer_win: makeLines('jdg_law', [
+      'Counsel made a razor-sharp procedural objection the state cannot answer. Penalty sharply reduced.',
+      'Your advocate cited three High Court precedents before the prosecutor opened the folder. The bench adjusts the ruling.',
+      'Strong legal representation matters in this Republic. Fine slashed and sentencing mercy granted.',
+      'Your lawyer dismantled the complainant’s timeline cleanly. The court enters a much lighter order.',
+      'Well argued by the defense table. In light of mitigating counsel submissions, the court trims the penalty.',
+      'Credit where due—your advocate actually read the statute book. Reduced sentence confirmed.',
+      'The prosecution conceded your counsel’s point on evidentiary weight. Consider that fee well spent.',
+      'Procedural discipline saves citizens from heavy-handed orders. The bench scales this penalty way down.',
+      'Your senior advocate kept the courtroom quiet and the verdict merciful. Marked as resolved with lighter terms.',
+      'Had you spoken for yourself, you would be packing a bag. Your lawyer just kept your record manageable.',
+    ]),
   },
 
   sheriff: {
@@ -198,6 +260,18 @@ export const CHARACTER_DIALOGUE_POOLS: Record<
       'Glad to see business picking up again—the creditor sends their warmest regards.',
       'Dormant does not mean forgiven. It just means we waited until payday.',
       'Enjoyed the quiet years? Same here. Now let us finish this paperwork.',
+    ]),
+    threatening_warning: makeLines('shf_warn', [
+      "Don't move that TV or park that car somewhere else—my van is fueled and I'm coming.",
+      'I know your street, your gate color, and your spare key habit. Settle the judgment before Friday.',
+      'Please do not try hiding the fridge at your cousin’s yard. My writ covers every corner of Gaborone.',
+      'My towing chain is greased and the auctioneer just texted me asking for your registration plate.',
+      'Consider this your courtesy knock by phone. Next knock will have a red sticker on your front door.',
+      'Do not suddenly gift your bakkie to your uncle—fraudulent transfers make the Judge very creative.',
+      'My assistant already printed the padlock inventory sheet with your name in bold letters.',
+      'Pay or request a court plan today, because tomorrow my van stops idling outside your house.',
+      'Do not pretend you moved out—I saw your laundry swaying on the line ten minutes ago.',
+      'That sofa looks heavy, which is why I brought two extra deputies and a flatbed truck.',
     ]),
   },
 
@@ -464,6 +538,150 @@ export const CHARACTER_DIALOGUE_POOLS: Record<
       'Screenshot saved! Let us see how voters like this tone.',
       'Imagine insulting the exact person holding your back together. Cute move.',
     ]),
+    trash_talk_citizen: makeLines('aly_ttc', [
+      'Relax, neighbor—you don’t even have a business card yet and you’re shouting on the phone?',
+      'Save that big boss energy until you clear your own rent. Calling me for free to talk nonsense!',
+      'Who do you think you are yelling at? You’re just a regular citizen with loud Wi-Fi.',
+      'Bro, fix your own CV before insulting people around Gaborone. Blocked soon!',
+      'Imagine talking like a minister when your airtime barely lasted this call.',
+      'Funny—loudest person on the line with zero office and zero empire to back it up.',
+      'Go apply for a job before dialing people to start neighborhood drama.',
+      'Even the tuckshop cat doesn’t take that attitude seriously. Check your balance first!',
+      'Loud voice, quiet bank statement. Call me back when you have real news.',
+      'Are you really burning free minutes just to pick a fight with a friend?',
+    ]),
+    trash_talk_business: makeLines('aly_ttb', [
+      'Oh, a little shop cash went straight to your head? Wait till your suppliers read these texts!',
+      'Big tycoon talk from someone dodging staff complaints and invoice reminders!',
+      'Careful, boss—one leaked WhatsApp thread and customers boycott your whole business tomorrow!',
+      'Running a company doesn’t give you a license to insult people. Watch your reputation drop!',
+      'Keep flexing that company account—let’s see how clients like your rude customer service.',
+      'Arrogant businessman energy! Screenshots are already halfway to the local Facebook group.',
+      'Better hope BURS and your accountants don’t see how recklessly you talk to partners.',
+      'Imagine burning supplier goodwill over one petty phone call. Bold MBA strategy!',
+      'Your logo is cute, your attitude is awful. Word travels fast in Gaborone retail.',
+      'Keep talking like that and your next tender review panel will read this transcript.',
+    ]),
+    trash_talk_councillor_mp: makeLines('aly_ttp', [
+      'Is this how an elected representative speaks to voters?! Wait till the ward committee sees this!',
+      'Bold move insulting people while you still have to beg for ballots next election!',
+      'Oh, a small chair in Council/Parliament made you forget who voted for you? Screenshots saved!',
+      'The Chronicle reporters are going to eat this leaked audio alive before the rally on Saturday.',
+      'Keep talking like that, Honourable, and watch your constituency swing right to the opposition!',
+      'Imagine risking your ward seat over a late-night insult on WhatsApp. Classic politics.',
+      'Wait until your primary challenger plays this exact voicemail at the kgotla meeting.',
+      'Voters love potholes less than they hate rude MPs and councillors. Good luck!',
+      'Your party whip is going to love reading how you speak to constituents after hours.',
+      'One seat in the assembly and suddenly you forgot basic civic manners. Noted!',
+    ]),
+    trash_talk_minister_president: makeLines('aly_ttm', [
+      'With respect, Excellency—you cannot bully citizens with State House arrogance! This stays saved!',
+      'Even a Minister/President answers to the public! Do not think power hides abusive calls.',
+      'Whoa—State House really changes people’s tone! If this leaks to Parliament, questions will fly!',
+      'I know you hold high office, Sir/Madam, which makes this outburst ten times more scandalous!',
+      'Careful! Cabinet rivals would pay good Pula to leak the exact words you just shouted at me.',
+      'You sit at the top of the Republic and still have time to trash-talk me personally? Unbelievable.',
+      'Every siren and motorcade in Gaborone won’t drown out this recording if I drop it online.',
+      'High office demands composure, Excellency—not shouting matches on a private line.',
+      'The Ombudsman and Opposition bench will have a field day with this screenshot!',
+      'Power is temporary, Honorable Leader. Screenshots live forever on Facebook.',
+    ]),
+    trash_talk_police_commissioner: makeLines('aly_ttpc', [
+      'Wait—Police Commissioner himself is shouting at me on this line?! Let me lower my voice, Chief... though please don’t abuse those badges!',
+      'Easy, Commissioner! I didn’t realize Gaborone’s top cop reads private WhatsApps personally—I’m keeping my tone respectful, Sir/Madam!',
+      'Whoa—if the Police Commissioner speaks like this, even Central Station’s recorder must be sweating! Calm down, Chief!',
+      'Yes, Commissioner! Message received loud and clear, Sir/Madam—please don’t send a flying squad over a joke!',
+      'Wait—the actual Police Commissioner?! Let me sit upright right now... though remember the Ombudsman watches even the top brass!',
+      'Respect to the uniform, Commissioner, genuinely—let’s keep it cordial before both our names hit The State Chronicle!',
+      'Copy that, Chief Commissioner! Dropping my volume immediately—nobody in this ward argues casually with the head of Botswana Police!',
+      'Sir/Madam, my phone just stood up straight when it saw Police Commissioner on caller ID—let us cool down and talk like neighbours!',
+      'I hear you, Commissioner! With every station in the country answering to you, I am definitely sticking strictly to polite civic language today.',
+      'Hold on, Commissioner—even brass at the very top of Police HQ knows screenshots travel faster than patrol vans! Let us keep it civil!',
+    ]),
+    trash_talk_defence_commander: makeLines('aly_ttdc', [
+      'Wait—the Defence Force Commander himself is calling me?! Let me lower my voice immediately, General—full respect to the BDF!',
+      'Sir/Madam! I nearly dropped my tea—never expected the Commander of the Defence Force to raise their voice on my personal line!',
+      'Copy that, Commander! Lowering my tone right now—nobody in Gaborone argues lightly with four-star brass!',
+      'Whoa, Commander! Respect to the BDF uniform, genuinely—just don’t scramble a battalion over one heated message!',
+      'Wait—the Defence Force Commander?! Let me apologize early and stand at attention, Sir/Madam—let’s talk peacefully!',
+      'Message received, Commander! Even critics know better than to cross swords with the head of the Defence Force!',
+      'At ease, Sir/Madam—I didn’t realize four-star BDF Command checks personal chats directly! Full respect, let’s cool the temperature!',
+      'Yes, Commander! Putting down my sarcasm immediately—when the Defence Force Commander speaks, wise citizens listen quietly!',
+      'Steady on, General! Botswana’s top military officer should not waste brass energy sparring on my phone—truce accepted!',
+      'Salute to the uniform, Commander! Still, let us keep private disagreements off the front page of The State Chronicle!',
+    ]),
+    force_top_rank_greeting_police: makeLines('aly_ftgp', [
+      'Wait—the Police Commissioner himself is calling me? Let me lower my voice! Dumela, Chief—how can I assist?',
+      'Good day, Commissioner! Everyone in Gaborone respects the top badge—always honoured to hear from you.',
+      'Dumela, Police Commissioner! The whole ward saw your crime crackdown—keep the streets safe, Sir/Madam!',
+      'Sir/Madam! Calling personally from Police Headquarters? Always ready to cooperate with the Commissioner!',
+      'Greetings, Chief Commissioner! My whole family appreciates how steady the Police Service looks under your command.',
+      'Dumela, Commissioner! Never expected Gaborone’s highest-ranking officer in my inbox today—what is the word from HQ?',
+      'Respect to Police Command, Sir/Madam! Let me know if our neighbourhood watch can help keep the ward peaceful.',
+      'Good afternoon, Police Commissioner! Seeing the top crest on caller ID still catches me off guard—always happy to chat.',
+      'Honoured to hear from you, Commissioner! Folks at the mall were just praising the clean patrols this week.',
+      'Dumela, Chief! From Special Constables up to your office, Botswana Police visibility has been sharp—how are things at HQ?',
+    ]),
+    force_top_rank_greeting_military: makeLines('aly_ftgm', [
+      'Wait—the Defence Force Commander himself is calling me? Let me lower my voice! Dumela, Commander!',
+      'Good day, Commander! Huge respect across Botswana for how you lead the BDF—how are things at headquarters?',
+      'Dumela, Defence Force Commander! Never thought four-star brass would check in on my line—honoured, Sir/Madam!',
+      'Standing at attention, Commander! Botswana sleeps safer under your watch—always good to hear from you.',
+      'Greetings, General! The whole district watched the BDF relief convoy—top-tier discipline under your leadership!',
+      'Dumela, Commander! Calling from Defence Force HQ? Always a privilege to speak with Botswana’s senior general.',
+      'Respect, Sir/Madam! Border patrols and SADC deployments have made the whole nation proud of our Defence Force.',
+      'Good afternoon, Commander! My uncle served years ago and still talks about BDF brass—always respectful to hear from you!',
+      'Salute, Defence Force Commander! Let me know how the community can back our uniformed men and women this year.',
+      'Dumela, Chief Commander! From Gaborone barracks to the northern borders, everybody knows your uniform carries real weight.',
+    ]),
+    manager_excuses: makeLines('mgr_exc', [
+      'Boss, that missing Pula? Uh… a stray goat wandered into the storeroom and ate two receipt books!',
+      'I moved those funds temporarily to buy emergency tea and loyalty motivation for the night shift.',
+      'Oh that withdrawal? My banking app glitched and sneezed money straight toward my cousin’s garage.',
+      'Relax, Chief! I was merely stress-testing our internal audit controls. Clearly they work!',
+      'I swear on the till roll, Boss—that cash went to an urgent supplier named… Cash Only Holdings.',
+      'Accounting is an art, not a science! Sometimes P10,000 drifts into my pocket by pure gravity.',
+      'The ATM outside chewed the deposit slip and spat out my sister’s wedding contribution by mistake.',
+      'Boss, inflation ate the petty cash overnight! Literally vanished faster than cold drinks in December.',
+      'I borrowed it for three minutes to prove loyalty to a Nigerian prince who promised us double stock.',
+      'Wait, you actually read the bank statement? I thought that PDF was just decorative!',
+    ]),
+    scammed_client: makeLines('cli_scm', [
+      'You took my deposit and vanished with half my cables hanging out! Meet me in front of the Judge!',
+      'Enjoy that quick Pula because my lawyer just filed papers at the Magistrate’s Court!',
+      'Think I won’t drag you to court over a botched job? Check your phone—the summons is coming!',
+      'Half my neighborhood saw you run off with my cash. Pay every thebe back or see the gavel!',
+      'My ceiling is still leaking and your phone magically goes straight to voicemail. See you in court!',
+      'I hired a pro and got a track star running away with my deposit. Summons on its way!',
+      'Even the taxi driver saw you pack up before finishing the wiring. Refund me or face the Judge!',
+      'Small claims court opens at eight and I’m sitting in the front row with your receipt.',
+      'You think disappearing works in a town this small? My cousin is a court clerk!',
+      'Pay back every thebe of that deposit or explain your disappearing act to the Magistrate!',
+    ]),
+    npc_borrow_request: makeLines('npc_brw', [
+      'Hey friend, tight week over here—any chance you can lend me some Pula? I swear I’ll pay back next year!',
+      'Sorry to bother you, boss, my bakkie broke down and I’m short on cash. Spot me a quick loan?',
+      'You’re doing well lately! Could I borrow a little Pula to bridge my bills until next year?',
+      'Family emergency came out of nowhere. Help me out with a short loan and I’ll owe you big time!',
+      'Bank queue is crazy and payroll slipped a week. Lend me a quick bridge and I’m good for it!',
+      'Don’t judge me, friend—school fees landed early! Can you hold me down until next year?',
+      'Just need a tiny push to restock my stall before the weekend rush. Spot your pal?',
+      'Landlord threatened to change the locks tonight. Help me out and I’ll pay back first thing next year!',
+      'Short on Pula for a funeral contribution back in the village. Can I borrow from you briefly?',
+      'You know I’m loyal! Lend me a hand this turn and I won’t forget you when things pick up.',
+    ]),
+    npc_default_excuse: makeLines('npc_def', [
+      'Eish, about your money… my uncle’s cattle deal got delayed, give me one more turn!',
+      'Hey, don’t rush me! I’ve been meaning to EFT it, my phone battery just died for six months.',
+      'Look, I’m broke right now—surely friends don’t take each other to court over a few Pula?',
+      'I promise I didn’t forget! Wait… how much did I borrow again?',
+      'The bank app keeps rejecting my PIN whenever I type your account number. Weird glitch!',
+      'My salary came in light because of mysterious deductions. Let’s talk after the next harvest!',
+      'Don’t embarrass me with legal talk! You know I’m good for it… eventually… maybe next decade.',
+      'I actually sent the money yesterday—oh wait, maybe I only dreamed about sending it.',
+      'Things are tight around the yard! Give me breathing room before you start waving court papers.',
+      'You’re rich enough to forget a tiny loan between friends, no? Okay fine, don’t shout!',
+    ]),
     flirt_married_caught: makeLines('aly_flc', [
       'Are you serious?! I am MARRIED! Wait until I screenshot this and send it to my spouse!',
       'Excuse me?! You know I have a ring on my finger—stay out of my DMs!',
@@ -499,6 +717,42 @@ export const CHARACTER_DIALOGUE_POOLS: Record<
       'I just tapped Record and uploaded the screenshots—good luck explaining that to Party HQ vetting!',
       'Harassing voters on WhatsApp ends today. Central Police Station is opening your docket right now!',
       'Smile for Exhibit B! Every single abusive message you sent is already backed up for the prosecutor!',
+    ]),
+    spouse_loan_blocked: makeLines('aly_spl', [
+      'We share a roof, not a loan agreement! Go ask the bank or your allies.',
+      'Wait—you want to sign a promissory note with the person sharing your electricity bill? Absolutely not.',
+      'Marriage is for love and budgeting together, not collecting interest from each other in Magistrate Court!',
+      'Imagine the Deputy Sheriff knocking on OUR own front door because you defaulted on ME. Go ask a bank!',
+      'Sweetheart, if we need cash we discuss household finances—we do not issue personal loans across the dining table.',
+      'No chance! Ask your wealthy campaign allies if you want a loan agreement, not your own spouse.',
+      'Our wedding vows said "for richer or poorer," not "repay within two fiscal cycles at eight percent."',
+      'Nice try! I love you, I share the grocery bill with you, and I am NOT becoming your loan officer.',
+      'Do I look like National Commercial Bank? Close that loan menu and come talk like a partner!',
+      'You can borrow my umbrella and my car keys, never a personal loan contract. Try your allies!',
+    ]),
+    betrayed_grudge: makeLines('aly_grd', [
+      'Do NOT call my phone acting friendly! I still remember what you tried with my marriage.',
+      'You really have the audacity to dial my number after wrecking my trust? Stay far away from me.',
+      'We are NOT friends, NOT allies, and definitely NOT doing favors. Lose my number!',
+      'The whole town saw what you pulled behind my back. Expect zero smiles and zero loans from me.',
+      'Save your polite greetings for voters who do not know what you did to my spouse.',
+      'I kept every screenshot from that mess. Ask literally anyone else—we are finished.',
+      'Still sneaking around looking for favors after betraying my home? Unbelievable.',
+      'My spouse told me everything. Every time your name pops up on my screen, my day gets worse.',
+      'Keep your hand out of my pockets and your messages out of my household. Goodbye.',
+      'Trust dies fast when somebody chases a married home. Do not expect a single thebe or favor from me.',
+    ]),
+    default_refusal: makeLines('aly_dfr', [
+      'Fool me once with a bounced promise, shame on you. Ask me for another loan? Ask a brick wall instead!',
+      'You defaulted on me last time and dragged us into court! My wallet is welded shut forever.',
+      'Oh, you need Pula again? How about paying back the memory of the last time I had to call a lawyer!',
+      'Not a single thebe! My accountant framed your old default order on the wall as a warning.',
+      'I trusted you once and ended up chasing repayment like a Deputy Sheriff. Never again!',
+      'Funny joke! Tell it at a rally—because everyone here remembers you did not pay me back.',
+      'Even the bank laughs when your name prints on a loan form, and I remember the sting personally.',
+      'Lost my trust AND nearly lost my money last time. Close that request before I hang up.',
+      'You owe me dignity before you ever ask for Pula again. Try begging somebody with amnesia.',
+      'Default history does not wash off because you cleared the balance. My pockets remember everything!',
     ]),
   },
 
@@ -565,6 +819,18 @@ export const CHARACTER_DIALOGUE_POOLS: Record<
       'We tried the polite warning route. Now let the Judge handle your phone manners.',
       'Your file just moved to the top of tomorrow’s Cybercrime & Defamation court roll.',
       'Acknowledged—file closed at the station and transmitted straight to the Magistrate’s Bench.',
+    ]),
+    assault_arrest: makeLines('pol_ass', [
+      'Botswana Police Service! A complainant arrived with bruises and witnesses accusing you of common assault. Post bail or report to Magistrate Court!',
+      'Central Police Station calling. Witnesses placed you at a physical altercation and a formal assault docket has been opened against you.',
+      'Inspector Mogapi speaking—taking swings at citizens or Facebook critics is a criminal offense. Arrange Police Bail or face the Magistrate.',
+      'Official arrest notice: a victim reported you for assault following a heated confrontation. Settle station bail or answer the summons in court.',
+      'Botswana Police flying squad logged the assault report moments ago. Cooperate now—bail keeps you out of the holding cell until hearing.',
+      'Public leaders do not settle comment-section arguments with fists. Central Station has opened an assault docket under your ID.',
+      'Senior Inspector calling: the victim brought medical notes and two bystanders. Pay Police Bail or prepare your defense before the Magistrate.',
+      'We have a sworn statement naming you as the aggressor in a public scuffle. Post bail immediately or go straight to the Magistrate docket.',
+      'Gaborone Central Station: assault charges carry real prison time in Botswana. Choose bail or request your Magistrate Court date.',
+      'This is Botswana Police Service. You are named in an active assault complaint—handle station bail now or proceed directly to court.',
     ]),
   },
 };

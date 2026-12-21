@@ -28,6 +28,7 @@ import {
   getGeneralElectionNominationFee,
   getGeneralElectionWindowStatus,
   getOfficeTitle,
+  getPartyHQStatsSnapshot,
   getPartyRallyCapacity,
   getPartyRallyDiscount,
   getPartyShort,
@@ -366,6 +367,63 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
             Party Campaign Debt: {formatMoney(assets.partyDebt)} (default risks sheriff auction!)
           </div>
         )}
+
+        {/* FULL POLITICAL PARTY STATS PANEL */}
+        {(() => {
+          const snap = getPartyHQStatsSnapshot(state);
+          const statRows: { label: string; value: string; tone?: string }[] = [
+            { label: 'Party ID', value: snap.partyId },
+            { label: 'Your Role', value: snap.playerPartyRole },
+            { label: 'Party Leader', value: snap.isPartyLeader ? 'Yes' : 'No', tone: snap.isPartyLeader ? 'text-[#15803D]' : undefined },
+            { label: 'HQ Status', value: snap.headOfficeOwned ? 'Owned' : 'Leased' },
+            { label: 'Treasury', value: formatMoney(snap.treasury), tone: snap.treasury < 15000 ? 'text-rose-700' : 'text-[#15803D]' },
+            { label: 'Party Debt', value: formatMoney(snap.debt), tone: snap.debt > 0 ? 'text-rose-700' : undefined },
+            { label: 'Members', value: snap.membersCount.toLocaleString('en-US') },
+            { label: 'Branches', value: String(snap.branchesCount) },
+            { label: 'Confidence', value: `${snap.partyConfidence}%` },
+            { label: 'Tenure', value: `${snap.partyMembershipYears} yrs` },
+            { label: 'Elders Goodwill', value: `${snap.eldersGoodwill}%` },
+            { label: 'Primary Bonus', value: `+${snap.primaryBackingBonus}%` },
+            { label: 'Your Loyalty', value: `${snap.playerLoyalty}%` },
+            { label: 'Rallies Used', value: `${snap.ralliesUsedThisHalf}/${snap.rallyCap}` },
+            { label: 'Rally Discount', value: `${snap.rallyDiscountPct}%` },
+            { label: 'Manifesto Pledges', value: `${snap.manifestoCount}/3` },
+            { label: 'Sedans', value: String(snap.sedans) },
+            { label: 'Bakkies', value: String(snap.bakkies) },
+            { label: 'Sound Trucks', value: String(snap.soundTrucks) },
+            { label: 'Campaign Buses', value: String(snap.buses) },
+            { label: 'Regional Offices', value: String(snap.regionalOffices) },
+            { label: 'Rally Grounds', value: String(snap.rallyGrounds) },
+            { label: 'Your Donations', value: formatMoney(snap.playerSponsoredTotal), tone: 'text-[#15803D]' },
+            { label: 'Embezzled Total', value: formatMoney(snap.treasurerEmbezzledTotal), tone: snap.treasurerEmbezzledTotal > 0 ? 'text-rose-700' : undefined },
+          ];
+          return (
+            <div
+              data-testid="party-hq-full-stats"
+              className="rounded-xl border border-emerald-200 bg-[#FAFAF9] p-2.5 space-y-2"
+            >
+              <div className="flex items-center justify-between text-[10px] font-extrabold uppercase tracking-wider text-[#15803D]">
+                <span>Full Political Party Statistics</span>
+                <span className="font-mono-tabular text-slate-500">{statRows.length} Stats</span>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4">
+                {statRows.map((row) => (
+                  <div
+                    key={row.label}
+                    className="rounded-lg border border-slate-200 bg-white px-2 py-1"
+                  >
+                    <div className="truncate text-[8.5px] font-bold uppercase text-slate-500">
+                      {row.label}
+                    </div>
+                    <div className={`truncate font-mono-tabular text-[10.5px] font-extrabold ${row.tone ?? 'text-[#1E293B]'}`}>
+                      {row.value}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
       </section>
 
       {/* DEDICATED PARTY PROPERTY & FLEET PANEL (Request & Donate buttons next to every asset!) */}
@@ -888,6 +946,18 @@ export const PartyHQPanel: React.FC<PartyHQPanelProps> = ({
                 >
                   Cancel Intent
                 </button>
+              </div>
+            )}
+
+            {state.office === 6 && (
+              <div
+                data-testid="incumbent-president-defense-banner"
+                className="rounded-xl border-2 border-[#FACC15] bg-gradient-to-r from-[#15803D] to-[#166534] px-3 py-2 text-[10.5px] font-bold text-white shadow-sm"
+              >
+                <span className="font-extrabold text-[#FACC15] uppercase">
+                  Incumbent President · Defending National Majority:{' '}
+                </span>
+                As leader of {pShort}, you contest the national parliamentary majority ({state.stateMetrics.rulingSeats}/67 seats) directly on Election Night — no ward or MP primary required.
               </div>
             )}
 

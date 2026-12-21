@@ -31,6 +31,7 @@ import type {
 import { clamp, formatMoney, makeLog, makeRumor, type Rng } from './engine';
 import {
   isPlayerLeaderOfOpposition,
+  isPlayerLeaderOfParty,
   syncPoliticalRolesAndTitles,
 } from './partyStructures';
 import { syncOfficialResidence } from './housingSystems';
@@ -171,9 +172,17 @@ export function getParliamentLeadershipInfo(state: GameState): {
     (s) => s.role === 'leader'
   );
 
-  const playerIsRulingLeader = state.office === 6;
+  const playerIsRulingLeader =
+    state.office === 6 || isPlayerLeaderOfParty(state, rulingPartyId);
   const playerIsOppLeader =
     state.office >= 3 && isPlayerLeaderOfOpposition(state);
+  const resolvedPresidentName = playerIsRulingLeader
+    ? state.playerName
+    : rulingLeaderSlot?.holderName && rulingLeaderSlot.holderName.trim().length > 0
+    ? rulingLeaderSlot.holderName
+    : rulingPartyId === 'CUSTOM' && state.customParty?.founderName
+    ? state.customParty.founderName
+    : 'Unknown Leader';
 
   return {
     totalSeats: TOTAL_PARLIAMENT_SEATS,
@@ -183,11 +192,7 @@ export function getParliamentLeadershipInfo(state: GameState): {
     rulingPartyId,
     rulingSeats,
     hasMajority: rulingSeats >= PARLIAMENT_MAJORITY_SEATS,
-    presidentName: playerIsRulingLeader
-      ? state.playerName
-      : rulingLeaderSlot && !rulingLeaderSlot.isPlayer
-      ? rulingLeaderSlot.holderName
-      : 'Sitting President',
+    presidentName: resolvedPresidentName,
     officialOppositionPartyId,
     officialOppositionSeats,
     leaderOfOppositionName: playerIsOppLeader
@@ -911,6 +916,7 @@ export function registerBreakawayParty(
     color: params.color,
     ideology: params.ideology,
     foundedYear: state.year,
+    founderName: state.playerName,
   };
 
   const oldParty = state.playerPartyId;

@@ -9,6 +9,7 @@ import {
   OFFICIAL_RESIDENCE_SPECS,
   PARTY_VENUES,
   WEDDING_TIERS,
+  breakUpSocialNpc,
   buyHousingProperty,
   canHaveChildNow,
   canUpgradeHomeSecurityNow,
@@ -40,10 +41,18 @@ import {
   setPrimaryOwnedHouse,
   spendTimeWithSpouse,
   toggleRentOutPrivateHome,
+  assaultPerson,
   borrowFromAlly,
   computeAllyBorrowOffer,
   getActiveLoans,
   getAllyWealthTier,
+  getNpcGrudge,
+  hasDefaultHistoryWithLender,
+  isPlayerSpouse,
+  isServingInForce,
+  policeAbusePower,
+  policeArrestCitizen,
+  policeStopAndSearch,
   repayAllyLoan,
   savePhoneContact,
 } from '../game/engine';
@@ -648,6 +657,30 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
                               Secret Affair
                             </span>
                           )}
+                          {isPlayerSpouse(state, npc) && (
+                            <span
+                              data-testid={`npc-spouse-badge-${npc.id}`}
+                              className="rounded bg-emerald-100 px-1.5 py-0 text-[8.5px] font-extrabold uppercase text-[#15803D]"
+                            >
+                              Spouse
+                            </span>
+                          )}
+                          {getNpcGrudge(state, npc) && (
+                            <span
+                              data-testid={`npc-grudge-badge-${npc.id}`}
+                              className="rounded bg-rose-700 px-1.5 py-0 text-[8.5px] font-extrabold uppercase text-white"
+                            >
+                              Grudge
+                            </span>
+                          )}
+                          {hasDefaultHistoryWithLender(state, npc.id, npc.name) && (
+                            <span
+                              data-testid={`npc-defaulted-badge-${npc.id}`}
+                              className="rounded bg-amber-600 px-1.5 py-0 text-[8.5px] font-extrabold uppercase text-white"
+                            >
+                              Defaulted
+                            </span>
+                          )}
                           <span className="rounded bg-emerald-50 px-1.5 py-0 text-[8.5px] font-extrabold uppercase text-[#15803D]">
                             {npc.archetype}
                           </span>
@@ -846,6 +879,36 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
                       )}
                     </div>
 
+                    {canRomance && (npc.relationshipType === 'dating' || npc.relationshipType === 'partner') && (
+                      <div
+                        data-testid={`casual-dating-bar-${npc.id}`}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-pink-200 bg-pink-50/70 px-2.5 py-1.5"
+                      >
+                        <span className="rounded bg-pink-600 px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-white">
+                          Dating (Casual)
+                        </span>
+                        <span className="text-[9.5px] font-semibold text-pink-900">
+                          No marriage required — keep casual, break up, or propose later.
+                        </span>
+                        <button
+                          type="button"
+                          data-testid={`break-up-btn-${npc.id}`}
+                          disabled={locked}
+                          onClick={() => {
+                            const res = breakUpSocialNpc(state, npc.id);
+                            setPeopleFeedback({
+                              tone: res.ok ? 'amber' : 'rose',
+                              text: res.message,
+                            });
+                            if (res.ok) onUpdateState(res.state);
+                          }}
+                          className="btn-civic rounded-lg border border-rose-300 bg-white px-2 py-0.5 text-[9px] font-extrabold text-rose-700 hover:bg-rose-50 disabled:opacity-40"
+                        >
+                          Break Up
+                        </button>
+                      </div>
+                    )}
+
                     {canPropose && !state.spouse && (
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/50 p-2">
                         <div className="flex items-center gap-1">
@@ -910,27 +973,66 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
                       </div>
                     )}
 
-                    {/* Ally Personal Loan Actions (People -> Allies) */}
+                    {/* Ally Personal Loan & Confrontation Actions (People -> Allies) */}
                     {isAllyCard && (
                       <div className="space-y-1.5 border-t border-slate-100 pt-1.5">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <button
-                            type="button"
-                            data-testid={`ally-borrow-btn-${npc.id}`}
-                            disabled={locked}
-                            onClick={() => {
-                              if (borrowOpen) {
-                                setSelectedBorrowNpcId(null);
-                              } else {
-                                setSelectedBorrowNpcId(npc.id);
-                                const defAmt = borrowOffer?.suggestedAmounts[0] ?? 1000;
-                                setBorrowAmount(defAmt);
-                              }
-                            }}
-                            className="btn-civic flex-1 rounded-lg border border-[#1E293B] bg-[#FACC15] px-2 py-1.5 text-[10px] font-extrabold text-[#1E293B] hover:brightness-105 disabled:opacity-40"
-                          >
-                            {borrowOpen ? 'Hide Loan Offer' : `Borrow Money (${wealthTier})`}
-                          </button>
+                          {isPlayerSpouse(state, npc) ? (
+                            <span
+                              data-testid={`spouse-loan-unavailable-${npc.id}`}
+                              className="flex-1 rounded-lg border border-slate-200 bg-slate-100 px-2 py-1.5 text-center text-[10px] font-bold text-slate-500"
+                            >
+                              Spouse — Loans Unavailable
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              data-testid={`ally-borrow-btn-${npc.id}`}
+                              disabled={locked}
+                              onClick={() => {
+                                if (borrowOffer?.grudgeBlocked || borrowOffer?.defaultRefused) {
+                                  const res = borrowFromAlly(state, npc.id, 1000);
+                                  setPeopleFeedback({ tone: 'rose', text: res.message });
+                                  onUpdateState(res.state);
+                                  return;
+                                }
+                                if (borrowOpen) {
+                                  setSelectedBorrowNpcId(null);
+                                } else {
+                                  setSelectedBorrowNpcId(npc.id);
+                                  const defAmt = borrowOffer?.suggestedAmounts[0] ?? 1000;
+                                  setBorrowAmount(defAmt);
+                                }
+                              }}
+                              className="btn-civic flex-1 rounded-lg border border-[#1E293B] bg-[#FACC15] px-2 py-1.5 text-[10px] font-extrabold text-[#1E293B] hover:brightness-105 disabled:opacity-40"
+                            >
+                              {borrowOffer?.grudgeBlocked
+                                ? 'Refused (Grudge)'
+                                : borrowOffer?.defaultRefused
+                                ? 'Refused (Default)'
+                                : borrowOpen
+                                ? 'Hide Loan Offer'
+                                : `Borrow Money (${wealthTier})`}
+                            </button>
+                          )}
+                          {!isPlayerSpouse(state, npc) && (
+                            <button
+                              type="button"
+                              data-testid={`npc-assault-btn-${npc.id}`}
+                              disabled={locked}
+                              onClick={() => {
+                                const res = assaultPerson(state, npc.id, npc.name);
+                                setPeopleFeedback({
+                                  tone: res.reportedToPolice ? 'rose' : 'amber',
+                                  text: res.message,
+                                });
+                                onUpdateState(res.state);
+                              }}
+                              className="btn-civic rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[10px] font-extrabold text-rose-700 hover:bg-rose-100 disabled:opacity-40"
+                            >
+                              Confront / Assault
+                            </button>
+                          )}
                           {activeAllyLoan && (
                             <button
                               type="button"
@@ -1017,6 +1119,127 @@ export const NetworkTab: React.FC<NetworkTabProps> = ({
                             )}
                           </div>
                         )}
+                      </div>
+                    )}
+
+                    {isServingInForce(state, 'police') && (
+                      <div
+                        data-testid={`police-powers-npc-${npc.id}`}
+                        className="space-y-1.5 rounded-xl border border-blue-800/30 bg-blue-50/70 p-2"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-1">
+                          <span className="inline-flex items-center gap-1 text-[9.5px] font-black uppercase text-[#1E3A8A]">
+                            <Shield className="h-3 w-3" />
+                            <span>Police Powers ({state.forceCareer?.rankTitle})</span>
+                          </span>
+                          <div className="flex flex-wrap gap-1">
+                            {npc.hasContraband && (
+                              <span className="rounded bg-rose-600 px-1.5 py-0 text-[8.5px] font-extrabold text-white">
+                                Contraband Flagged
+                              </span>
+                            )}
+                            {npc.searchedYear === state.year && !npc.hasContraband && (
+                              <span className="rounded bg-emerald-100 px-1.5 py-0 text-[8.5px] font-extrabold text-[#15803D]">
+                                Searched
+                              </span>
+                            )}
+                            {npc.arrestedYear === state.year && (
+                              <span className="rounded bg-slate-800 px-1.5 py-0 text-[8.5px] font-extrabold text-white">
+                                Booked
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-2 gap-1 sm:grid-cols-4">
+                          <button
+                            type="button"
+                            data-testid={`police-search-${npc.id}`}
+                            disabled={locked || npc.searchedYear === state.year}
+                            onClick={() => {
+                              const res = policeStopAndSearch(state, {
+                                id: npc.id,
+                                name: npc.name,
+                                roleTitle: npc.roleTitle,
+                                town: npc.town,
+                                isPolitician: !canRomance,
+                                phoneNumber: npc.phoneNumber,
+                              });
+                              setPeopleFeedback({
+                                tone: res.foundContraband ? 'emerald' : res.ok ? 'amber' : 'rose',
+                                text: res.message,
+                              });
+                              if (res.ok) onUpdateState(res.state);
+                            }}
+                            className="btn-civic rounded-lg border border-blue-700 bg-[#1E3A8A] px-1.5 py-1 text-[9px] font-extrabold text-white disabled:opacity-40"
+                          >
+                            Stop &amp; Search
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`police-arrest-${npc.id}`}
+                            disabled={locked || npc.arrestedYear === state.year}
+                            onClick={() => {
+                              const res = policeArrestCitizen(state, {
+                                id: npc.id,
+                                name: npc.name,
+                                roleTitle: npc.roleTitle,
+                                town: npc.town,
+                                isPolitician: !canRomance,
+                                phoneNumber: npc.phoneNumber,
+                              });
+                              setPeopleFeedback({
+                                tone: res.validArrest ? 'emerald' : 'rose',
+                                text: res.message,
+                              });
+                              if (res.ok) onUpdateState(res.state);
+                            }}
+                            className="btn-civic rounded-lg border border-[#1E293B] bg-[#FACC15] px-1.5 py-1 text-[9px] font-extrabold text-[#1E293B] disabled:opacity-40"
+                          >
+                            Arrest Citizen
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`police-bribe-${npc.id}`}
+                            disabled={locked}
+                            onClick={() => {
+                              const res = policeAbusePower(state, 'take_bribe', {
+                                id: npc.id,
+                                name: npc.name,
+                                roleTitle: npc.roleTitle,
+                                town: npc.town,
+                              });
+                              setPeopleFeedback({
+                                tone: res.caughtByIA ? 'rose' : 'amber',
+                                text: res.message,
+                              });
+                              if (res.ok) onUpdateState(res.state);
+                            }}
+                            className="btn-civic rounded-lg border border-amber-400 bg-amber-50 px-1.5 py-1 text-[9px] font-extrabold text-amber-900 disabled:opacity-40"
+                          >
+                            Take Bribe
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`police-frame-${npc.id}`}
+                            disabled={locked}
+                            onClick={() => {
+                              const res = policeAbusePower(state, 'plant_evidence', {
+                                id: npc.id,
+                                name: npc.name,
+                                roleTitle: npc.roleTitle,
+                                town: npc.town,
+                              });
+                              setPeopleFeedback({
+                                tone: res.caughtByIA ? 'rose' : 'amber',
+                                text: res.message,
+                              });
+                              if (res.ok) onUpdateState(res.state);
+                            }}
+                            className="btn-civic rounded-lg border border-rose-300 bg-rose-50 px-1.5 py-1 text-[9px] font-extrabold text-rose-700 disabled:opacity-40"
+                          >
+                            Plant Evidence
+                          </button>
+                        </div>
                       </div>
                     )}
                   </article>
