@@ -82,8 +82,6 @@ export const SmartphoneCallModal: React.FC<SmartphoneCallModalProps> = ({
   const mins = Math.floor(seconds / 60);
   const secs = String(seconds % 60).padStart(2, '0');
   const canPayFull = call.amountOwed > 0 && state.bankBalance >= call.amountOwed;
-  const canAffordPartBank =
-    subject === 'bank_collections' && call.amountOwed > 0 && state.bankBalance > 0;
   const isSpouseCall = isPlayerSpouse(state, contact ?? { id: call.contactId, name: call.callerName });
   const hasGrudge = Boolean(getNpcGrudge(state, contact ?? { id: call.contactId, name: call.callerName }));
   const hasDefaulted = hasDefaultHistoryWithLender(state, call.contactId, call.callerName);
@@ -323,89 +321,6 @@ export const SmartphoneCallModal: React.FC<SmartphoneCallModalProps> = ({
             <PhoneOff className="h-5 w-5" />
             <span>End Call</span>
           </button>
-        )}
-
-        {isConnected && subject === 'bank_collections' && (
-          <div className="space-y-2">
-            <button
-              type="button"
-              data-testid="call-pay-now-btn"
-              disabled={!canAffordPartBank}
-              onClick={() =>
-                onUpdateState(
-                  resolveActivePhoneCallAction(state, 'pay_now', {
-                    amount: Math.min(state.bankBalance, call.amountOwed),
-                  })
-                )
-              }
-              className="btn-civic flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-[#15803D] py-2.5 text-xs font-extrabold text-white hover:bg-emerald-600 disabled:opacity-40"
-            >
-              <Wallet className="h-4 w-4" />
-              <span>
-                {canPayFull
-                  ? `Pay Full Debt (${formatMoney(call.amountOwed)})`
-                  : canAffordPartBank
-                  ? `Pay Available Cash (${formatMoney(state.bankBalance)})`
-                  : `Need Funds (${formatMoney(call.amountOwed)})`}
-              </span>
-            </button>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                data-testid="call-promise-later-btn"
-                onClick={() =>
-                  onUpdateState(resolveActivePhoneCallAction(state, 'promise_later'))
-                }
-                className="btn-civic flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-[#1E293B] bg-[#FACC15] py-2 text-xs font-extrabold text-[#1E293B] hover:brightness-105"
-              >
-                <Clock className="h-4 w-4" />
-                <span>Promise to Pay Later</span>
-              </button>
-              <button
-                type="button"
-                data-testid="call-rubbish-btn"
-                onClick={() =>
-                  onUpdateState(resolveActivePhoneCallAction(state, 'talk_rubbish'))
-                }
-                className="btn-civic flex min-h-[44px] items-center justify-center gap-1.5 rounded-2xl border border-amber-400/50 bg-amber-500/20 py-2 text-xs font-extrabold text-[#FACC15] hover:bg-amber-500/30"
-              >
-                <Flame className="h-4 w-4" />
-                <span>Talk Rubbish</span>
-              </button>
-            </div>
-            <button
-              type="button"
-              data-testid="call-negotiate-live-btn"
-              onClick={() => {
-                const res = startDialogueSession(state, {
-                  channel: 'phone',
-                  goal: 'payment_extension',
-                  targetId: call.loanId || 'bank_collections',
-                  targetKind: 'bank',
-                  targetName: call.callerName,
-                  targetRole: call.callerBadge,
-                  loanId: call.loanId,
-                  requestedAmount: call.amountOwed,
-                });
-                if (res.ok) onUpdateState(res.state);
-              }}
-              className="btn-civic flex min-h-[42px] w-full items-center justify-center gap-2 rounded-2xl border border-emerald-400/50 bg-emerald-600/25 py-2 text-xs font-extrabold text-emerald-100 hover:bg-emerald-600/40"
-            >
-              <Handshake className="h-4 w-4" />
-              <span>Negotiate Live (Branching Dialogue)</span>
-            </button>
-            <button
-              type="button"
-              data-testid="call-hangup-btn"
-              onClick={() =>
-                onUpdateState(resolveActivePhoneCallAction(state, 'hang_up'))
-              }
-              className="btn-civic flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-rose-600 py-2.5 text-xs font-extrabold text-white hover:bg-rose-500"
-            >
-              <PhoneOff className="h-4 w-4" />
-              <span>Hang Up</span>
-            </button>
-          </div>
         )}
 
         {isConnected && subject === 'ally_debt' && (
@@ -665,36 +580,6 @@ export const SmartphoneCallModal: React.FC<SmartphoneCallModalProps> = ({
             >
               <Scale className="h-4 w-4" />
               <span>Appear in Magistrate Court</span>
-            </button>
-          </div>
-        )}
-
-        {isConnected && subject === 'sheriff_warning' && (
-          <div className="space-y-2">
-            {call.amountOwed > 0 && (
-              <button
-                type="button"
-                data-testid="call-sheriff-pay-btn"
-                disabled={state.bankBalance <= 0}
-                onClick={() =>
-                  onUpdateState(resolveActivePhoneCallAction(state, 'pay_now'))
-                }
-                className="btn-civic flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl bg-[#15803D] py-2 text-xs font-extrabold text-white hover:bg-emerald-600 disabled:opacity-40"
-              >
-                <Wallet className="h-4 w-4" />
-                <span>Pay Toward Judgment ({formatMoney(Math.min(state.bankBalance, call.amountOwed))})</span>
-              </button>
-            )}
-            <button
-              type="button"
-              data-testid="call-hangup-btn"
-              onClick={() =>
-                onUpdateState(resolveActivePhoneCallAction(state, 'hang_up'))
-              }
-              className="btn-civic flex min-h-[44px] w-full items-center justify-center gap-2 rounded-2xl bg-rose-600 py-2 text-xs font-extrabold text-white hover:bg-rose-500"
-            >
-              <PhoneOff className="h-4 w-4" />
-              <span>Acknowledge &amp; Hang Up</span>
             </button>
           </div>
         )}

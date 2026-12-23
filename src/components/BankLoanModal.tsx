@@ -8,9 +8,8 @@ import {
   paySpecificLoan,
   takeTenderBackedLoan,
   takeUnderwrittenLoan,
-  triggerSheriffWarning,
 } from '../game/loanUnderwriting';
-import { formatMoney } from '../game/engine';
+import { formatMoney, startBankOrSheriffCall } from '../game/engine';
 import type { BankLoanRecord, GameState, LoanRiskStatus } from '../types/game';
 import { CharacterPortrait } from './CharacterPortrait';
 import {
@@ -377,27 +376,44 @@ export const BankLoanModal: React.FC<BankLoanModalProps> = ({ state, onClose, on
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-[10.5px]">
-                  <span className="text-slate-600 font-medium">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100 text-[10.5px]">
+                  <span className="min-w-[160px] flex-1 text-slate-600 font-medium">
                     {activeLoans.some((l) => l.delinquencyStage === 'dormant_judgment')
                       ? 'Dormant writ active: Seizes new assets / 50% cash garnishment if cash > P10k.'
                       : 'Executes High Court writs and asset attachments on defaulted commercial & personal loans.'}
                   </span>
-                  <button
-                    type="button"
-                    data-testid="call-sheriff-btn"
-                    disabled={activeLoans.filter((l) => l.type !== 'student' && l.interestRate > 0).length === 0}
-                    onClick={() => {
-                      const nonStudent = activeLoans.find((l) => l.type !== 'student' && l.interestRate > 0);
-                      if (nonStudent) {
-                        const nextState = triggerSheriffWarning(state, nonStudent.id, 'call');
-                        onUpdateState(nextState);
-                      }
-                    }}
-                    className="btn-civic shrink-0 rounded-xl bg-[#1E293B] px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-slate-800 disabled:opacity-40"
-                  >
-                    Call Sheriff
-                  </button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="call-bank-btn"
+                      disabled={activeLoans.filter((l) => l.type !== 'student' && l.interestRate > 0).length === 0}
+                      onClick={() => {
+                        const nonStudent = activeLoans.find((l) => l.type !== 'student' && l.interestRate > 0);
+                        if (nonStudent) {
+                          const res = startBankOrSheriffCall(state, 'bank', nonStudent.id, 'outgoing');
+                          if (res.ok) onUpdateState(res.state);
+                        }
+                      }}
+                      className="btn-civic shrink-0 rounded-xl border border-[#15803D] bg-[#15803D] px-2.5 py-1.5 text-[11px] font-extrabold text-white hover:bg-[#166534] disabled:opacity-40"
+                    >
+                      Call Bank
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="call-sheriff-btn"
+                      disabled={activeLoans.filter((l) => l.type !== 'student' && l.interestRate > 0).length === 0}
+                      onClick={() => {
+                        const nonStudent = activeLoans.find((l) => l.type !== 'student' && l.interestRate > 0);
+                        if (nonStudent) {
+                          const res = startBankOrSheriffCall(state, 'sheriff', nonStudent.id, 'outgoing');
+                          if (res.ok) onUpdateState(res.state);
+                        }
+                      }}
+                      className="btn-civic shrink-0 rounded-xl bg-[#1E293B] px-2.5 py-1.5 text-[11px] font-extrabold text-white hover:bg-slate-800 disabled:opacity-40"
+                    >
+                      Call Sheriff
+                    </button>
+                  </div>
                 </div>
               </div>
 

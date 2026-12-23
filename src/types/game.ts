@@ -2043,6 +2043,10 @@ export interface BankLoanRecord {
   dueYear?: number;
   warningStage?: number;
   extensionUsed?: boolean;
+  extensionGraceUntilYear?: number;
+  monthsExtended?: number;
+  seizureHoldUntilYear?: number;
+  seizureHoldCount?: number;
   sheriffWarningsSent?: number;
   lastSheriffWarningYear?: number;
   contractId?: string;
@@ -2576,9 +2580,11 @@ export interface ShowroomEstateSpec {
 export type DialogueChannel = 'in_person' | 'phone' | 'whatsapp';
 
 export type DialogueMood =
+  | 'Furious'
   | 'Hostile'
   | 'Angry'
   | 'Annoyed'
+  | 'Guarded'
   | 'Neutral'
   | 'Warm'
   | 'Happy'
@@ -2591,6 +2597,35 @@ export type DialogueTone =
   | 'assertive'
   | 'insult';
 
+export type DialogueCategory =
+  | 'small_talk'
+  | 'compliment'
+  | 'gossip'
+  | 'apologize'
+  | 'vent'
+  | 'joke'
+  | 'question'
+  | 'negotiate'
+  | 'deal'
+  | 'rank'
+  | 'confront'
+  | 'trash_talk'
+  | 'explain'
+  | 'stall';
+
+export type DialogueTopic =
+  | 'casual'
+  | 'negotiate'
+  | 'money'
+  | 'romance'
+  | 'politics'
+  | 'confront'
+  | 'apologize_explain'
+  | 'stall_time'
+  | 'strike_deal'
+  | 'pull_rank'
+  | 'trash_talk';
+
 export type DialogueGoal =
   | 'chat'
   | 'ask_loan'
@@ -2599,13 +2634,16 @@ export type DialogueGoal =
   | 'political_support'
   | 'romance_flirt'
   | 'confront_manager'
-  | 'give_orders';
+  | 'give_orders'
+  | 'bank_collections'
+  | 'sheriff_warning';
 
 export type DialogueTargetKind =
   | 'citizen'
   | 'politician'
   | 'ally'
   | 'bank'
+  | 'sheriff'
   | 'police'
   | 'manager'
   | 'worker'
@@ -2617,6 +2655,8 @@ export interface DialogueTurnMessage {
   id: string;
   speaker: 'player' | 'npc' | 'system';
   tone?: DialogueTone;
+  category?: DialogueCategory;
+  topic?: DialogueTopic;
   text: string;
   moodAfter?: DialogueMood;
 }
@@ -2624,9 +2664,11 @@ export interface DialogueTurnMessage {
 export interface DialogueChoice {
   id: string;
   tone: DialogueTone;
+  category: DialogueCategory;
   label: string;
   hint: string;
   cost?: number;
+  dealKind?: 'pay_full' | 'pay_partial' | 'extension' | 'hold_seizure' | 'bribe' | 'favor';
   disabled?: boolean;
   disabledReason?: string;
 }
@@ -2634,27 +2676,46 @@ export interface DialogueChoice {
 export interface DialogueSession {
   id: string;
   channel: DialogueChannel;
+  callDirection?: 'incoming' | 'outgoing';
   goal: DialogueGoal;
   targetId: string;
   targetName: string;
   targetRole: string;
   targetKind: DialogueTargetKind;
+  contactId?: string;
   npcGender: NpcGender;
   npcBadge?: string;
   npcPartyColor?: string;
   npcWealthTier?: AllyWealthTier;
+  phoneNumber?: string;
   mood: DialogueMood;
   moodScore: number;
+  patience: number;
+  patienceMax: number;
+  activeTopic: DialogueTopic;
+  availableTopics: DialogueTopic[];
   turn: number;
-  maxTurns: number;
+  maxTurns?: number;
   insultCount: number;
+  goalCompleted?: boolean;
+  continuingAfterGoal?: boolean;
   outcome: 'ongoing' | 'agreed' | 'walked_out' | 'ended';
   outcomeSummary?: string;
   npcLine: string;
   history: DialogueTurnMessage[];
   choices: DialogueChoice[];
+  usedChoiceIds: string[];
+  usedNpcLineIds: string[];
+  categoryUsageCount: Record<string, number>;
+  lastCategory?: DialogueCategory;
   loanId?: string;
   requestedAmount?: number;
+  amountOwed?: number;
+  partialPaidTotal?: number;
+  extensionGranted?: boolean;
+  seizureHeldOff?: boolean;
+  debtOutcomeLogged?: boolean;
+  pendingSheriffSeizureOnClose?: boolean;
   entityId?: string;
   statementEntryId?: string;
   receivableId?: string;

@@ -39,6 +39,7 @@ import {
   logBankTransaction,
   paySpecificLoan,
 } from './loanUnderwriting';
+import { startDialogueSession } from '../data/dialogueTrees';
 import {
   isRestrictedFromRomance,
   normalizeNpcDemographics,
@@ -1509,6 +1510,28 @@ export function resolveActivePhoneCallAction(
   });
 
   if (action === 'answer') {
+    if (subject === 'bank_collections' || subject === 'sheriff_warning') {
+      const targetKind = subject === 'sheriff_warning' ? 'sheriff' : 'bank';
+      const goal = subject === 'sheriff_warning' ? 'sheriff_warning' : 'bank_collections';
+      const res = startDialogueSession(
+        state,
+        {
+          channel: 'phone',
+          callDirection: call.direction ?? 'incoming',
+          goal,
+          targetId: call.loanId || subject,
+          targetKind,
+          targetName: call.callerName,
+          targetRole: call.roleTitle ?? call.callerBadge,
+          phoneNumber: call.phoneNumber,
+          loanId: call.loanId,
+          requestedAmount: call.amountOwed,
+          openingLineText: call.lineText,
+        },
+        rng
+      );
+      if (res.ok) return res.state;
+    }
     return {
       ...state,
       activeModal: {
@@ -1536,6 +1559,28 @@ export function resolveActivePhoneCallAction(
         `No answer (${call.phoneNumber}): sent to voicemail.`,
         false
       );
+    }
+    if (subject === 'bank_collections' || subject === 'sheriff_warning') {
+      const targetKind = subject === 'sheriff_warning' ? 'sheriff' : 'bank';
+      const goal = subject === 'sheriff_warning' ? 'sheriff_warning' : 'bank_collections';
+      const res = startDialogueSession(
+        state,
+        {
+          channel: 'phone',
+          callDirection: 'outgoing',
+          goal,
+          targetId: call.loanId || subject,
+          targetKind,
+          targetName: call.callerName,
+          targetRole: call.roleTitle ?? call.callerBadge,
+          phoneNumber: call.phoneNumber,
+          loanId: call.loanId,
+          requestedAmount: call.amountOwed,
+          openingLineText: call.lineText,
+        },
+        rng
+      );
+      if (res.ok) return res.state;
     }
     return {
       ...state,

@@ -2077,6 +2077,22 @@ export function processAnnualLoansAndEnforcement(
 
         if (loan.balance <= 0) {
           // Paid off by 50% bank garnishment above
+        } else if (
+          (typeof loan.extensionGraceUntilYear === 'number' &&
+            nextYear <= loan.extensionGraceUntilYear) ||
+          (typeof loan.seizureHoldUntilYear === 'number' &&
+            nextYear <= loan.seizureHoldUntilYear)
+        ) {
+          // Negotiated phone grace extension or Sheriff seizure hold pauses collection/seizure for 1 cycle
+          extraLogs.push(
+            makeLog(
+              nextAge,
+              nextYear,
+              'finance',
+              `Grace Hold Active: ${loan.label}`,
+              `Collections and seizure enforcement paused on "${loan.label}" (${formatMoney(loan.balance)}) under your negotiated hold.`
+            )
+          );
         } else if (isDormant && brokeAndAssetless) {
           // Remain dormant while cash < P10,000 and no seizable assets exist — never drain cash below zero
           loan.delinquencyStage = 'dormant_judgment';

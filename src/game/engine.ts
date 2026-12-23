@@ -9619,11 +9619,16 @@ export {
 } from './showroomAssets';
 
 export {
+  DIALOGUE_CATEGORY_LABELS,
   DIALOGUE_GOAL_LABELS,
+  DIALOGUE_TOPIC_LABELS,
   advanceDialogueTurn,
   closeDialogueSession,
+  continueDialogueAfterGoal,
   scoreToDialogueMood,
+  startBankOrSheriffCall,
   startDialogueSession,
+  switchDialogueTopic,
 } from '../data/dialogueTrees';
 
 export {

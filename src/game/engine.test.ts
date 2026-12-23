@@ -275,11 +275,16 @@ import {
   getDisplayedWealthAndStatus,
   getCollateralValue,
   executeDeputySheriffSeizure,
+  DIALOGUE_CATEGORY_LABELS,
   DIALOGUE_GOAL_LABELS,
+  DIALOGUE_TOPIC_LABELS,
   advanceDialogueTurn,
   closeDialogueSession,
+  continueDialogueAfterGoal,
   scoreToDialogueMood,
+  startBankOrSheriffCall,
   startDialogueSession,
+  switchDialogueTopic,
   performRebelSecurityUpgrade,
   poachMpForParty,
   proposeParliamentaryBill,
@@ -6620,12 +6625,22 @@ test('62. Unified Incoming/Outgoing Call UI state machine, Bank 3-stage collecti
   assert.equal(Boolean(loanAfterStage1.demandNoticeSent), false);
   assert.equal(Boolean(loanAfterStage1.courtSummonsIssued), false);
 
-  // Answer -> Talk Rubbish (hurts credit score) -> Promise to Pay Later (keeps 'called')
+  // Answer -> routes directly into unified DialogueModal -> Trash Talk (hurts credit score) -> Hang Up
   const bankConnected = resolveActivePhoneCallAction(bankState, 'answer', undefined, fixedRng(0.5));
+  assert.equal(bankConnected.activeModal.type, 'dialogue');
+  if (bankConnected.activeModal.type === 'dialogue') {
+    assert.equal(bankConnected.activeModal.session.targetKind, 'bank');
+    assert.ok(bankConnected.activeModal.session.availableTopics.includes('strike_deal'));
+  }
   const scoreBefore = bankConnected.creditScore ?? 650;
-  const insultedBank = resolveActivePhoneCallAction(bankConnected, 'talk_rubbish', undefined, fixedRng(0.5));
-  assert.ok((insultedBank.creditScore ?? 650) < scoreBefore);
-  const promisedLater = resolveActivePhoneCallAction(insultedBank, 'promise_later', undefined, fixedRng(0.5));
+  let bankTalk = switchDialogueTopic(bankConnected, 'trash_talk');
+  if (bankTalk.activeModal.type === 'dialogue') {
+    const ttChoice = bankTalk.activeModal.session.choices.find((c) => c.category === 'trash_talk')!;
+    assert.ok(ttChoice);
+    bankTalk = advanceDialogueTurn(bankTalk, ttChoice.id, fixedRng(0.5));
+  }
+  assert.ok((bankTalk.creditScore ?? 650) < scoreBefore);
+  const promisedLater = closeDialogueSession(bankTalk);
   assert.equal(promisedLater.activeModal.type, 'none');
 
   // Year 2 still unpaid -> Stage 2: Letter of Demand
@@ -8474,15 +8489,18 @@ test('72. Showroom & Real Estate: 5 Pula Motors vehicles, 4 Estates, Presidentia
   assert.ok(heir.ownedShowroomEstates?.includes('estate_phakalane_villa'));
 });
 
-test('73. Dedicated Branching Dialogue System: 7-level Mood Meter, Courtesy Ranks, Guards, Goal Execution & Cyber Harassment Escalation', () => {
-  assert.equal(scoreToDialogueMood(10), 'Hostile');
+test('73. Open-Ended Topic-Driven Dialogue Engine: 8-level Mood, Patience, 12+ Categories, Zero Repeats, Post-Goal Keep Chatting & Cyber Harassment', () => {
+  assert.equal(scoreToDialogueMood(10), 'Furious');
   assert.equal(scoreToDialogueMood(22), 'Angry');
-  assert.equal(scoreToDialogueMood(38), 'Annoyed');
-  assert.equal(scoreToDialogueMood(50), 'Neutral');
+  assert.equal(scoreToDialogueMood(35), 'Annoyed');
+  assert.equal(scoreToDialogueMood(44), 'Guarded');
+  assert.equal(scoreToDialogueMood(54), 'Neutral');
   assert.equal(scoreToDialogueMood(65), 'Warm');
   assert.equal(scoreToDialogueMood(80), 'Happy');
   assert.equal(scoreToDialogueMood(94), 'Convinced');
   assert.ok(DIALOGUE_GOAL_LABELS.political_support.length > 0);
+  assert.ok(Object.keys(DIALOGUE_CATEGORY_LABELS).length >= 12);
+  assert.ok(DIALOGUE_TOPIC_LABELS.casual.length > 0);
 
   const base = createInitialGameState({
     playerName: 'Lesego Modise',
@@ -8496,7 +8514,7 @@ test('73. Dedicated Branching Dialogue System: 7-level Mood Meter, Courtesy Rank
   const politician = (base.politicians ?? [])[0];
   assert.ok(citizen && politician);
 
-  // 1. Politician romance strictly blocked
+  // 1. Politician romance strictly blocked & romance topic excluded
   const polFlirt = startDialogueSession(base, {
     channel: 'in_person',
     goal: 'romance_flirt',
@@ -8504,6 +8522,16 @@ test('73. Dedicated Branching Dialogue System: 7-level Mood Meter, Courtesy Rank
     targetKind: 'politician',
   });
   assert.equal(polFlirt.ok, false);
+  const polChat = startDialogueSession(base, {
+    channel: 'in_person',
+    goal: 'political_support',
+    targetId: politician.id,
+    targetKind: 'politician',
+  });
+  assert.equal(polChat.ok, true);
+  if (polChat.state.activeModal.type === 'dialogue') {
+    assert.equal(polChat.state.activeModal.session.availableTopics.includes('romance'), false);
+  }
 
   // 2. Spouse loan strictly blocked
   const withSpouse: GameState = {
@@ -8540,13 +8568,12 @@ test('73. Dedicated Branching Dialogue System: 7-level Mood Meter, Courtesy Rank
     targetKind: 'politician',
   });
   assert.equal(defaultLoanTalk.ok, true);
-  assert.equal(defaultLoanTalk.state.activeModal.type, 'dialogue');
   if (defaultLoanTalk.state.activeModal.type === 'dialogue') {
     assert.ok(defaultLoanTalk.state.activeModal.session.moodScore <= 25);
     assert.ok(defaultLoanTalk.state.activeModal.session.npcLine.toLowerCase().includes('default'));
   }
 
-  // 4. Honorably retired courtesy rank formatting (Lt. Gen., NO Retd) boosts initial mood & greets properly
+  // 4. Honorably retired courtesy rank (Lt. Gen., NO Retd), open-ended > 5 turns without forced cutoff, zero repeats, and Keep Chatting after goal!
   const retiredOfficer: GameState = {
     ...base,
     bankBalance: 100000,
@@ -8572,32 +8599,75 @@ test('73. Dedicated Branching Dialogue System: 7-level Mood Meter, Courtesy Rank
   );
   assert.equal(loanChat.ok, true);
   let s = loanChat.state;
+  s = switchDialogueTopic(s, 'casual');
+  // Chat 5 casual turns first — NEVER forcibly cuts off at turn 4, NEVER repeats player choices or (Retd)
+  for (let i = 0; i < 5; i++) {
+    assert.equal(s.activeModal.type, 'dialogue');
+    if (s.activeModal.type === 'dialogue') {
+      assert.equal(s.activeModal.session.outcome, 'ongoing');
+      const ch = s.activeModal.session.choices.find((c) => !c.disabled && c.category !== 'trash_talk')!;
+      assert.ok(ch);
+      assert.equal(ch.label.includes('(Retd)'), false);
+      s = advanceDialogueTurn(s, ch.id, fixedRng((i + 1) * 0.15));
+    }
+  }
   assert.equal(s.activeModal.type, 'dialogue');
   if (s.activeModal.type === 'dialogue') {
-    assert.equal(s.activeModal.session.npcGender, friend.gender);
-    assert.ok(Object.keys(s.spokenDialogueHistory ?? {}).length >= 1);
+    assert.ok(s.activeModal.session.turn >= 6, 'Must support > 5 open-ended turns without cutoff');
+    const playerMsgs = s.activeModal.session.history.filter((m) => m.speaker === 'player').map((m) => m.text);
+    assert.equal(new Set(playerMsgs).size, playerMsgs.length, 'Player choices must never repeat within session');
   }
 
-  // Friendly choice raises moodScore, Persuade secures the loan
-  s = advanceDialogueTurn(s, 'ch_friendly', fixedRng(0.3));
-  assert.equal(s.activeModal.type, 'dialogue');
+  // Switch to Negotiate & win the loan, then Keep Chatting!
+  s = switchDialogueTopic(s, 'negotiate');
   if (s.activeModal.type === 'dialogue') {
-    assert.ok(s.activeModal.session.turn >= 2);
-    assert.ok(s.activeModal.session.history.length >= 3);
-  }
-  s = advanceDialogueTurn(s, 'ch_persuade', fixedRng(0.1));
-  if (s.activeModal.type === 'dialogue' && s.activeModal.session.outcome === 'ongoing') {
-    s = advanceDialogueTurn(s, 'ch_persuade', fixedRng(0.1));
+    const negChoice = s.activeModal.session.choices.find((c) => c.category === 'negotiate' && !c.disabled)!;
+    assert.ok(negChoice);
+    s = advanceDialogueTurn(s, negChoice.id, fixedRng(0.1));
   }
   assert.equal(s.activeModal.type, 'dialogue');
   if (s.activeModal.type === 'dialogue') {
     assert.equal(s.activeModal.session.outcome, 'agreed');
+    assert.equal(s.activeModal.session.goalCompleted, true);
   }
   assert.ok(s.bankBalance > retiredOfficer.bankBalance);
+
+  // Player clicks Keep Chatting after goal succeeds
+  s = continueDialogueAfterGoal(s);
+  assert.equal(s.activeModal.type, 'dialogue');
+  if (s.activeModal.type === 'dialogue') {
+    assert.equal(s.activeModal.session.outcome, 'ongoing');
+    assert.ok(s.activeModal.session.choices.length >= 4);
+  }
   s = closeDialogueSession(s);
   assert.equal(s.activeModal.type, 'none');
 
-  // 5. Settle Dispute clears existing NPC grudge on friendly -> persuade/friendly path
+  // 5. Patience drops & NPC calls out repeating the exact same category
+  let spamState = startDialogueSession(retiredOfficer, {
+    channel: 'in_person',
+    goal: 'chat',
+    targetId: friend.id,
+    targetKind: 'citizen',
+  }).state;
+  if (spamState.activeModal.type === 'dialogue') {
+    const firstSmallTalk = spamState.activeModal.session.choices.find((c) => c.category === 'small_talk')!;
+    spamState = advanceDialogueTurn(spamState, firstSmallTalk.id, fixedRng(0.2));
+  }
+  if (spamState.activeModal.type === 'dialogue') {
+    const secondSmallTalk = spamState.activeModal.session.choices.find((c) => c.category === 'small_talk')!;
+    const patBefore = spamState.activeModal.session.patience;
+    spamState = advanceDialogueTurn(spamState, secondSmallTalk.id, fixedRng(0.2));
+    if (spamState.activeModal.type === 'dialogue') {
+      assert.ok(spamState.activeModal.session.patience < patBefore, 'Repeating same category reduces patience');
+      assert.ok(
+        spamState.activeModal.session.npcLine.toLowerCase().includes('already') ||
+          spamState.activeModal.session.npcLine.toLowerCase().includes('point') ||
+          spamState.activeModal.session.npcLine.toLowerCase().includes('repeat')
+      );
+    }
+  }
+
+  // 6. Settle Dispute clears existing NPC grudge
   const grudgedState: GameState = {
     ...base,
     betrayedSpouseGrudges: {
@@ -8618,15 +8688,22 @@ test('73. Dedicated Branching Dialogue System: 7-level Mood Meter, Courtesy Rank
     },
     fixedRng(0.2)
   ).state;
-  disputeState = advanceDialogueTurn(disputeState, 'ch_friendly', fixedRng(0.1));
-  disputeState = advanceDialogueTurn(disputeState, 'ch_friendly', fixedRng(0.1));
+  disputeState = switchDialogueTopic(disputeState, 'casual');
+  for (let i = 0; i < 3; i++) {
+    if (disputeState.activeModal.type === 'dialogue' && disputeState.activeModal.session.outcome === 'ongoing') {
+      const ch = disputeState.activeModal.session.choices.find((c) => c.category === 'apologize' || c.tone === 'friendly')!;
+      disputeState = advanceDialogueTurn(disputeState, ch.id, fixedRng(0.1));
+    }
+  }
+  disputeState = switchDialogueTopic(disputeState, 'negotiate');
   if (disputeState.activeModal.type === 'dialogue' && disputeState.activeModal.session.outcome === 'ongoing') {
-    disputeState = advanceDialogueTurn(disputeState, 'ch_persuade', fixedRng(0.1));
+    const ch = disputeState.activeModal.session.choices.find((c) => c.category === 'negotiate')!;
+    disputeState = advanceDialogueTurn(disputeState, ch.id, fixedRng(0.1));
   }
   assert.equal(getNpcGrudge(disputeState, friend), null);
   disputeState = closeDialogueSession(disputeState);
 
-  // 6. Repeated Insult over WhatsApp walks out -> triggers Police Cyber Summons on closeDialogueSession
+  // 7. Repeated Trash Talk over WhatsApp hits Furious -> walks out -> triggers Police Cyber Summons
   let cyberState = startDialogueSession(
     {
       ...retiredOfficer,
@@ -8657,14 +8734,17 @@ test('73. Dedicated Branching Dialogue System: 7-level Mood Meter, Courtesy Rank
     },
     fixedRng(0.5)
   ).state;
-  cyberState = advanceDialogueTurn(cyberState, 'ch_insult', fixedRng(0.5));
-  if (cyberState.activeModal.type === 'dialogue' && cyberState.activeModal.session.outcome === 'ongoing') {
-    cyberState = advanceDialogueTurn(cyberState, 'ch_insult', fixedRng(0.5));
+  cyberState = switchDialogueTopic(cyberState, 'confront');
+  for (let i = 0; i < 3; i++) {
+    if (cyberState.activeModal.type === 'dialogue' && cyberState.activeModal.session.outcome === 'ongoing') {
+      const tt = cyberState.activeModal.session.choices.find((c) => c.category === 'trash_talk')!;
+      cyberState = advanceDialogueTurn(cyberState, tt.id, fixedRng(0.5));
+    }
   }
   assert.equal(cyberState.activeModal.type, 'dialogue');
   if (cyberState.activeModal.type === 'dialogue') {
     assert.equal(cyberState.activeModal.session.outcome, 'walked_out');
-    assert.ok(cyberState.activeModal.session.insultCount >= 2);
+    assert.equal(cyberState.activeModal.session.mood, 'Furious');
   }
   const afterCloseCyber = closeDialogueSession(cyberState);
   assert.equal(afterCloseCyber.activeModal.type, 'court_summons');
@@ -8672,6 +8752,166 @@ test('73. Dedicated Branching Dialogue System: 7-level Mood Meter, Courtesy Rank
     assert.equal(afterCloseCyber.activeModal.summonsKind, 'cyber_harassment');
   }
 });
+
+test('74. Deputy Sheriff & Bank Collections Calls via Open-Ended Chat Engine: Partial Deals, Extensions, Seizure Hold, Furious Escalation & Student Exemption', () => {
+  const base = createInitialGameState({
+    playerName: 'Boitumelo Debt',
+    countryId: 'kalahari',
+    partyId: 'BDP',
+    rng: fixedRng(0.4),
+  });
+
+  const withLoans: GameState = {
+    ...base,
+    office: 5, // President courtesy rank (verify NO (Retd))
+    bankBalance: 25000,
+    bankDebt: 30000,
+    ownedAssets: ['asset_sedan'],
+    loans: [
+      {
+        id: 'loan_stu_safe',
+        type: 'student',
+        label: 'Student Loan — UB',
+        principal: 10000,
+        interestRate: 0,
+        balance: 10000,
+        annualInterestAdded: 0,
+        totalInterestAccrued: 0,
+        lastPaymentYear: null,
+        originYear: base.year - 2,
+        yearsMissedPayment: 2,
+        collectionStage: 'none',
+      },
+      {
+        id: 'loan_comm_chat',
+        type: 'personal',
+        label: 'Personal Bank Loan (12%)',
+        principal: 20000,
+        interestRate: 0.12,
+        balance: 20000,
+        annualInterestAdded: 0,
+        totalInterestAccrued: 0,
+        lastPaymentYear: null,
+        originYear: base.year - 1,
+        yearsMissedPayment: 1,
+        collectionStage: 'called',
+      },
+    ],
+  };
+
+  // 1. Student loans 100% exempt from Bank/Sheriff outgoing calls
+  const stuAttempt = startBankOrSheriffCall(withLoans, 'sheriff', 'loan_stu_safe', 'outgoing');
+  assert.equal(stuAttempt.ok, false);
+
+  // 2. Outgoing Bank Collections call -> Strike a Deal (Partial Payment) -> logs Bank Statement, Phone Log, Chronicle & keeps chatting!
+  const bankCall = startBankOrSheriffCall(withLoans, 'bank', 'loan_comm_chat', 'outgoing', undefined, fixedRng(0.3));
+  assert.equal(bankCall.ok, true);
+  let bs = bankCall.state;
+  assert.equal(bs.activeModal.type, 'dialogue');
+  if (bs.activeModal.type === 'dialogue') {
+    assert.deepEqual(bs.activeModal.session.availableTopics, [
+      'apologize_explain',
+      'stall_time',
+      'strike_deal',
+      'pull_rank',
+      'trash_talk',
+    ]);
+  }
+  bs = switchDialogueTopic(bs, 'strike_deal');
+  const stmtCountBefore = (bs.bankStatement ?? []).length;
+  const callLogCountBefore = (bs.phoneCallLog ?? []).length;
+  if (bs.activeModal.type === 'dialogue') {
+    const partialChoice = bs.activeModal.session.choices.find((c) => c.dealKind === 'pay_partial' && !c.disabled)!;
+    assert.ok(partialChoice);
+    bs = advanceDialogueTurn(bs, partialChoice.id, fixedRng(0.2));
+  }
+  assert.ok(bs.bankBalance < withLoans.bankBalance, 'Partial payment deducts from bankBalance');
+  assert.ok((bs.bankStatement ?? []).length > stmtCountBefore, 'Partial payment logs to Bank Statement');
+  assert.ok((bs.phoneCallLog ?? []).length > callLogCountBefore, 'Outcome logged to Phone Call Log');
+  const updatedLoan = (bs.loans ?? []).find((l) => l.id === 'loan_comm_chat')!;
+  assert.ok(updatedLoan.balance < 20000);
+  assert.equal(updatedLoan.extensionGraceUntilYear, base.year + 1, 'Meaningful partial payment pauses collections');
+
+  // Verify grace pause delays Letter of Demand on next ageUpYear
+  bs = closeDialogueSession(bs);
+  const afterGraceYear = ageUpYear(bs, fixedRng(0.95));
+  const loanAfterGrace = (afterGraceYear.loans ?? []).find((l) => l.id === 'loan_comm_chat')!;
+  assert.equal(Boolean(loanAfterGrace.demandNoticeSent), false, 'Negotiated grace pause delays Demand Letter');
+
+  // 3. Bank Collections Furious / Hung Up advances 3-stage pipeline immediately
+  let furiousBank = startBankOrSheriffCall(withLoans, 'bank', 'loan_comm_chat', 'incoming').state;
+  furiousBank = switchDialogueTopic(furiousBank, 'trash_talk');
+  for (let i = 0; i < 3; i++) {
+    if (furiousBank.activeModal.type === 'dialogue' && furiousBank.activeModal.session.outcome === 'ongoing') {
+      const tt = furiousBank.activeModal.session.choices.find((c) => c.category === 'trash_talk')!;
+      furiousBank = advanceDialogueTurn(furiousBank, tt.id, fixedRng(0.5));
+    }
+  }
+  assert.equal(furiousBank.activeModal.type, 'dialogue');
+  if (furiousBank.activeModal.type === 'dialogue') {
+    assert.equal(furiousBank.activeModal.session.outcome, 'walked_out');
+    assert.equal(furiousBank.activeModal.session.mood, 'Furious');
+  }
+  const escalatedLoan = (furiousBank.loans ?? []).find((l) => l.id === 'loan_comm_chat')!;
+  assert.equal(escalatedLoan.collectionStage, 'demand_sent');
+  assert.equal(escalatedLoan.demandNoticeSent, true);
+
+  // 4. Deputy Sheriff Call: Apologize -> Hold Off Seizure (once, anti-spam) & Full Settlement clears warrant
+  let sheriffHold = startBankOrSheriffCall(withLoans, 'sheriff', 'loan_comm_chat', 'outgoing').state;
+  if (sheriffHold.activeModal.type === 'dialogue') {
+    const apo = sheriffHold.activeModal.session.choices.find((c) => c.category === 'apologize')!;
+    sheriffHold = advanceDialogueTurn(sheriffHold, apo.id, fixedRng(0.2));
+  }
+  if (sheriffHold.activeModal.type === 'dialogue') {
+    const exp = sheriffHold.activeModal.session.choices.find((c) => c.category === 'explain')!;
+    sheriffHold = advanceDialogueTurn(sheriffHold, exp.id, fixedRng(0.2));
+  }
+  sheriffHold = switchDialogueTopic(sheriffHold, 'stall_time');
+  if (sheriffHold.activeModal.type === 'dialogue') {
+    const holdBtn = sheriffHold.activeModal.session.choices.find((c) => c.dealKind === 'hold_seizure' && !c.disabled)!;
+    assert.ok(holdBtn);
+    sheriffHold = advanceDialogueTurn(sheriffHold, holdBtn.id, fixedRng(0.2));
+  }
+  assert.equal(
+    (sheriffHold.loans ?? []).find((l) => l.id === 'loan_comm_chat')!.seizureHoldUntilYear,
+    base.year + 1
+  );
+  // Keep chatting & check hold button is now disabled (cannot spam hold twice!)
+  sheriffHold = continueDialogueAfterGoal(sheriffHold);
+  sheriffHold = switchDialogueTopic(sheriffHold, 'stall_time');
+  if (sheriffHold.activeModal.type === 'dialogue') {
+    const repeatHold = sheriffHold.activeModal.session.choices.find((c) => c.dealKind === 'hold_seizure')!;
+    assert.equal(repeatHold.disabled, true);
+  }
+
+  // Now Strike a Deal -> Pay Full settles warrant completely
+  sheriffHold = switchDialogueTopic(sheriffHold, 'strike_deal');
+  if (sheriffHold.activeModal.type === 'dialogue') {
+    const payFull = sheriffHold.activeModal.session.choices.find((c) => c.dealKind === 'pay_full' && !c.disabled)!;
+    assert.ok(payFull);
+    sheriffHold = advanceDialogueTurn(sheriffHold, payFull.id, fixedRng(0.2));
+  }
+  assert.equal((sheriffHold.loans ?? []).some((l) => l.id === 'loan_comm_chat'), false, 'Full settlement clears warrant loan');
+  assert.ok((sheriffHold.phoneCallLog ?? []).some((l) => l.summary.includes('Warrant Settled')));
+
+  // 5. Deputy Sheriff Furious / Hung Up -> triggers immediate Asset Seizure Pop-Up on Hang Up
+  let furiousSheriff = startBankOrSheriffCall(withLoans, 'sheriff', 'loan_comm_chat', 'incoming').state;
+  furiousSheriff = switchDialogueTopic(furiousSheriff, 'trash_talk');
+  for (let i = 0; i < 3; i++) {
+    if (furiousSheriff.activeModal.type === 'dialogue' && furiousSheriff.activeModal.session.outcome === 'ongoing') {
+      const tt = furiousSheriff.activeModal.session.choices.find((c) => c.category === 'trash_talk')!;
+      furiousSheriff = advanceDialogueTurn(furiousSheriff, tt.id, fixedRng(0.5));
+    }
+  }
+  assert.equal(furiousSheriff.activeModal.type, 'dialogue');
+  if (furiousSheriff.activeModal.type === 'dialogue') {
+    assert.equal(furiousSheriff.activeModal.session.outcome, 'walked_out');
+    assert.equal(furiousSheriff.activeModal.session.pendingSheriffSeizureOnClose, true);
+  }
+  const seizedState = closeDialogueSession(furiousSheriff);
+  assert.equal(seizedState.activeModal.type, 'sheriff_seizure');
+});
+
 
 
 
